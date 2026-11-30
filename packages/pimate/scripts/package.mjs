@@ -35,5 +35,5 @@ writeFileSync(`${out}/bin/SHA256SUMS.json`, JSON.stringify(sums, null, 2) + '\n'
 const { name, version, type, license, pi, dependencies, peerDependencies } = src;
 writeFileSync(`${out}/package.json`, JSON.stringify({ name, version, type, license, pi, dependencies, peerDependencies,
   bin: { pimate: './dist/cli.js' }, keywords: ['pi-package'], engines: { node: '^22.19.0 || >=23.11.0' },
-  publishConfig: { access: 'public' }, repository: 'github:phni3j9a/pimate-rs',
+  publishConfig: { access: 'public' }, repository: 'github:phni3j9a/PiMate',
 }, null, 2) + '\n');

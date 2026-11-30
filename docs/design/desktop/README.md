@@ -8,7 +8,7 @@
 
 ## 見方
 
-`html/*.html` をブラウザで開きます（`?theme=dark` でダーク）。ウィンドウは 1280×800、その下の文はモックの注釈で、アプリには出ません。画像は `review-assets` ブランチの [`73/mock/`](https://github.com/phni3j9a/pimate-rs/tree/review-assets/73/mock) にあります（作業ブランチと main には入れません）。作り直すときは `node docs/design/desktop/export.mjs [出力先]`。
+`html/*.html` をブラウザで開きます（`?theme=dark` でダーク）。ウィンドウは 1280×800、その下の文はモックの注釈で、アプリには出ません。画像は `review-assets` ブランチの [`73/mock/`](https://github.com/phni3j9a/PiMate/tree/review-assets/73/mock) にあります（作業ブランチと main には入れません）。作り直すときは `node docs/design/desktop/export.mjs [出力先]`。
 
 モデル名・料金・フォルダ名などの値は例です。ショートカットは Linux の表記で、macOS は Ctrl を ⌘ に読み替えます。
 

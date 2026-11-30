@@ -8,7 +8,7 @@ STATE_DIR=${DEVIN_MAC_STATE_DIR:-$HOME/.cache/pimate-devin-mac}
 KEY=${DEVIN_MAC_KEY:-$HOME/.ssh/pimate_devin_mac_ed25519}
 SSH_PORT=${DEVIN_MAC_SSH_PORT:-2222}
 VNC_PORT=${DEVIN_MAC_VNC_PORT:-16080}
-REPO=${DEVIN_MAC_REPO:-phni3j9a/pimate-rs}
+REPO=${DEVIN_MAC_REPO:-phni3j9a/PiMate}
 mkdir -p "$STATE_DIR"
 
 die() { echo "devin-mac: $*" >&2; exit 1; }

@@ -39,7 +39,7 @@ struct AppSettingsView: View {
                 case .available(let version, let url): Link("\(version) に更新できます", destination: url)
                 case nil: EmptyView()
                 }
-                Link(destination: URL(string: "https://github.com/phni3j9a/pimate-rs")!) { Label { Text("GitHub") } icon: { mark("github-mark", 20).foregroundStyle(PiTheme.text) } }; Link("不具合を報告", destination: PiSettings.issueURL)
+                Link(destination: URL(string: "https://github.com/phni3j9a/PiMate")!) { Label { Text("GitHub") } icon: { mark("github-mark", 20).foregroundStyle(PiTheme.text) } }; Link("不具合を報告", destination: PiSettings.issueURL)
             }
         }.navigationTitle("設定").navigationBarTitleDisplayMode(.inline).navigationDestination(isPresented: $pair) { PairScreen(model: model) { pair = false } }
         .onDisappear { check?.cancel() }

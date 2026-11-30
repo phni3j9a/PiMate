@@ -89,7 +89,7 @@ fn query_release() -> Option<Release> {
                 .ok()?;
             let query = desktop_release(async |page| {
                 let mut response = client
-                    .get("https://api.github.com/repos/phni3j9a/pimate-rs/releases")
+                    .get("https://api.github.com/repos/phni3j9a/PiMate/releases")
                     .query(&[("per_page", PAGE_SIZE as u32), ("page", page)])
                     .send()
                     .await
@@ -580,7 +580,7 @@ impl Desktop {
                     match &n.read(cx).release {
                         Release::Available(v) => {
                             let url = format!(
-                                "https://github.com/phni3j9a/pimate-rs/releases/tag/desktop-v{v}"
+                                "https://github.com/phni3j9a/PiMate/releases/tag/desktop-v{v}"
                             );
                             line().child(
                                 Button::new("release-page")
@@ -603,13 +603,13 @@ impl Desktop {
                 .child(
                     line()
                         .child(
-                            link("repo", "GitHub ↗", "https://github.com/phni3j9a/pimate-rs")
+                            link("repo", "GitHub ↗", "https://github.com/phni3j9a/PiMate")
                                 .child(icon("github-mark", 16., p.ink)),
                         )
                         .child(link(
                             "bug",
                             "不具合を報告 ↗",
-                            "https://github.com/phni3j9a/pimate-rs/issues/new",
+                            "https://github.com/phni3j9a/PiMate/issues/new",
                         )),
                 ),
         }

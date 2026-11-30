@@ -5,7 +5,7 @@ struct PiSettings: DynamicProperty {
     @AppStorage("appearance") var appearance = Appearance.system
     @AppStorage("typeSize") var typeSize = TypeSize.standard
     @AppStorage("askTool") var askTool = false
-    static let issueURL = URL(string: "https://github.com/phni3j9a/pimate-rs/issues/new")!
+    static let issueURL = URL(string: "https://github.com/phni3j9a/PiMate/issues/new")!
     static var version: String? { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
 }
 

@@ -38,7 +38,7 @@ BODY = (
     "### リスト\n\n- `LoginForm.tsx` はパスワード入力のみ\n- 認証は `/api/session` に集約\n\n"
     "1. 依存を入れる\n2. テストを通す\n\n- [x] 実装\n- [ ] 使い方を書く\n\n"
     "> 引用: 変更は 3 ファイル程度です。\n\n"
-    "[PiMate](https://github.com/phni3j9a/pimate-rs)"
+    "[PiMate](https://github.com/phni3j9a/PiMate)"
 )
 PATCH = (
     "--- a/src/greet.ts\n+++ b/src/greet.ts\n@@ -1,4 +1,8 @@\n"

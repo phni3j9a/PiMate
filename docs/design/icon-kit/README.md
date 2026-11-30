@@ -42,7 +42,7 @@
 
 通常のPNG／Asset Catalog経路で使用できます。1024px画像はRGB・sRGB・アルファチャンネルなしの正方形です。角丸や影は焼き込まず、OS側の処理に任せます。Tintedはグレースケールの元画像で、最終的な着色はOSが行います。
 
-Expoでは `ios.icon` にLight／Dark／TintedのPNGを指定します。PiMateでは組み込み済みです（[#45](https://github.com/phni3j9a/PiMate/issues/45)）。
+Expoでは `ios.icon` にLight／Dark／TintedのPNGを指定します。PiMateでは組み込み済みです（[#45](https://github.com/phni3j9a/PiMate-ts/issues/45)）。
 
 新しいIcon Composer経路も選べるようにSVGレイヤーを用意しました。ただし、このキットはコンパイル済みの `.icon` ドキュメントを含みません。必要ならXcodeのIcon Composerに各レイヤーを取り込み、背景色とappearanceを設定し、位置を維持して保存してください。PNG／Asset Catalog経路と `.icon` 経路はどちらかを選びます。
 

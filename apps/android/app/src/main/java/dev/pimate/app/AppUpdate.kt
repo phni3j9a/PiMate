@@ -5,7 +5,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.*
 import org.json.JSONArray
 
-internal const val REPO = "https://github.com/phni3j9a/pimate-rs"
+internal const val REPO = "https://github.com/phni3j9a/PiMate"
 internal const val REPORT_ISSUE = "$REPO/issues/new"
 
 internal sealed interface AppUpdate {
@@ -52,7 +52,7 @@ internal fun releaseStatus(current: String, releases: JSONArray): AppUpdate {
 internal suspend fun checkAppUpdate(current: String): AppUpdate =
     withContext(Dispatchers.IO) {
         val c =
-            URL("https://api.github.com/repos/phni3j9a/pimate-rs/releases?per_page=100")
+            URL("https://api.github.com/repos/phni3j9a/PiMate/releases?per_page=100")
                 .openConnection() as HttpsURLConnection
         try {
             c.instanceFollowRedirects = false

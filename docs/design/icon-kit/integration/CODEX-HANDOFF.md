@@ -2,7 +2,7 @@
 
 ## 対象と現状
 
-`phni3j9a/PiMate` の `apps/mobile`（Expo SDK 57）。組み込みは [#45](https://github.com/phni3j9a/PiMate/issues/45) で完了しています。このメモは、キットを再生成したあとに素材をアプリへ反映し直すときの手順です。
+`phni3j9a/PiMate-ts` の `apps/mobile`（Expo SDK 57）。組み込みは [#45](https://github.com/phni3j9a/PiMate-ts/issues/45) で完了しています。このメモは、キットを再生成したあとに素材をアプリへ反映し直すときの手順です。
 
 ## 再反映の手順
 
