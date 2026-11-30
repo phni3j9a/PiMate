@@ -35,6 +35,18 @@ private func actionable(_ element: XCUIElement, timeout: TimeInterval = 15) -> B
     return XCTWaiter.wait(for: [ready], timeout: uiBudget(timeout)) == .completed
 }
 
+// A navigation bar can be visible before the picker underneath it accepts taps.
+func selectSegment(_ title: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) throws {
+    let segment = app.segmentedControls.buttons[title]
+    guard actionable(segment) else {
+        XCTFail("Segment not ready: \(title)", file: file, line: line)
+        throw NSError(domain: "PiMateUITests.Segment", code: 1)
+    }
+    segment.tap()
+    let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: segment)
+    XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: uiBudget(10)), .completed, "Segment not selected: \(title)", file: file, line: line)
+}
+
 private func openOption(_ name: String, in app: XCUIApplication) throws {
     let menu = app.buttons["chat-options"], option = app.buttons[name]
     XCTAssertTrue(actionable(menu)); menu.tap()
@@ -362,7 +374,8 @@ extension ProbeTests {
         try popSheetRoute(app, from: "モデル", to: "新しい Pi"); app.buttons["閉じる"].tap(); tap(app.buttons["pi-main"])
         XCTAssertTrue(app.buttons["GitHub"].waitForUI(12)); app.buttons["GitHub"].tap()
         let issue = button("Android の残りの画面"); XCTAssertTrue(issue.waitForUI(12)); shot("GitHub"); issue.tap()
-        XCTAssertTrue(app.buttons["Pi に依頼"].waitForUI(12)); shot("GitHub-Issue"); try popSheetRoute(app, from: "Issue #20", to: "GitHub"); app.buttons["PR"].tap()
+        XCTAssertTrue(app.buttons["Pi に依頼"].waitForUI(12)); shot("GitHub-Issue"); try popSheetRoute(app, from: "Issue #20", to: "GitHub")
+        try selectSegment("PR", in: app)
         if env["PIMATE_DEMO_GITHUB_TABLES"] == "1" {
             XCTAssertTrue(button("レビュー状態は未提供です").waitForUI(12)); shot("GitHub-PR-List")
             for (title, note, route) in [("チェック未提供", "CI チェックの内訳は未提供です", "PR #56"), ("空のチェック一覧", "CI チェックの内訳は0件です", "PR #57")] {

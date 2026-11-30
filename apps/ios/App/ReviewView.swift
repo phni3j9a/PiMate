@@ -46,7 +46,8 @@ struct ReviewView: View {
                     if line == nil, let review, !review.files.isEmpty {
                         Button("この変更について依頼") {
                             do { try model.askAbout(review); dismiss() } catch { self.error = "下書きに追加できません。元の会話を確認してください。" }
-                        }.buttonStyle(PiPrimary()).padding().background(.bar)
+                        }.accessibilityIdentifier(review.turn == nil ? "ask-session-changes" : "ask-turn-changes")
+                        .buttonStyle(PiPrimary()).padding().background(.bar)
                     }
                 }
                 .task(id: query) {
