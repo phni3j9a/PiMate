@@ -3,6 +3,7 @@ import XCTest
 // Supply a fresh loopback android-demo.py fixture on this disposable simulator's pasteboard.
 final class AgentReviewJourney: XCTestCase {
     func testChatPages() throws {
+        continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
         let real = env["PIMATE_CHAT_FIXTURE"] == "real"
         guard real || env["PIMATE_CHAT_FIXTURE"] == "1" else { throw XCTSkip("Requires a dedicated chat fixture") }
@@ -35,15 +36,15 @@ final class AgentReviewJourney: XCTestCase {
             try tap(app.buttons["取得済みの出力をコピー"]); XCTAssertFalse(app.buttons["全文をコピー"].exists)
             shot("Truncated-Output"); try tap(app.buttons["閉じる"])
         }
-        try tap(app.buttons["変更をレビュー"]); XCTAssertTrue(app.buttons["この変更について依頼"].waitForUI(15)); if !real { shot("Review") }
-        try tap(app.buttons["セッション全体"])
+        try tap(app.buttons["変更をレビュー"]); XCTAssertTrue(app.buttons["ask-turn-changes"].waitForUI(15)); if !real { shot("Review") }
+        try selectSegment("セッション全体", in: app)
         if real {
             for line in ["− before edit", "+ after edit"] {
                 let row = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", line)).firstMatch
                 XCTAssertTrue(row.waitForUI(10), "Missing diff line: \(line)")
             }
         }
-        try tap(app.buttons["この変更について依頼"])
+        try tap(app.buttons["ask-session-changes"])
         let draft = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND value CONTAINS %@", "セッションの変更"), object: app.textViews["message"])
         XCTAssertEqual(XCTWaiter.wait(for: [draft], timeout: uiBudget(10)), .completed)
         if real { XCTAssertTrue((app.textViews["message"].value as? String)?.contains("diff.txt") == true); return }
