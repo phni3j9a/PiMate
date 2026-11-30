@@ -1,10 +1,10 @@
-# pimate-rs
+# PiMate（Rust 版）
 
-[PiMate](https://github.com/phni3j9a/PiMate)（PC で動く [Pi Coding Agent](https://github.com/earendil-works/pi) をスマホなどから使うツール）の Rust 版です。最終的に TS 版を置き換えます。
+[PiMate](https://github.com/phni3j9a/PiMate-ts)（PC で動く [Pi Coding Agent](https://github.com/earendil-works/pi) をスマホなどから使うツール）の Rust 版です。最終的に TS 版を置き換えます。
 
-**状態:** TS 版との機能差は Android・iOS・macOS・Linux でおおむね解消しました（[#74](https://github.com/phni3j9a/pimate-rs/issues/74)）。デスクトップは[画面設計の段階1〜5](docs/design/desktop/PLAN.md)を終え、会話を中心に作り直しました（[#73](https://github.com/phni3j9a/pimate-rs/issues/73)）。
+**状態:** TS 版との機能差は Android・iOS・macOS・Linux でおおむね解消しました（[#74](https://github.com/phni3j9a/PiMate/issues/74)）。デスクトップは[画面設計の段階1〜5](docs/design/desktop/PLAN.md)を終え、会話を中心に作り直しました（[#73](https://github.com/phni3j9a/PiMate/issues/73)）。
 
-公開済みは [Host・npm 0.2.1](https://github.com/phni3j9a/pimate-rs/releases/tag/host-v0.2.1)、[Android 0.2.3](https://github.com/phni3j9a/pimate-rs/releases/tag/app-v0.2.3)、[Linux デスクトップ 0.3.1](https://github.com/phni3j9a/pimate-rs/releases/tag/desktop-v0.3.1) です（各版の内容は [docs/release-notes/](docs/release-notes/)）。macOS のデスクトップは VM で動作を確かめ済みで、配布は署名・公証のあとです。iOS の TestFlight と macOS の署名・公証は [#70](https://github.com/phni3j9a/pimate-rs/issues/70) で扱います。
+公開済みは [Host・npm 0.2.1](https://github.com/phni3j9a/PiMate/releases/tag/host-v0.2.1)、[Android 0.2.3](https://github.com/phni3j9a/PiMate/releases/tag/app-v0.2.3)、[Linux デスクトップ 0.3.1](https://github.com/phni3j9a/PiMate/releases/tag/desktop-v0.3.1) です（各版の内容は [docs/release-notes/](docs/release-notes/)）。macOS のデスクトップは VM で動作を確かめ済みで、配布は署名・公証のあとです。iOS の TestFlight と macOS の署名・公証は [#70](https://github.com/phni3j9a/PiMate/issues/70) で扱います。
 
 ## 目的
 
@@ -189,9 +189,9 @@ TS の配布用 CLI がビルド済みなら、`PIMATE_TEST_TS_CLI=/path/to/PiMa
 
 - アプリは iOS / Android / Linux / macOS の4つの OS に対応する
 - WebView を使う方式（Dioxus の WebView 描画、Tauri など）は、アプリの質が下がるので使わない
-- Linux も macOS と同じ GPUI を使う。Wayland の二重確定を修正し、IBus/Mozc と実 GPU の逐次描画を検証した（[#2](https://github.com/phni3j9a/pimate-rs/issues/2)）
+- Linux も macOS と同じ GPUI を使う。Wayland の二重確定を修正し、IBus/Mozc と実 GPU の逐次描画を検証した（[#2](https://github.com/phni3j9a/PiMate/issues/2)）
 - Host は端末の保持（今の abduco の役割）も内蔵する。段階を踏んで進める
-  1. protocol を Rust の crate にする（[#1](https://github.com/phni3j9a/pimate-rs/issues/1)）
+  1. protocol を Rust の crate にする（[#1](https://github.com/phni3j9a/PiMate/issues/1)）
   2. Host を Rust に移植する（端末の保持は、いったん abduco を使う）
   3. 端末の保持を自前の実装に置き換える
 - Host のバイナリは OS と CPU ごとに用意し、Pi のパッケージ（npm）に同梱する。利用者が Rust を入れる必要はない
@@ -274,15 +274,15 @@ scripts/build-ios.sh
 
 ### Android release APK（TS 版の上書き更新）
 
-リポジトリルートで `scripts/build-android-release.sh` を実行します。下記の開発環境に加え、Build Tools 36.0.0 と GitHub Release を読める `gh` が必要です。`~/.config/pimate-release/` に **TS 版で使用中の** `pimate-release.jks` と `signing.properties` がそろっていることを確認してください。鍵は作成・変更せず、Gradle に渡すのは外部 properties のパスだけです。鍵がなければ中止します。[TS 版の署名鍵のバックアップ手順](https://github.com/phni3j9a/PiMate/blob/main/apps/mobile/README.md#署名鍵を必ずバックアップする)を参照してください。CI は鍵を使わず debug のみをビルドします。
+リポジトリルートで `scripts/build-android-release.sh` を実行します。下記の開発環境に加え、Build Tools 36.0.0 と GitHub Release を読める `gh` が必要です。`~/.config/pimate-release/` に **TS 版で使用中の** `pimate-release.jks` と `signing.properties` がそろっていることを確認してください。鍵は作成・変更せず、Gradle に渡すのは外部 properties のパスだけです。鍵がなければ中止します。[TS 版の署名鍵のバックアップ手順](https://github.com/phni3j9a/PiMate-ts/blob/main/apps/mobile/README.md#署名鍵を必ずバックアップする)を参照してください。CI は鍵を使わず debug のみをビルドします。
 
 - `apps/android/version.txt` が版の正本です。安定版の3要素（各 0〜999）を指定し、`versionCode = major × 1,000,000 + minor × 1,000 + patch` が既公開版より大きくなるようにします。初回は 0.2.0（2000）、TS 版 0.1.23（1023）の続きです。
 - `:app:assembleRelease` は Rust を release ビルドしてから `dev.pimate.app` の APK を作ります。ARM 実機（arm64-v8a / armeabi-v7a）と x86_64 エミュレーターを1本に含めます。従来の Rust アプリと同じ API 26 以上で、TS 版の API 24–25 と 32 bit x86 専用端末は更新対象外です。UniFFI / JNA の呼び出しを保つため R8 とリソース縮小は無効のままです。
-- スクリプトは一時取得した [TS 版 0.1.23](https://github.com/phni3j9a/PiMate/releases/tag/app-v0.1.23) とビルド結果を `apksigner verify --print-certs` で検証し、証明書 SHA-256 が一致した APK だけを `apps/android/dist/pimate-<版>.apk` にコピーします。表示された証明書と APK の SHA-256 を公開時の照合に使います。
+- スクリプトは一時取得した [TS 版 0.1.23](https://github.com/phni3j9a/PiMate-ts/releases/tag/app-v0.1.23) とビルド結果を `apksigner verify --print-certs` で検証し、証明書 SHA-256 が一致した APK だけを `apps/android/dist/pimate-<版>.apk` にコピーします。表示された証明書と APK の SHA-256 を公開時の照合に使います。
 - ランチャーアイコンは [docs/design/icon-kit](docs/design/icon-kit) の `android/native-light`（adaptive・単色のテーマアイコン・legacy）で、TS 版と同じライトの構成です。表示名は release が「PiMate」、debug（`dev.pimate.app.rs.debug`）が「PiMate RS」。iOS も表示名は「PiMate」、AppIcon は icon-kit の Light／Dark／Tinted です。
 - APK を上書きインストールしてください（アンインストール不要）。TS 版のホストや設定は移行しません。旧 SecureStore のファイルがあれば未接続の初回画面に再ペアリングを案内します。旧ファイルの中身・鍵・DB は読み取らず削除もしません。Rust 版は別の Keystore alias・`hosts` と `display` の設定を使います。
 
-**M8 の公開担当者へ:** 検証した commit の `pimate-rs` Releases に `app-v<版>` の正式リリースを作成し、検証済み APK・両 SHA-256・対応端末・再ペアリング手順を掲載します。Rust 版の「更新の確認」はインストール済みの `versionName` とこのリポジトリの `app-v…` を比較します。一方 TS 版が開けるのは旧 `phni3j9a/PiMate` Releases だけです。そちらにも同じ **正式** `app-v<版>` で同一 APK（再ビルドせず SHA-256 を照合）、移行案内、新リポジトリへのリンクを掲載してください。PC パッケージ用の `v…` タグを使わず、公開済み APK を差し替えません。
+**Android の公開:** 検証した commit のこのリポジトリの Releases に `app-v<版>` の正式リリースを作成し、検証済み APK・SHA-256・再ペアリング手順を掲載します。このリポジトリは旧 `pimate-rs` を `PiMate` に改名したもので、TS 版のアプリ（0.1.x）が更新の確認で見る `phni3j9a/PiMate` の Releases でもあります。TS 版のリポジトリは `phni3j9a/PiMate-ts`（アーカイブ）です。両方に出す必要はありません。
 
 ### Android 開発版と模擬 Host
 
@@ -424,7 +424,7 @@ Linux の配布物の接続試験は、tar.gz を展開し、`cargo build --lock
 
 Xcode（Metal Toolchain を含む）と Rust stable で `apps/desktop/run-macos.sh`。開発用 `.app` をビルド先に作り LaunchServices から起動します。ssh から裸の実行ファイルを起動するとウィンドウは出ても日本語 IME が ASCII 入力になったためです。`apps/desktop` は FFI を使わず、中核と Markdown の Rust API を直接呼びます。`リンクを貼り付ける` → 表示されたマシン名・アドレスを確認 → 登録。左の Pi を選択して会話を開きます。入力待ちはマシンをまたいで「要対応」に集め、各 Pi の起動元を併記します。既定は **Enter で送信、Shift+Enter で改行**。日本語変換中の Enter は確定だけです。設定 → キーボードで ⌘↩（macOS）／Ctrl+Enter（Linux）送信にも戻せます。作業中は「割り込む」、質問・PC 操作の待機中は送信不可ですが、実行中のターンは停止ボタンまたは Esc で止められます。Ctrl+K（macOS は ⌘K）またはサイドバーの検索から Pi・コマンド・アプリ操作を検索できます。表示は OS の明暗に追従し、文字サイズを3段階で変更できます。
 
-- [Linux 試作の結果（#2）](https://github.com/phni3j9a/pimate-rs/issues/2) と同じ `gpui 0.2.2` と型互換な `gpui-component 0.5.1` の複数行 `InputState` を使用。本文は `pimate-markdown` を UI 外で解析し、HTML を経由せず段落・表・コード等を GPUI で描きます。可変高の会話リストは表示範囲とその前後だけを描画。逐次表示中も段落やセル内をドラッグで部分選択し、⌘C / Ctrl+C でコピーできます。リンクは HTTP(S) のみ。Tab でリンクのある段落へ移動し、左右キーでリンクを選び Enter でも開けます。画像やローカルファイルは自動取得しません。Linux の xattr 0.2.3 は削除された libc の ENOATTR 別名を ENODATA に置換（`vendor/xattr`）。Wayland の入力機器が変わったときの二重確定の修正は `vendor/gpui/PATCH.md` を参照。
+- [Linux 試作の結果（#2）](https://github.com/phni3j9a/PiMate/issues/2) と同じ `gpui 0.2.2` と型互換な `gpui-component 0.5.1` の複数行 `InputState` を使用。本文は `pimate-markdown` を UI 外で解析し、HTML を経由せず段落・表・コード等を GPUI で描きます。可変高の会話リストは表示範囲とその前後だけを描画。逐次表示中も段落やセル内をドラッグで部分選択し、⌘C / Ctrl+C でコピーできます。リンクは HTTP(S) のみ。Tab でリンクのある段落へ移動し、左右キーでリンクを選び Enter でも開けます。画像やローカルファイルは自動取得しません。Linux の xattr 0.2.3 は削除された libc の ENOATTR 別名を ENODATA に置換（`vendor/xattr`）。Wayland の入力機器が変わったときの二重確定の修正は `vendor/gpui/PATCH.md` を参照。
 - macOS の `store.rs` は登録をメタデータ・token 一体の Keychain 項目に格納します。アプリの複数起動時もファイルロックで置換と条件付き失効を直列化します。ロックファイルに資格情報は書きません。`cargo test --locked -p pimate-desktop` は毎回固有の `.test.*` サービスで試験。模擬 Host（前述の `scripts/android-demo.py`）を試すときは `apps/desktop/run-macos.sh --demo`（先に起動中のアプリを終了）で別サービスを使い、使い終えたらアプリ終了後 `security delete-generic-password -s dev.pimate.rs.desktop.demo -a registrations` で模擬登録だけ削除できます。
 - Linux は `cargo run --locked -p pimate-desktop`（開発用の模擬登録は末尾に `-- --demo`）。セッションの Secret Service と解除済みの既定コレクションが必要です。GPUI が既に使う `oo7` の暗号化 D-Bus セッションに直接保存するため、別の依存ツリーやファイルへのフォールバックはありません。macOS と同じ条件付き更新・登録形式を使い、読み取りから置換まで同じコレクションを使います。登録一覧と接続準備は画面スレッドの外で処理し、ロック中・既定コレクションなし・サービス利用不可・書き込み発行前の D-Bus 読み取りの5秒の期限超過は Storage エラーです。登録・保存の確認中も画面は操作できます。`CreateItem` を発行した後は返信まで編集ロックを保ち、5秒で失敗とはみなしません。通信断などで保存結果が不明なら、自動再送せず登録一覧を読み直します。サービスの起動・解除後に「登録を読み直す」で再試行してください。
 - Linux の画面を自動で確かめるには `cargo build --locked -p pimate-host -p pimate-desktop` 後、`apps/desktop/tests/linux-session.sh check /tmp/pi-check` と `apps/desktop/tests/linux-session.sh hotplug /tmp/pi-hotplug`。GNOME Shell（Wayland）・IBus/Mozc・gnome-keyring・wl-clipboard・tesseract（英語）・python3-dbus・python3-pil・PID/user namespace が必要です。各回の一時 HOME・D-Bus・仮想モニターで動かし、縮小 WebP のみを指定先に残します。どちらも 50 ms の連続差分中に見出しの一部を選択し、別の模擬クライアントが割り込んだ後、応答が履歴に変わっても同じ文字列だけをコピーできることを確認します。`check` は応答しない keyring を待つ間も画面を操作できること、`hotplug` は変換中のキーボード喪失とマウス追加を検査し、送信回数は模擬 RC の受信時点で照合します。実機でのスリープ復帰・物理入力機器の着脱・X11 の IME は未検証です。
@@ -433,7 +433,7 @@ Xcode（Metal Toolchain を含む）と Rust stable で `apps/desktop/run-macos.
 
 ツールの出力は会話内で一度開くと、画面外へスクロールして戻っても開いたままです。送信中・割り込み待ち・未確認の本文が長いときは、入力欄の上の待ち一覧をスクロールしてください。逐次の追記で選択範囲より前の表示が変わらなければ選択を保ち、構文の確定などで前の表示が変わったときは、別の箇所を推測せずに選択を解除します。
 
-中心画面の比較と実行記録は [PR #60](https://github.com/phni3j9a/pimate-rs/pull/60)。操作には文字ラベルを使いますが、GPUI 0.2.2 は画面要素を OS のアクセシビリティツリーに公開しません。VoiceOver / Orca による操作は未対応です。変更・サブエージェント・GitHub は会話と見比べられる右ペインに開きます（1080px 未満は重ねて表示）。差分の行を押すと下書きに引用できます。モデル・Thinking と使用状況は入力欄の下のボタンから、セッション操作は会話右上の ⋯ から開きます。`/resume`・`/tree`・`/fork` は選択ダイアログです。停止や終了の確認はキャンセルが既定です。表・画像は会話内から開きます。添付は Host の上限まで（最大4枚）。質問への回答と子への指示は通常のメッセージと区別され、`/` 候補の選択・レビュー参照の挿入は自動送信しません。
+中心画面の比較と実行記録は [PR #60](https://github.com/phni3j9a/PiMate/pull/60)。操作には文字ラベルを使いますが、GPUI 0.2.2 は画面要素を OS のアクセシビリティツリーに公開しません。VoiceOver / Orca による操作は未対応です。変更・サブエージェント・GitHub は会話と見比べられる右ペインに開きます（1080px 未満は重ねて表示）。差分の行を押すと下書きに引用できます。モデル・Thinking と使用状況は入力欄の下のボタンから、セッション操作は会話右上の ⋯ から開きます。`/resume`・`/tree`・`/fork` は選択ダイアログです。停止や終了の確認はキャンセルが既定です。表・画像は会話内から開きます。添付は Host の上限まで（最大4枚）。質問への回答と子への指示は通常のメッセージと区別され、`/` 候補の選択・レビュー参照の挿入は自動送信しません。
 
 変換中は、確定済みの前半があっても送信できません。送信後の ACK は別の接続世代でも送信元の未変更の下書きだけを片付け、追加入力や変換中の編集は捨てません。検証には `PIMATE_DEMO_DESKTOP_REVIEW=1 scripts/android-demo.py`（模擬 RC だけを 50 ms ごと4文字の差分・送信 ACK は3秒待機に変更）を使います。`/demo/android` を選び、終了を待たずに表・本文が成長することを確認。確定済み本文に `nihongo` を変換中のまま追加して送信ボタンを押しても送られず、確定して送信した直後に追加の語を変換しても、受付後まで入力欄に残ります。
 

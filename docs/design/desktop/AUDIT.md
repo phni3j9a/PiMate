@@ -6,7 +6,7 @@
 
 - `919f51f` の debug ビルドを、隔離した画面なしの GNOME（一時 HOME・専用の D-Bus と keyring・1440×900 の仮想モニター。`apps/desktop/tests/linux-session.sh` と同じ仕組み）で起動。
 - 接続先は模擬 Host（`PIMATE_DEMO_NAME='デモ PC' PIMATE_DEMO_SCREENS=list PIMATE_DEMO_GITHUB_TABLES=1 scripts/android-demo.py`）。
-- Mutter の RemoteDesktop でクリック・右クリック・ホイール・キー入力を送り、画面を撮影。画像は `review-assets` ブランチの [`73/audit/`](https://github.com/phni3j9a/pimate-rs/tree/review-assets/73/audit) にあります（下の「撮影」は そのファイル名）。
+- Mutter の RemoteDesktop でクリック・右クリック・ホイール・キー入力を送り、画面を撮影。画像は `review-assets` ブランチの [`73/audit/`](https://github.com/phni3j9a/PiMate/tree/review-assets/73/audit) にあります（下の「撮影」は そのファイル名）。
 - コードで確かめた項目は「コード」と書いています。
 
 **確認していないもの:** macOS、本物の Pi、日本語入力（既存の試験が見ている）、端のドラッグによるウィンドウの大きさ変更、プロバイダーのログイン画面、`/resume`・`/tree`・`/fork` の画面、画像の拡大表示、長い会話でのスクロール位置。

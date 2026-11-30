@@ -25,7 +25,7 @@
 ## 前提
 
 - Devin の Pro / Teams のプラン（macOS のセッションが使える）と、ログイン済みの `devin` CLI（`devin auth status`）
-- `create` を使う場合は、リポジトリの Devin blueprint が `runs-on: macos` であること（設定済みは TS 版の PiMate だけ。pimate-rs は TS 版で作ったセッションを `use` で使い回し、VM の上で `sync` する）
+- `create` を使う場合は、リポジトリの Devin blueprint が `runs-on: macos` であること（設定済みは TS 版の旧リポジトリ（現 PiMate-ts、アーカイブ）だけ。このリポジトリは TS 版で作ったセッションを `use` で使い回し、VM の上で `sync` する）
 - Linux 側に `script`（util-linux）、`rsync`、`python3`（venv が作れること）
 
 ## 初回

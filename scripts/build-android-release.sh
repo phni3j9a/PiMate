@@ -15,7 +15,7 @@ apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 reference=pimate-0.1.23.apk
-gh release download app-v0.1.23 --repo phni3j9a/PiMate --pattern "$reference" --dir "$tmp"
+gh release download app-v0.1.23 --repo phni3j9a/PiMate-ts --pattern "$reference" --dir "$tmp"
 cert() {
   "$apksigner" verify --print-certs "$1" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p'
 }
