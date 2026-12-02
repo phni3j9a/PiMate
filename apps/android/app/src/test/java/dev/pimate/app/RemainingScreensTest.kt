@@ -1,6 +1,11 @@
 package dev.pimate.app
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot as ComposeSnapshot
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -128,6 +133,40 @@ class RemainingScreensTest {
             mapOf("waiting" to 1),
             Rows.from(Snapshot(1u, listOf(run, watch))).subagentCounts(),
         )
+    }
+
+    @Test
+    fun childUpdatesDuringALoadAreCoalescedNotCancelled() = runBlocking {
+        val child = mutableStateOf<String?>(null)
+        val set = { v: String? ->
+            child.value = v
+            ComposeSnapshot.sendApplyNotifications()
+        }
+        val started = Channel<String>(8)
+        val release = Channel<Unit>()
+        val finished = mutableListOf<String>()
+        val job = launch {
+            reloadOnChange({ child.value }) {
+                val seen = child.value!!
+                started.send(seen)
+                release.receive()
+                finished += seen
+            }
+        }
+        yield()
+        set("a")
+        assertEquals("a", started.receive())
+        set("b")
+        set("c")
+        release.send(Unit)
+        assertEquals("c", started.receive())
+        release.send(Unit)
+        set("c")
+        set(null)
+        repeat(5) { yield() }
+        assertTrue(started.isEmpty)
+        assertEquals(listOf("a", "c"), finished)
+        job.cancel()
     }
 
     @Test
