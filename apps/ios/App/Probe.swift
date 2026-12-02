@@ -7,7 +7,7 @@ import SwiftUI
         WindowGroup {
             Probe(model: model)
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in model.retryRegistrations() }
-                .onChange(of: phase) { _, next in if next == .active { model.retryRegistrations() } }
+                .onChange(of: phase) { _, next in if next == .active { model.retryRegistrations(); model.foreground() } }
         }
     }
 }

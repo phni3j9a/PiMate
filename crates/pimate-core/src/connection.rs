@@ -64,6 +64,7 @@ fn delivery(listener: Arc<dyn Listener>) -> broadcast::Sender<(u64, Vec<crate::C
 pub struct Connection {
     pub(crate) registration: (String, String),
     retry: Arc<tokio::sync::Notify>,
+    probe: Arc<tokio::sync::Notify>,
     shared: Arc<Shared>,
     selection: watch::Sender<Option<String>>,
     task: tokio::task::JoinHandle<()>,
@@ -91,12 +92,14 @@ impl Connection {
         let registration = (host.id.clone(), host.device_id.clone());
         let retry = Arc::new(tokio::sync::Notify::new());
         let wake = retry.clone();
+        let probe = Arc::new(tokio::sync::Notify::new());
+        let check = probe.clone();
         let s = shared.clone();
         let task = runtime().spawn(async move {
             let mut delay = 1;
             loop {
                 s.status("connecting");
-                let error = attempt(&host, &token, &s, &mut rx, &mut delay)
+                let error = attempt(&host, &token, &s, &mut rx, &check, &mut delay)
                     .await
                     .err()
                     .unwrap_or(Error::Offline);
@@ -151,13 +154,15 @@ impl Connection {
                     }
                     _ => s.status("offline"),
                 }
-                tokio::select! { _ = tokio::time::sleep(Duration::from_secs(delay)) => {}, _ = wake.notified() => {} }
-                delay = (delay * 2).min(30)
+                let woken = tokio::select! { _ = tokio::time::sleep(Duration::from_secs(delay)) => false, _ = wake.notified() => true };
+                // A retry the user or the foreground asked for starts a fresh backoff.
+                delay = if woken { 1 } else { (delay * 2).min(30) }
             }
         });
         Arc::new(Self {
             registration,
             retry,
+            probe,
             shared,
             selection,
             task,
@@ -167,6 +172,15 @@ impl Connection {
     pub fn retry_now(&self) {
         if self.shared.state.lock().unwrap().get("host", "connection") == "offline" {
             self.retry.notify_one();
+        }
+    }
+    /// The app returned to the foreground: reconnect without waiting out the backoff, or ping a
+    /// live socket now. The retry permit is stored even while connected, because a socket the OS
+    /// closed while the app was frozen is often noticed only after this call.
+    pub fn foreground(&self) {
+        self.retry.notify_one();
+        if self.shared.state.lock().unwrap().get("host", "connection") == "connected" {
+            self.probe.notify_one();
         }
     }
     /// Preflight is advisory: the actor checks the exact target again before sending.
@@ -366,6 +380,7 @@ async fn attempt(
     token: &str,
     s: &Shared,
     selection: &mut watch::Receiver<Option<String>>,
+    probe: &tokio::sync::Notify,
     delay: &mut u64,
 ) -> Result<(), Error> {
     let mut ws = timeout(
@@ -409,15 +424,17 @@ async fn attempt(
             Select,
             Command(Command),
             Frame(Result<Value, Error>),
-            Tick,
+            /// true: ping now instead of after the idle interval.
+            Tick(bool),
         }
         let deadline = s.state.lock().unwrap().result_deadline;
         let event = tokio::select! {
-            _=async { tokio::time::sleep_until(deadline.expect("guarded deadline")).await }, if deadline.is_some()=>Event::Tick,
+            _=async { tokio::time::sleep_until(deadline.expect("guarded deadline")).await }, if deadline.is_some()=>Event::Tick(false),
             _=selection.changed()=>Event::Select,
             Some(cmd)=commands.recv()=>Event::Command(cmd),
             frame=read(&mut ws)=>Event::Frame(frame),
-            _=tick.tick()=>Event::Tick,
+            _=tick.tick()=>Event::Tick(false),
+            _=probe.notified()=>Event::Tick(true),
         };
         s.edit(|st| st.expire_result(Instant::now()));
         match event {
@@ -522,7 +539,7 @@ async fn attempt(
                     send(&mut ws, json!({"type":"subscribe","instanceId":id})).await?
                 }
             }
-            Event::Tick => {
+            Event::Tick(force) => {
                 for id in pending
                     .iter()
                     .filter(|(_, p)| p.deadline <= Instant::now())
@@ -547,7 +564,7 @@ async fn attempt(
                 if waiting && ping.elapsed() > Duration::from_secs(10) {
                     return Err(Error::Timeout);
                 }
-                if !waiting && ping.elapsed() > Duration::from_secs(20) {
+                if !waiting && (force || ping.elapsed() > Duration::from_secs(20)) {
                     send(&mut ws, json!({"type":"ping","t":0})).await?;
                     waiting = true;
                     ping = Instant::now()
@@ -769,6 +786,7 @@ mod regressions {
             Connection {
                 registration: Default::default(),
                 retry: Default::default(),
+                probe: Default::default(),
                 shared: Arc::new(Shared {
                     state: Default::default(),
                     notifications: broadcast::channel(8).0,
@@ -1101,6 +1119,7 @@ mod regressions {
         let c = Connection {
             registration: Default::default(),
             retry: Default::default(),
+            probe: Default::default(),
             shared: Arc::new(Shared {
                 state: Mutex::new(st),
                 notifications: broadcast::channel(1).0,
@@ -1136,5 +1155,80 @@ mod regressions {
         b.await.unwrap();
         tokio::select! {_=&mut d=>panic!("premature receipt"),cmd=rx.recv()=>cmd.unwrap().1.send(Ok("image3".into())).unwrap()};
         d.await.unwrap();
+    }
+    struct Quiet;
+    impl Listener for Quiet {
+        fn changed(&self, _: u64, _: Vec<crate::Change>) {}
+    }
+    struct NoStore;
+    impl crate::SecretStore for NoStore {
+        fn hosts(&self) -> Result<Vec<Host>, Error> {
+            Ok(vec![])
+        }
+        fn save(&self, _: Host, _: String) -> Result<(), Error> {
+            Ok(())
+        }
+        fn load(&self, _: String) -> Result<crate::Credential, Error> {
+            Err(Error::Unsupported)
+        }
+        fn invalidate(&self, _: String, _: String) -> Result<(), Error> {
+            Ok(())
+        }
+        fn forget(&self, _: String) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+    fn start(server: &tokio::net::TcpListener) -> Arc<Connection> {
+        let host = Host {
+            id: "h".into(),
+            name: "h".into(),
+            address: server.local_addr().unwrap().to_string(),
+            device_id: "d".into(),
+            needs_pairing: false,
+        };
+        Connection::start(host, "t".into(), Arc::new(Quiet), Arc::new(NoStore))
+    }
+    /// Accepts one attempt and fails it before the WebSocket handshake.
+    async fn refuse(server: &tokio::net::TcpListener) -> Instant {
+        drop(server.accept().await.unwrap());
+        Instant::now()
+    }
+    #[tokio::test]
+    async fn foreground_skips_the_backoff_and_restarts_it() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let c = start(&server);
+        refuse(&server).await;
+        let second = refuse(&server).await;
+        // Without this, the next attempt waits 2 s and the one after that 4 s.
+        c.foreground();
+        let third = refuse(&server).await;
+        assert!(third - second < Duration::from_millis(700));
+        let fourth = refuse(&server).await;
+        assert!(fourth - third < Duration::from_millis(1800));
+    }
+    #[tokio::test]
+    async fn foreground_pings_a_live_socket_now() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let c = start(&server);
+        let mut ws = tokio_tungstenite::accept_async(server.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        ws.next().await.unwrap().unwrap();
+        let ok = json!({"type":"auth_ok","deviceId":"d","host":{"hostId":"h","name":"h","platform":"linux","protocol":1,"version":"0"}});
+        ws.send(Message::Text(ok.to_string().into())).await.unwrap();
+        while c.shared.state.lock().unwrap().get("host", "connection") != "connected" {
+            tokio::time::sleep(Duration::from_millis(10)).await
+        }
+        c.foreground();
+        // The idle ping would come only after 20 s.
+        let m = timeout(Duration::from_secs(2), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(m.to_text().unwrap()).unwrap()["type"],
+            "ping"
+        );
     }
 }
