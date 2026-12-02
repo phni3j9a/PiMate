@@ -56,6 +56,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        // Android 14 以降は、背景で凍結したアプリの接続を OS が切る。戻ったら待たずに確かめる。
+        model.foreground()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

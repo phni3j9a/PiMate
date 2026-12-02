@@ -148,6 +148,10 @@ impl Connection {
     pub fn retry_now(&self) {
         self.core.retry_now()
     }
+    /// Call when the app returns to the foreground.
+    pub fn foreground(&self) {
+        self.core.foreground()
+    }
     pub fn subscribe(&self, instance: Option<String>) -> Result<(), CoreError> {
         self.core.subscribe(instance)
     }

@@ -257,6 +257,8 @@ extension SessionModel {
     }
 
     func retryNow(_ id: String) { connections[id]?.retryNow() }
+    /// 前面に戻った: 切断中なら待たずにつなぎ直し、接続中ならすぐ ping で確かめる。
+    func foreground() { connections.values.forEach { $0.foreground() } }
 
     func removeMachine(_ approved: MachineConfirmation, localOnly: Bool) async throws {
         let id = approved.host

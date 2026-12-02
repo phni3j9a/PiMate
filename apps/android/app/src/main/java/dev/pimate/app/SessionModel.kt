@@ -457,6 +457,9 @@ class SessionModel(app: Application, private val saved: SavedStateHandle) : Andr
         slots[id]?.connection?.retryNow()
     }
 
+    /** 前面に戻った: 切断中なら待たずにつなぎ直し、接続中ならすぐ ping で確かめる。 */
+    fun foreground() = slots.values.forEach { it.connection?.foreground() }
+
     private val removals = mutableStateMapOf<Pair<String, String>, Removal>()
 
     internal fun removal(host: Host) = removals[host.id to host.deviceId]
