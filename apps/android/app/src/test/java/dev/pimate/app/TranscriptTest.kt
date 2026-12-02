@@ -5,6 +5,28 @@ import org.junit.Test
 
 class TranscriptTest {
     @Test
+    fun keptTranscriptOnlyBridgesReconnectForTheSamePi() {
+        val key = EditorKey("host", uniffi.pimate_ffi.Target("pi", "session"))
+        val rows = listOf(ChatRow.Text("a", "直前の回答"))
+        val kept = null.updated("host", "pi", "\"ready\"", null, key, rows)
+        assertEquals(rows, kept?.rows)
+        fun wait(
+            host: String = "host",
+            pi: String = "pi",
+            phase: String? = null,
+            stop: Stop? = null,
+        ) = kept.updated(host, pi, phase, stop, null, emptyList())
+        assertSame(kept, wait())
+        assertSame(kept, wait(phase = "\"loading\""))
+        assertNull(wait(host = "other"))
+        assertNull(wait(pi = "other"))
+        assertNull(wait(phase = "\"instance_gone\""))
+        assertNull(wait(phase = "\"subscribe_error\""))
+        assertNull(wait(stop = Stop.Revoked))
+        assertNull(kept.updated("host", "pi", "\"ready\"", null, key, emptyList()))
+    }
+
+    @Test
     fun answeringChildPrefixesExistingDraft() {
         val child = org.json.JSONObject().put("agent", "reviewer").put("title", "確認")
         assertEquals("確認（reviewer）の質問への回答: 下書き", childAnswerDraft(child, "下書き"))

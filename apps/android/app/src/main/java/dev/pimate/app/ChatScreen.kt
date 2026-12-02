@@ -217,8 +217,11 @@ internal fun ChatScreen(
     val view = groups["view"].orEmpty().associate { it.id to it.json }
     val target = m.target
     val editor = m.edits.current
+    val connection = groups["host"].orEmpty().find { it.id == "connection" }?.json
+    val stop = stopped(connection)
+    val offline = connection != "\"connected\"" && stop == null
     // 操作を送れる対象（表示中の会話が読み込み済みで、編集の対象と同じ）。
-    val key = editor?.takeIf { target != null && it.target == target }
+    val key = editor?.takeIf { !offline && stop == null && target != null && it.target == target }
     val active = view["agentActive"] == "true"
     val questions = groups["question"].orEmpty()
     val entryCache = remember(m.selected) { Parsed { entry(JSONObject(it.json)) } }
@@ -272,9 +275,10 @@ internal fun ChatScreen(
         Unit
     }
 
-    val connection = groups["host"].orEmpty().find { it.id == "connection" }?.json
-    val stop = stopped(connection)
-    val offline = connection != "\"connected\"" && stop == null
+    var kept by remember { mutableStateOf<KeptTranscript?>(null) }
+    val display = kept.updated(m.host?.id, m.selected, view["phase"], stop, key, rows)
+    val waiting = display?.takeIf { key == null }
+    SideEffect { kept = display }
     val pcPrompt = view["pcPrompt"]?.takeIf { it != "null" }?.let(::JSONObject)
     val session = view["session"]?.takeIf { it != "null" }?.let(::JSONObject)
 
@@ -366,7 +370,7 @@ internal fun ChatScreen(
                 }
             }
         }
-    val sheet = ui.sheet?.takeIf { it.second == editor }
+    val sheet = ui.sheet?.takeIf { it.second == key }
     val viewer = ui.viewer?.takeIf { it.first == null || it.first == editor }
     SideEffect {
         if (ui.sheet != null && sheet == null) ui.sheet = null
@@ -400,12 +404,13 @@ internal fun ChatScreen(
                 )
             when {
                 stop != null -> Placeholder(stop.detail, stop.action) { recover(stop) }
-                notice != null ->
+                notice != null && waiting == null ->
                     Placeholder(notice.first, "一覧を開く".takeIf { notice.second }, openDrawer)
                 else -> {
-                    val shown = rows.filter { it.fold == null || "+${it.fold}" in open }
+                    val shown =
+                        (waiting?.rows ?: rows).filter { it.fold == null || "+${it.fold}" in open }
                     // 会話が切り替わったことは、切り替えを見た位置（その時点の履歴の後ろ）に残す。
-                    val here = changed != null && session?.str("id") == toId
+                    val here = waiting == null && changed != null && session?.str("id") == toId
                     SideEffect {
                         if (here && switchId != null && ui.switched?.first != switchId)
                             ui.switched = switchId to entries.lastOrNull()?.id
@@ -469,6 +474,7 @@ internal fun ChatScreen(
                                 }
                             }
                             fun cards() {
+                                if (key == null) return
                                 if (pcPrompt != null && questions.isEmpty())
                                     item("pcPrompt") {
                                         PcCard(pcPrompt.str("title"), m.attachCommand())

@@ -493,6 +493,24 @@ internal fun stopped(connection: String?): Stop? =
         else -> null
     }
 
+// 中核が再購読で履歴を読み直す間だけ、同じ Pi の表示済み行を残す。
+internal data class KeptTranscript(val key: EditorKey, val rows: List<ChatRow>)
+
+internal fun KeptTranscript?.updated(
+    host: String?,
+    instance: String?,
+    phase: String?,
+    stop: Stop?,
+    live: EditorKey?,
+    rows: List<ChatRow>,
+): KeptTranscript? =
+    when {
+        stop != null || phase == "\"instance_gone\"" || phase == "\"subscribe_error\"" -> null
+        live != null -> if (rows.isEmpty()) null else KeptTranscript(live, rows)
+        this != null && key.host == host && key.target.instance == instance -> this
+        else -> null
+    }
+
 /** 会話の欄に会話の代わりに出す案内と、「一覧を開く」を添えるか。null なら会話を出す。 履歴が空でも、質問や PC 側の操作待ちがあれば会話の欄で示す。 */
 internal fun notice(
     selected: Boolean,
@@ -505,10 +523,10 @@ internal fun notice(
 ): Pair<String, Boolean>? =
     when {
         !selected -> "一覧から Pi を選ぶと、ここに会話が表示されます" to true
-        // 切断中は、中核が会話を持っていない（つながり直すと読み直す）。
-        offline -> "PC に再接続しています。書きかけの下書きは残ります。" to false
         phase == "\"instance_gone\"" -> "この Pi は終了しました" to true
         phase == "\"subscribe_error\"" -> "この Pi を開けませんでした" to true
+        // 切断中は、中核が会話を持っていない（つながり直すと読み直す）。
+        offline -> "PC に再接続しています。書きかけの下書きは残ります。" to false
         !ready -> "読み込み中…" to false
         !history && !asking && !pcPrompt -> "メッセージを送ると、ここに会話が表示されます" to false
         else -> null

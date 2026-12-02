@@ -3,20 +3,35 @@ import SwiftUI
 struct ChatScreen: View {
     let model: SessionModel, host: String, instance: String
     let showList: () -> Void
+    // 親が host + instance を切り替えるとこの状態も破棄される。
+    private struct Display { let key: EditorKey, rows: Rows }
+    @State private var kept: Display?
     private var rows: Rows { model.rows[host] ?? Rows() }
     var body: some View {
         let r = rows, info = r.groups["instance"]?.first { $0.id == instance }?.object ?? [:]
+        let offline = r.groups["host"]?.first { $0.id == "connection" }?.string != "connected"
+        let problem = Self.connectionProblem(r)
+        let live: Display? = model.editor.flatMap { key in
+            !offline && problem == nil && key.host == host && key.target.instance == instance ? Display(key: key, rows: r) : nil
+        }
+        let display = live ?? (problem == nil ? kept : nil)
         Group {
-            if let key = model.editor, key.host == host, key.target.instance == instance { Conversation(model: model, key: key, rows: r, showList: showList).id(r.viewGeneration).id(key) }
-            else {
+            if let display {
+                Conversation(model: model, key: display.key, rows: display.rows, staleStatus: live == nil ? (offline ? "再接続中" : "同期中") : nil, showList: showList)
+                    .id(display.rows.viewGeneration).id(display.key)
+            } else {
                 VStack {
-                    if model.edge?.connection == "offline" || model.edge?.connection == "connecting" {
+                    if let problem { ContentUnavailableView("Pi に接続できません", systemImage: "wifi.slash", description: Text(problem)) }
+                    else if offline {
                         ContentUnavailableView("再接続中", systemImage: "wifi.slash", description: Text("マシンとの接続を待っています。未確認のメッセージは自動で再送しません。"))
-                    } else if let problem = Self.connectionProblem(r) { ContentUnavailableView("Pi に接続できません", systemImage: "wifi.slash", description: Text(problem)) }
-                    else { ProgressView("同期しています…").frame(maxHeight: .infinity) }
+                    } else { ProgressView("同期しています…").frame(maxHeight: .infinity) }
                     DraftList(rows: r, instance: instance, model: model, key: nil)
                 }
             }
+        }.onChange(of: r.revision, initial: true) { _, _ in
+            if let live {
+                kept = ["entry", "tool", "stream"].contains { r.groups[$0]?.isEmpty == false } ? live : nil
+            } else if problem != nil { kept = nil }
         }.navigationTitle(info.piTitle.isEmpty ? instance : info.piTitle).navigationBarTitleDisplayMode(.inline)
     }
     static func connectionProblem(_ rows: Rows) -> String? {
@@ -25,7 +40,7 @@ struct ChatScreen: View {
             return "この Pi を開けません。一覧に戻り、起動状態を確認して選び直してください。"
         }
         let connection = rows.groups["host"]?.first { $0.id == "connection" }?.string ?? ""
-        return ["revoked", "invalid_token", "auth_failed", "offline", "protocol_mismatch"].contains(connection) ? "一覧でマシンの接続と起動状態を確認してください。" : nil
+        return ["revoked", "invalid_token", "auth_failed", "protocol_mismatch"].contains(connection) ? "一覧でマシンの接続と起動状態を確認してください。" : nil
     }
 }
 // Match the rendered content, not a time window: a question can arrive in the same layout pass.
@@ -44,7 +59,7 @@ struct TailMetrics: Equatable {
     }
 }
 private struct Conversation: View {
-    let model: SessionModel, key: EditorKey, rows: Rows
+    let model: SessionModel, key: EditorKey, rows: Rows, staleStatus: String?
     let showList: () -> Void
     @Environment(\.horizontalSizeClass) private var widthClass
     // Gesture bookkeeping is not view state: moving a pixel must not rebuild the transcript.
@@ -68,8 +83,8 @@ private struct Conversation: View {
     @GestureState private var dragging = false
     private var running: Bool { rows.field("status") == "\"running\"" }
     var body: some View {
-        let groups = rows.groups, questions = groups["question"] ?? [], stream = groups["stream"] ?? []
-        let entries = groups["entry"] ?? [], tools = groups["tool"] ?? [], edge = model.edge
+        let groups = rows.groups, questions = staleStatus == nil ? groups["question"] ?? [] : [], stream = groups["stream"] ?? []
+        let entries = groups["entry"] ?? [], tools = groups["tool"] ?? [], edge = staleStatus == nil ? model.edge : nil
         let timing = groups["thinkingMs"] ?? []
         let pc = edge?.pcPrompt != nil
         let text = stream.first { $0.id == "text" }?.string ?? "", thinking = stream.first { $0.id == "thinking" }?.string ?? ""
@@ -78,14 +93,19 @@ private struct Conversation: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Circle().fill(questions.isEmpty && !pc ? PiTheme.accent : PiTheme.waiting).frame(width: 6, height: 6)
-                Text(pc && questions.isEmpty ? "PC で操作待ち" : !questions.isEmpty ? "入力待ち" : running ? "作業中" : "待機").modifier(PiFont(.caption))
+                Text(staleStatus ?? (pc && questions.isEmpty ? "PC で操作待ち" : !questions.isEmpty ? "入力待ち" : running ? "作業中" : "待機")).modifier(PiFont(.caption))
             }.foregroundStyle(PiTheme.secondary).padding(.bottom, 6).accessibilityElement(children: .combine)
             ScrollViewReader { reader in
                 GeometryReader { outer in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 22) {
-                            if loaded && turns.isEmpty && stream.isEmpty && questions.isEmpty && !pc { Text("まだメッセージはありません").foregroundStyle(PiTheme.secondary) }
-                            ForEach(turns) { turn in TurnView(turn: turn, active: turn.id == content.activeTurnID, runForCall: rows.originalRun(toolCallId:), openRun: { agents = AgentSheet(run: $0) }, didToggle: didToggle, openReview: { review = ReviewRoute(turn: turn.id, line: $0) }) }
+                            if staleStatus == nil && loaded && turns.isEmpty && stream.isEmpty && questions.isEmpty && !pc { Text("まだメッセージはありません").foregroundStyle(PiTheme.secondary) }
+                            ForEach(turns) { turn in
+                                TurnView(turn: turn, active: turn.id == content.activeTurnID,
+                                         runForCall: { staleStatus == nil ? rows.originalRun(toolCallId: $0) : nil },
+                                         openRun: { agents = AgentSheet(run: $0) }, didToggle: didToggle,
+                                         openReview: staleStatus == nil ? { review = ReviewRoute(turn: turn.id, line: $0) } : nil)
+                            }
                             if !thinking.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 let thought = WorkLine.streamThought(stream, hasAnswer: !text.isEmpty)
                                 ActiveDisclosure(automatic: thought.automatic, didToggle: didToggle) { Text(verbatim: thinking) } label: { Text(thought.title) }
@@ -130,16 +150,21 @@ private struct Conversation: View {
         }.background(PiTheme.background).foregroundStyle(PiTheme.text)
             .safeAreaInset(edge: .bottom, spacing: 8) {
                 VStack(spacing: 0) {
-                    AgentSummary(counts: rows.subagentCounts) { agents = AgentSheet(run: nil) }
-                    Composer(model: model, key: key, rows: rows, running: running, blocked: !questions.isEmpty || pc)
+                    if staleStatus == nil {
+                        AgentSummary(counts: rows.subagentCounts) { agents = AgentSheet(run: nil) }
+                        Composer(model: model, key: key, rows: rows, running: running, blocked: !questions.isEmpty || pc)
+                    } else if let current = model.rows[key.host] {
+                        DraftList(rows: current, instance: key.target.instance, model: model, key: nil)
+                    }
                 }.background(PiTheme.background)
             }
             .accessibilityHidden(table != nil || photo != nil)
             .sheet(item: $agents) { AgentsView(model: model, key: key, sheet: $0) }
             // A streaming block can disappear at message_end; the presented table must outlive it.
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("変更をレビュー", systemImage: "doc.text.magnifyingglass") { review = ReviewRoute() } } }
+            .toolbar { if staleStatus == nil { ToolbarItem(placement: .topBarTrailing) { Button("変更をレビュー", systemImage: "doc.text.magnifyingglass") { review = ReviewRoute() } } } }
             .sheet(item: $review) { route in ReviewView(model: model, key: key, turns: turns, turn: route.turn, line: route.line) }
-            .modifier(PiSheetMenu(model: model, key: key))
+            .modifier(PiSheetMenu(model: model, key: key, enabled: staleStatus == nil))
+            .onChange(of: staleStatus) { _, status in if status != nil { review = nil; agents = nil } }
             .environment(\.photoContext, photos)
             .fullScreenCover(item: $photo) { shown in
                 PhotoViewer(gallery: shown, context: photos)

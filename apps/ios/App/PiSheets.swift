@@ -3,7 +3,7 @@ import SwiftUI
 extension ChatSheet: Identifiable {}
 
 struct PiSheetMenu: ViewModifier {
-    let model: SessionModel, key: EditorKey
+    let model: SessionModel, key: EditorKey, enabled: Bool
     @State private var openFailed = false
     func body(content: PiSheetMenu.Content) -> some View {
         let shown = model.sheet.flatMap { $0.key == key && $0.page != .commands ? $0 : nil }
@@ -13,7 +13,7 @@ struct PiSheetMenu: ViewModifier {
                     Button("モデル・Thinking", systemImage: "slider.horizontal.3") { open(.model) }
                     Button("使用状況", systemImage: "gauge.with.dots.needle.33percent") { open(.usage) }
                     Button("セッション", systemImage: "bubble.left.and.bubble.right") { open(.session) }
-                } label: { Label("会話の操作", systemImage: "ellipsis.circle") }.accessibilityIdentifier("chat-options")
+                } label: { Label("会話の操作", systemImage: "ellipsis.circle") }.accessibilityIdentifier("chat-options").disabled(!enabled)
             }
         }.sheet(item: Binding(get: { shown }, set: { if $0 == nil, let shown { model.closeSheet(shown) } })) { opened in
             PiSheetPanel(model: model, opened: opened).id(opened.id)
