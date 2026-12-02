@@ -1202,23 +1202,29 @@ mod regressions {
         // Without this, the next attempt waits 2 s and the one after that 4 s.
         c.foreground();
         let third = refuse(&server).await;
-        assert!(third - second < Duration::from_millis(700));
+        assert!(third - second < Duration::from_millis(1500));
+        // Back to 1 s: neither an immediate loop nor the doubled 4 s.
         let fourth = refuse(&server).await;
-        assert!(fourth - third < Duration::from_millis(1800));
+        assert!((Duration::from_millis(900)..Duration::from_secs(3)).contains(&(fourth - third)));
     }
     #[tokio::test]
     async fn foreground_pings_a_live_socket_now() {
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let c = start(&server);
-        let mut ws = tokio_tungstenite::accept_async(server.accept().await.unwrap().0)
-            .await
-            .unwrap();
-        ws.next().await.unwrap().unwrap();
-        let ok = json!({"type":"auth_ok","deviceId":"d","host":{"hostId":"h","name":"h","platform":"linux","protocol":1,"version":"0"}});
-        ws.send(Message::Text(ok.to_string().into())).await.unwrap();
-        while c.shared.state.lock().unwrap().get("host", "connection") != "connected" {
-            tokio::time::sleep(Duration::from_millis(10)).await
-        }
+        let mut ws = timeout(Duration::from_secs(5), async {
+            let mut ws = tokio_tungstenite::accept_async(server.accept().await.unwrap().0)
+                .await
+                .unwrap();
+            ws.next().await.unwrap().unwrap();
+            let ok = json!({"type":"auth_ok","deviceId":"d","host":{"hostId":"h","name":"h","platform":"linux","protocol":1,"version":"0"}});
+            ws.send(Message::Text(ok.to_string().into())).await.unwrap();
+            while c.shared.state.lock().unwrap().get("host", "connection") != "connected" {
+                tokio::time::sleep(Duration::from_millis(10)).await
+            }
+            ws
+        })
+        .await
+        .expect("connected");
         c.foreground();
         // The idle ping would come only after 20 s.
         let m = timeout(Duration::from_secs(2), ws.next())

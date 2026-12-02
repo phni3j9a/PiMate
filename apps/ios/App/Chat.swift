@@ -32,7 +32,8 @@ struct ChatScreen: View {
             }
         }.onChange(of: r.revision, initial: true) { _, _ in
             if let live {
-                kept.display = ["entry", "tool", "stream"].contains { r.groups[$0]?.isEmpty == false } ? live : nil
+                // stream には空の会話でも空文字の text / thinking 行があるので、履歴とツールだけで決める。
+                kept.display = ["entry", "tool"].contains { r.groups[$0]?.isEmpty == false } ? live : nil
             } else if problem != nil { kept.display = nil }
         }.navigationTitle(info.piTitle.isEmpty ? instance : info.piTitle).navigationBarTitleDisplayMode(.inline)
     }
