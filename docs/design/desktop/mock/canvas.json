@@ -1,0 +1,785 @@
+{
+	"v": 3,
+	"createdOnFiles": {
+		"v": 1,
+		"at": "2026-12-02T14:00:00Z"
+	},
+	"title": "PiMate デスクトップ モック v2",
+	"launch": {
+		"view": "canvas",
+		"page": "light"
+	},
+	"pages": [
+		{
+			"id": "light",
+			"name": "ライト"
+		},
+		{
+			"id": "dark",
+			"name": "ダーク"
+		}
+	],
+	"boards": {
+		"Main.dc.html": {
+			"x": 0,
+			"y": 0,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 作業中",
+			"radius": 12,
+			"page": "light"
+		},
+		"Waiting.dc.html": {
+			"x": 1520,
+			"y": 0,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 入力待ち（Pi からの質問）",
+			"radius": 12,
+			"page": "light"
+		},
+		"Failed.dc.html": {
+			"x": 3040,
+			"y": 0,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 失敗で終わったターン",
+			"radius": 12,
+			"page": "light"
+		},
+		"Rich.dc.html": {
+			"x": 4560,
+			"y": 0,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 表・コード・画像・添付",
+			"radius": 12,
+			"page": "light"
+		},
+		"Commands.dc.html": {
+			"x": 0,
+			"y": 1020,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — コマンドの候補",
+			"radius": 12,
+			"page": "light"
+		},
+		"Drop.dc.html": {
+			"x": 1520,
+			"y": 1020,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 画像をドロップ",
+			"radius": 12,
+			"page": "light"
+		},
+		"Empty.dc.html": {
+			"x": 3040,
+			"y": 1020,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 空のセッション",
+			"radius": 12,
+			"page": "light"
+		},
+		"Review.dc.html": {
+			"x": 0,
+			"y": 2340,
+			"w": 1440,
+			"h": 900,
+			"title": "変更レビュー",
+			"radius": 12,
+			"page": "light"
+		},
+		"Subagents.dc.html": {
+			"x": 1520,
+			"y": 2340,
+			"w": 1440,
+			"h": 900,
+			"title": "サブエージェント",
+			"radius": 12,
+			"page": "light"
+		},
+		"GitHub.dc.html": {
+			"x": 3040,
+			"y": 2340,
+			"w": 1440,
+			"h": 900,
+			"title": "GitHub — Issue と PR",
+			"radius": 12,
+			"page": "light"
+		},
+		"Palette.dc.html": {
+			"x": 0,
+			"y": 3660,
+			"w": 1440,
+			"h": 900,
+			"title": "コマンドパレット",
+			"radius": 12,
+			"page": "light"
+		},
+		"Model.dc.html": {
+			"x": 1520,
+			"y": 3660,
+			"w": 1440,
+			"h": 900,
+			"title": "モデル・Thinking",
+			"radius": 12,
+			"page": "light"
+		},
+		"Usage.dc.html": {
+			"x": 3040,
+			"y": 3660,
+			"w": 1440,
+			"h": 900,
+			"title": "使用状況",
+			"radius": 12,
+			"page": "light"
+		},
+		"Menu.dc.html": {
+			"x": 4560,
+			"y": 3660,
+			"w": 1440,
+			"h": 900,
+			"title": "セッションのメニュー（⋯）",
+			"radius": 12,
+			"page": "light"
+		},
+		"Context.dc.html": {
+			"x": 0,
+			"y": 4680,
+			"w": 1440,
+			"h": 900,
+			"title": "右クリックのメニュー",
+			"radius": 12,
+			"page": "light"
+		},
+		"Resume.dc.html": {
+			"x": 1520,
+			"y": 4680,
+			"w": 1440,
+			"h": 900,
+			"title": "過去のセッションを開く（/resume）",
+			"radius": 12,
+			"page": "light"
+		},
+		"Tree.dc.html": {
+			"x": 3040,
+			"y": 4680,
+			"w": 1440,
+			"h": 900,
+			"title": "セッションツリー（/tree）",
+			"radius": 12,
+			"page": "light"
+		},
+		"Confirm.dc.html": {
+			"x": 4560,
+			"y": 4680,
+			"w": 1440,
+			"h": 900,
+			"title": "確認 — この Pi を終了",
+			"radius": 12,
+			"page": "light"
+		},
+		"Viewer.dc.html": {
+			"x": 0,
+			"y": 5700,
+			"w": 1440,
+			"h": 900,
+			"title": "画像を大きく見る",
+			"radius": 12,
+			"page": "light"
+		},
+		"Shortcuts.dc.html": {
+			"x": 1520,
+			"y": 5700,
+			"w": 1440,
+			"h": 900,
+			"title": "キーボードショートカット",
+			"radius": 12,
+			"page": "light"
+		},
+		"New-Pi.dc.html": {
+			"x": 0,
+			"y": 7020,
+			"w": 1440,
+			"h": 900,
+			"title": "新しい Pi",
+			"radius": 12,
+			"page": "light"
+		},
+		"Settings.dc.html": {
+			"x": 1520,
+			"y": 7020,
+			"w": 1440,
+			"h": 900,
+			"title": "設定 — 一般",
+			"radius": 12,
+			"page": "light"
+		},
+		"Machine.dc.html": {
+			"x": 3040,
+			"y": 7020,
+			"w": 1440,
+			"h": 900,
+			"title": "設定 — マシン詳細",
+			"radius": 12,
+			"page": "light"
+		},
+		"Pair.dc.html": {
+			"x": 4560,
+			"y": 7020,
+			"w": 1440,
+			"h": 900,
+			"title": "はじめての起動 — PC の Pi とつなぐ",
+			"radius": 12,
+			"page": "light"
+		},
+		"Pair-Confirm.dc.html": {
+			"x": 0,
+			"y": 8040,
+			"w": 1440,
+			"h": 900,
+			"title": "はじめての起動 — 接続先を確認",
+			"radius": 12,
+			"page": "light"
+		},
+		"First-Step.dc.html": {
+			"x": 1520,
+			"y": 8040,
+			"w": 1440,
+			"h": 900,
+			"title": "最初のペアリング直後",
+			"radius": 12,
+			"page": "light"
+		},
+		"Reconnect.dc.html": {
+			"x": 0,
+			"y": 9360,
+			"w": 1440,
+			"h": 900,
+			"title": "再接続・未確認・送信先の変更",
+			"radius": 12,
+			"page": "light"
+		},
+		"Attach.dc.html": {
+			"x": 1520,
+			"y": 9360,
+			"w": 1440,
+			"h": 900,
+			"title": "PC で操作が必要",
+			"radius": 12,
+			"page": "light"
+		},
+		"Medium.dc.html": {
+			"x": 3040,
+			"y": 9360,
+			"w": 1000,
+			"h": 720,
+			"title": "幅 1080px 未満 — 右ペインを重ねる",
+			"radius": 12,
+			"page": "light"
+		},
+		"Compact.dc.html": {
+			"x": 4120,
+			"y": 9360,
+			"w": 600,
+			"h": 720,
+			"title": "幅 760px 未満 — サイドバーを重ねる",
+			"radius": 12,
+			"page": "light"
+		},
+		"Linux.dc.html": {
+			"x": 0,
+			"y": 10380,
+			"w": 1280,
+			"h": 800,
+			"title": "Linux（GNOME）— タイトルバーなしのウィンドウ",
+			"radius": 12,
+			"page": "light"
+		},
+		"Tokens.dc.html": {
+			"x": 0,
+			"y": 11600,
+			"w": 1440,
+			"h": 1150,
+			"title": "デザイントークン",
+			"radius": 0,
+			"page": "light"
+		},
+		"Components.dc.html": {
+			"x": 1520,
+			"y": 11600,
+			"w": 1440,
+			"h": 790,
+			"title": "部品と状態",
+			"radius": 0,
+			"page": "light"
+		},
+		"Main-Dark.dc.html": {
+			"x": 0,
+			"y": 0,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 作業中",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Waiting-Dark.dc.html": {
+			"x": 1520,
+			"y": 0,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 入力待ち（Pi からの質問）",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Failed-Dark.dc.html": {
+			"x": 3040,
+			"y": 0,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 失敗で終わったターン",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Rich-Dark.dc.html": {
+			"x": 4560,
+			"y": 0,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 表・コード・画像・添付",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Commands-Dark.dc.html": {
+			"x": 0,
+			"y": 1020,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — コマンドの候補",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Drop-Dark.dc.html": {
+			"x": 1520,
+			"y": 1020,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 画像をドロップ",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Empty-Dark.dc.html": {
+			"x": 3040,
+			"y": 1020,
+			"w": 1440,
+			"h": 900,
+			"title": "会話 — 空のセッション",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Review-Dark.dc.html": {
+			"x": 0,
+			"y": 2340,
+			"w": 1440,
+			"h": 900,
+			"title": "変更レビュー",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Subagents-Dark.dc.html": {
+			"x": 1520,
+			"y": 2340,
+			"w": 1440,
+			"h": 900,
+			"title": "サブエージェント",
+			"radius": 12,
+			"page": "dark"
+		},
+		"GitHub-Dark.dc.html": {
+			"x": 3040,
+			"y": 2340,
+			"w": 1440,
+			"h": 900,
+			"title": "GitHub — Issue と PR",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Palette-Dark.dc.html": {
+			"x": 0,
+			"y": 3660,
+			"w": 1440,
+			"h": 900,
+			"title": "コマンドパレット",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Model-Dark.dc.html": {
+			"x": 1520,
+			"y": 3660,
+			"w": 1440,
+			"h": 900,
+			"title": "モデル・Thinking",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Usage-Dark.dc.html": {
+			"x": 3040,
+			"y": 3660,
+			"w": 1440,
+			"h": 900,
+			"title": "使用状況",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Menu-Dark.dc.html": {
+			"x": 4560,
+			"y": 3660,
+			"w": 1440,
+			"h": 900,
+			"title": "セッションのメニュー（⋯）",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Context-Dark.dc.html": {
+			"x": 0,
+			"y": 4680,
+			"w": 1440,
+			"h": 900,
+			"title": "右クリックのメニュー",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Resume-Dark.dc.html": {
+			"x": 1520,
+			"y": 4680,
+			"w": 1440,
+			"h": 900,
+			"title": "過去のセッションを開く（/resume）",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Tree-Dark.dc.html": {
+			"x": 3040,
+			"y": 4680,
+			"w": 1440,
+			"h": 900,
+			"title": "セッションツリー（/tree）",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Confirm-Dark.dc.html": {
+			"x": 4560,
+			"y": 4680,
+			"w": 1440,
+			"h": 900,
+			"title": "確認 — この Pi を終了",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Viewer-Dark.dc.html": {
+			"x": 0,
+			"y": 5700,
+			"w": 1440,
+			"h": 900,
+			"title": "画像を大きく見る",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Shortcuts-Dark.dc.html": {
+			"x": 1520,
+			"y": 5700,
+			"w": 1440,
+			"h": 900,
+			"title": "キーボードショートカット",
+			"radius": 12,
+			"page": "dark"
+		},
+		"New-Pi-Dark.dc.html": {
+			"x": 0,
+			"y": 7020,
+			"w": 1440,
+			"h": 900,
+			"title": "新しい Pi",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Settings-Dark.dc.html": {
+			"x": 1520,
+			"y": 7020,
+			"w": 1440,
+			"h": 900,
+			"title": "設定 — 一般",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Machine-Dark.dc.html": {
+			"x": 3040,
+			"y": 7020,
+			"w": 1440,
+			"h": 900,
+			"title": "設定 — マシン詳細",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Pair-Dark.dc.html": {
+			"x": 4560,
+			"y": 7020,
+			"w": 1440,
+			"h": 900,
+			"title": "はじめての起動 — PC の Pi とつなぐ",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Pair-Confirm-Dark.dc.html": {
+			"x": 0,
+			"y": 8040,
+			"w": 1440,
+			"h": 900,
+			"title": "はじめての起動 — 接続先を確認",
+			"radius": 12,
+			"page": "dark"
+		},
+		"First-Step-Dark.dc.html": {
+			"x": 1520,
+			"y": 8040,
+			"w": 1440,
+			"h": 900,
+			"title": "最初のペアリング直後",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Reconnect-Dark.dc.html": {
+			"x": 0,
+			"y": 9360,
+			"w": 1440,
+			"h": 900,
+			"title": "再接続・未確認・送信先の変更",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Attach-Dark.dc.html": {
+			"x": 1520,
+			"y": 9360,
+			"w": 1440,
+			"h": 900,
+			"title": "PC で操作が必要",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Medium-Dark.dc.html": {
+			"x": 3040,
+			"y": 9360,
+			"w": 1000,
+			"h": 720,
+			"title": "幅 1080px 未満 — 右ペインを重ねる",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Compact-Dark.dc.html": {
+			"x": 4120,
+			"y": 9360,
+			"w": 600,
+			"h": 720,
+			"title": "幅 760px 未満 — サイドバーを重ねる",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Linux-Dark.dc.html": {
+			"x": 0,
+			"y": 10380,
+			"w": 1280,
+			"h": 800,
+			"title": "Linux（GNOME）— タイトルバーなしのウィンドウ",
+			"radius": 12,
+			"page": "dark"
+		},
+		"Tokens-Dark.dc.html": {
+			"x": 0,
+			"y": 11600,
+			"w": 1440,
+			"h": 1150,
+			"title": "デザイントークン",
+			"radius": 0,
+			"page": "dark"
+		},
+		"Components-Dark.dc.html": {
+			"x": 1520,
+			"y": 11600,
+			"w": 1440,
+			"h": 790,
+			"title": "部品と状態",
+			"radius": 0,
+			"page": "dark"
+		}
+	},
+	"order": [
+		"Main.dc.html",
+		"Waiting.dc.html",
+		"Failed.dc.html",
+		"Rich.dc.html",
+		"Commands.dc.html",
+		"Drop.dc.html",
+		"Empty.dc.html",
+		"Review.dc.html",
+		"Subagents.dc.html",
+		"GitHub.dc.html",
+		"Palette.dc.html",
+		"Model.dc.html",
+		"Usage.dc.html",
+		"Menu.dc.html",
+		"Context.dc.html",
+		"Resume.dc.html",
+		"Tree.dc.html",
+		"Confirm.dc.html",
+		"Viewer.dc.html",
+		"Shortcuts.dc.html",
+		"New-Pi.dc.html",
+		"Settings.dc.html",
+		"Machine.dc.html",
+		"Pair.dc.html",
+		"Pair-Confirm.dc.html",
+		"First-Step.dc.html",
+		"Reconnect.dc.html",
+		"Attach.dc.html",
+		"Medium.dc.html",
+		"Compact.dc.html",
+		"Linux.dc.html",
+		"Tokens.dc.html",
+		"Components.dc.html",
+		"Main-Dark.dc.html",
+		"Waiting-Dark.dc.html",
+		"Failed-Dark.dc.html",
+		"Rich-Dark.dc.html",
+		"Commands-Dark.dc.html",
+		"Drop-Dark.dc.html",
+		"Empty-Dark.dc.html",
+		"Review-Dark.dc.html",
+		"Subagents-Dark.dc.html",
+		"GitHub-Dark.dc.html",
+		"Palette-Dark.dc.html",
+		"Model-Dark.dc.html",
+		"Usage-Dark.dc.html",
+		"Menu-Dark.dc.html",
+		"Context-Dark.dc.html",
+		"Resume-Dark.dc.html",
+		"Tree-Dark.dc.html",
+		"Confirm-Dark.dc.html",
+		"Viewer-Dark.dc.html",
+		"Shortcuts-Dark.dc.html",
+		"New-Pi-Dark.dc.html",
+		"Settings-Dark.dc.html",
+		"Machine-Dark.dc.html",
+		"Pair-Dark.dc.html",
+		"Pair-Confirm-Dark.dc.html",
+		"First-Step-Dark.dc.html",
+		"Reconnect-Dark.dc.html",
+		"Attach-Dark.dc.html",
+		"Medium-Dark.dc.html",
+		"Compact-Dark.dc.html",
+		"Linux-Dark.dc.html",
+		"Tokens-Dark.dc.html",
+		"Components-Dark.dc.html"
+	],
+	"notes": {
+		"light-chat": {
+			"x": 0,
+			"y": -260,
+			"text": "会話",
+			"kind": "title1",
+			"maxW": 6000,
+			"page": "light"
+		},
+		"light-inspector": {
+			"x": 0,
+			"y": 2080,
+			"text": "右ペイン — 変更・サブエージェント・GitHub",
+			"kind": "title1",
+			"maxW": 4480,
+			"page": "light"
+		},
+		"light-float": {
+			"x": 0,
+			"y": 3400,
+			"text": "重ねる面 — パレット・メニュー・ポップオーバー・ダイアログ",
+			"kind": "title1",
+			"maxW": 6000,
+			"page": "light"
+		},
+		"light-page": {
+			"x": 0,
+			"y": 6760,
+			"text": "ページ — 新しい Pi・設定・はじめての起動",
+			"kind": "title1",
+			"maxW": 6000,
+			"page": "light"
+		},
+		"light-state": {
+			"x": 0,
+			"y": 9100,
+			"text": "状態 — 再接続・PC で操作・狭いウィンドウ・Linux",
+			"kind": "title1",
+			"maxW": 4720,
+			"page": "light"
+		},
+		"light-system": {
+			"x": 0,
+			"y": 11340,
+			"text": "デザインシステム",
+			"kind": "title1",
+			"maxW": 2960,
+			"page": "light"
+		},
+		"dark-chat": {
+			"x": 0,
+			"y": -260,
+			"text": "会話",
+			"kind": "title1",
+			"maxW": 6000,
+			"page": "dark"
+		},
+		"dark-inspector": {
+			"x": 0,
+			"y": 2080,
+			"text": "右ペイン — 変更・サブエージェント・GitHub",
+			"kind": "title1",
+			"maxW": 4480,
+			"page": "dark"
+		},
+		"dark-float": {
+			"x": 0,
+			"y": 3400,
+			"text": "重ねる面 — パレット・メニュー・ポップオーバー・ダイアログ",
+			"kind": "title1",
+			"maxW": 6000,
+			"page": "dark"
+		},
+		"dark-page": {
+			"x": 0,
+			"y": 6760,
+			"text": "ページ — 新しい Pi・設定・はじめての起動",
+			"kind": "title1",
+			"maxW": 6000,
+			"page": "dark"
+		},
+		"dark-state": {
+			"x": 0,
+			"y": 9100,
+			"text": "状態 — 再接続・PC で操作・狭いウィンドウ・Linux",
+			"kind": "title1",
+			"maxW": 4720,
+			"page": "dark"
+		},
+		"dark-system": {
+			"x": 0,
+			"y": 11340,
+			"text": "デザインシステム",
+			"kind": "title1",
+			"maxW": 2960,
+			"page": "dark"
+		}
+	},
+	"designSystems": []
+}
