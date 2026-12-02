@@ -5,7 +5,9 @@ struct ChatScreen: View {
     let showList: () -> Void
     // 親が host + instance を切り替えるとこの状態も破棄される。
     private struct Display { let key: EditorKey, rows: Rows }
-    @State private var kept: Display?
+    // 逐次表示のたびに覚え直すだけなので、書き換えても再描画しない入れ物に置く。
+    private final class Kept { var display: Display? }
+    @State private var kept = Kept()
     private var rows: Rows { model.rows[host] ?? Rows() }
     var body: some View {
         let r = rows, info = r.groups["instance"]?.first { $0.id == instance }?.object ?? [:]
@@ -14,7 +16,7 @@ struct ChatScreen: View {
         let live: Display? = model.editor.flatMap { key in
             !offline && problem == nil && key.host == host && key.target.instance == instance ? Display(key: key, rows: r) : nil
         }
-        let display = live ?? (problem == nil ? kept : nil)
+        let display = live ?? (problem == nil ? kept.display : nil)
         Group {
             if let display {
                 Conversation(model: model, key: display.key, rows: display.rows, staleStatus: live == nil ? (offline ? "再接続中" : "同期中") : nil, showList: showList)
@@ -30,8 +32,8 @@ struct ChatScreen: View {
             }
         }.onChange(of: r.revision, initial: true) { _, _ in
             if let live {
-                kept = ["entry", "tool", "stream"].contains { r.groups[$0]?.isEmpty == false } ? live : nil
-            } else if problem != nil { kept = nil }
+                kept.display = ["entry", "tool", "stream"].contains { r.groups[$0]?.isEmpty == false } ? live : nil
+            } else if problem != nil { kept.display = nil }
         }.navigationTitle(info.piTitle.isEmpty ? instance : info.piTitle).navigationBarTitleDisplayMode(.inline)
     }
     static func connectionProblem(_ rows: Rows) -> String? {

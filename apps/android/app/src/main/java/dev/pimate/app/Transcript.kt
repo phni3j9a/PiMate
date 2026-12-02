@@ -523,10 +523,10 @@ internal fun notice(
 ): Pair<String, Boolean>? =
     when {
         !selected -> "一覧から Pi を選ぶと、ここに会話が表示されます" to true
-        phase == "\"instance_gone\"" -> "この Pi は終了しました" to true
-        phase == "\"subscribe_error\"" -> "この Pi を開けませんでした" to true
         // 切断中は、中核が会話を持っていない（つながり直すと読み直す）。
         offline -> "PC に再接続しています。書きかけの下書きは残ります。" to false
+        phase == "\"instance_gone\"" -> "この Pi は終了しました" to true
+        phase == "\"subscribe_error\"" -> "この Pi を開けませんでした" to true
         !ready -> "読み込み中…" to false
         !history && !asking && !pcPrompt -> "メッセージを送ると、ここに会話が表示されます" to false
         else -> null

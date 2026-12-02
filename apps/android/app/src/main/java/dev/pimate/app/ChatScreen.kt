@@ -217,11 +217,8 @@ internal fun ChatScreen(
     val view = groups["view"].orEmpty().associate { it.id to it.json }
     val target = m.target
     val editor = m.edits.current
-    val connection = groups["host"].orEmpty().find { it.id == "connection" }?.json
-    val stop = stopped(connection)
-    val offline = connection != "\"connected\"" && stop == null
     // 操作を送れる対象（表示中の会話が読み込み済みで、編集の対象と同じ）。
-    val key = editor?.takeIf { !offline && stop == null && target != null && it.target == target }
+    val key = editor?.takeIf { target != null && it.target == target }
     val active = view["agentActive"] == "true"
     val questions = groups["question"].orEmpty()
     val entryCache = remember(m.selected) { Parsed { entry(JSONObject(it.json)) } }
@@ -275,10 +272,14 @@ internal fun ChatScreen(
         Unit
     }
 
-    var kept by remember { mutableStateOf<KeptTranscript?>(null) }
-    val display = kept.updated(m.host?.id, m.selected, view["phase"], stop, key, rows)
+    val connection = groups["host"].orEmpty().find { it.id == "connection" }?.json
+    val stop = stopped(connection)
+    val offline = connection != "\"connected\"" && stop == null
+    // 逐次表示のたびに覚え直すだけなので、State にはしない（再描画を増やさない）。
+    val kept = remember { arrayOfNulls<KeptTranscript>(1) }
+    val display = kept[0].updated(m.host?.id, m.selected, view["phase"], stop, key, rows)
     val waiting = display?.takeIf { key == null }
-    SideEffect { kept = display }
+    SideEffect { kept[0] = display }
     val pcPrompt = view["pcPrompt"]?.takeIf { it != "null" }?.let(::JSONObject)
     val session = view["session"]?.takeIf { it != "null" }?.let(::JSONObject)
 
@@ -370,7 +371,7 @@ internal fun ChatScreen(
                 }
             }
         }
-    val sheet = ui.sheet?.takeIf { it.second == key }
+    val sheet = ui.sheet?.takeIf { it.second == editor }
     val viewer = ui.viewer?.takeIf { it.first == null || it.first == editor }
     SideEffect {
         if (ui.sheet != null && sheet == null) ui.sheet = null
@@ -474,7 +475,7 @@ internal fun ChatScreen(
                                 }
                             }
                             fun cards() {
-                                if (key == null) return
+                                if (waiting != null) return
                                 if (pcPrompt != null && questions.isEmpty())
                                     item("pcPrompt") {
                                         PcCard(pcPrompt.str("title"), m.attachCommand())
