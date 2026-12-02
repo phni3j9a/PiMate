@@ -1,6 +1,7 @@
 package dev.pimate.app
 
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.filterNotNull
 import org.json.JSONObject
 import uniffi.pimate_ffi.RcMethod
 
@@ -77,6 +78,10 @@ internal class WorkRecord(private val page: suspend (String?) -> JSONObject) {
         return again
     }
 }
+
+/** Loads per change of [child] (null: skip). Changes during a load wait, coalesced; none cancels it. */
+internal suspend fun reloadOnChange(child: () -> String?, load: suspend () -> Unit) =
+    snapshotFlow(child).filterNotNull().collect { load() }
 
 internal fun SessionModel.workRecord(key: EditorKey, run: String, child: String) =
     WorkRecord { cursor ->

@@ -485,8 +485,10 @@ internal fun AgentsPage(
                 var loading by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
                 val has = child.optBoolean("hasTranscript")
-                LaunchedEffect(run.toString(), retry) {
-                    if (has) {
+                // A running run re-arrives every 0.25 s with only `updatedAt` changed: key on the child.
+                val observed by rememberUpdatedState(child.toString().takeIf { has })
+                LaunchedEffect(retry) {
+                    reloadOnChange({ observed }) {
                         loading = true
                         try {
                             checked({ error = it }) {
