@@ -203,7 +203,11 @@ cmd_sync() {
 	vm "mkdir -p $dst"
 	# Ignored files (node_modules, target, .env, ...) are neither sent nor deleted on the VM. --delete-after makes
 	# the receiver judge deletions with the .gitignore files it has just received.
-	rsync -a --delete-after --filter=':- .gitignore' --exclude .git --exclude '.env' --exclude '.env.*' \
+	# macOS openrsync ignores per-directory filters during receiver-side deletion.
+	# Send the root rules explicitly too, or each sync erases the Rust build cache.
+	local root_rules=()
+	[[ ! -f $src/.gitignore ]] || root_rules=(--exclude-from="$src/.gitignore")
+	rsync -a "${root_rules[@]}" --delete-after --filter=':- .gitignore' --exclude .git --exclude '.env' --exclude '.env.*' \
 		-e "ssh ${SSH_OPTS[*]}" "$src/" "devin@127.0.0.1:$dst/"
 	echo "synced $src -> ~/$dst"
 }
