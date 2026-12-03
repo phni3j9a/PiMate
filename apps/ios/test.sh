@@ -6,11 +6,10 @@ if [[ $# != 1 || ! $1 =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
 fi
 id=$1
 suite=${PIMATE_IOS_SUITE:-all}
-case $suite in all|core|machine|light|dark|large) ;; *) echo 'Unknown iOS suite' >&2; exit 64;; esac
+case $suite in all|machine|light|dark|large) ;; *) echo 'Unknown iOS suite' >&2; exit 64;; esac
 umask 077
 cd "$(dirname "$0")/../.."
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$PWD/target"
-apps/ios/prepare.sh
 lab=$(mktemp -d /tmp/pimate-ios.XXXXXX)
 export PIMATE_RUN_DIR="$lab/run" PIMATE_CONFIG_DIR="$lab/config" PI_CODING_AGENT_DIR="$lab/agent" XDG_CONFIG_HOME="$lab/xdg"
 fixtures=(); links=(); booted=
@@ -26,6 +25,12 @@ cleanup() {
 }
 trap cleanup EXIT
 xcrun simctl boot "$id"; booted=yes
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+  # A headless iOS 26 simulator can time out on simctl pbcopy. Do not sync links to the Mac.
+  defaults write com.apple.iphonesimulator PasteboardAutomaticSync -bool false
+  open -a "${DEVELOPER_DIR:-$(xcode-select -p)}/Applications/Simulator.app" --args -CurrentDeviceUDID "$id"
+fi
+apps/ios/prepare.sh
 xcrun simctl bootstatus "$id" -b
 # Only generated swatches enter this disposable photo library.
 python3 - "$lab" <<'PHOTOS'
@@ -71,11 +76,9 @@ start_fixture() {
   export TEST_RUNNER_PIMATE_FIXTURE_PORT=$fixture_port
 }
 # Reuse the loopback management fixture for Host 1 only. Never contact an actual provider.
-if [[ $suite == all || $suite == core || $suite == machine ]]; then
+if [[ $suite == all || $suite == machine ]]; then
   ws_version=$(node -p 'require("./packages/pimate/package-lock.json").packages["node_modules/ws"].version')
   npm install --prefix "$lab/ws" --ignore-scripts --no-audit --no-fund "ws@$ws_version"
-fi
-if [[ $suite == all || $suite == core ]]; then
   NODE_PATH="$lab/ws/node_modules" PIMATE_DEMO_SCREENS=list start_fixture 1
   start_fixture 2
   result="$build/Tests-$(date +%s).xcresult"
@@ -85,6 +88,8 @@ if [[ $suite == all || $suite == core ]]; then
   PIMATE_DEMO_REJECT_FIRST_TREE=1 start_fixture 3
   xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"
   TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateUITests/ProbeTests/testSheetOperations test-without-building
+fi
+if [[ $suite == all || $suite == light ]]; then
   # Exercise the two first-pairing routes separately; each uses a fresh link and test-store namespace.
   agent_start=$SECONDS
   PIMATE_DEMO_CHAT_FAILURE=1 start_fixture 4
