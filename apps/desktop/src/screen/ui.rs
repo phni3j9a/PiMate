@@ -1092,6 +1092,9 @@ pub(super) fn window_drag(el: Stateful<Div>) -> Stateful<Div> {
             } else {
                 w.zoom_window()
             }
+        } else if cfg!(target_os = "macos") {
+            // AppKit needs the mouse-down event, not the first mouse-dragged event.
+            w.start_window_move();
         } else {
             ARMED.set(true);
         }

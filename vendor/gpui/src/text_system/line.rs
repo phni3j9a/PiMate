@@ -362,8 +362,9 @@ fn paint_line(
                     );
                 }
 
+                let paint_origin = glyph_origin + glyph.paint_offset;
                 let max_glyph_bounds = Bounds {
-                    origin: glyph_origin,
+                    origin: paint_origin,
                     size: max_glyph_size,
                 };
 
@@ -371,14 +372,14 @@ fn paint_line(
                 if max_glyph_bounds.intersects(&content_mask.bounds) {
                     if glyph.is_emoji {
                         window.paint_emoji(
-                            glyph_origin + baseline_offset,
+                            paint_origin + baseline_offset,
                             run.font_id,
                             glyph.id,
                             layout.font_size,
                         )?;
                     } else {
                         window.paint_glyph(
-                            glyph_origin + baseline_offset,
+                            paint_origin + baseline_offset,
                             run.font_id,
                             glyph.id,
                             layout.font_size,

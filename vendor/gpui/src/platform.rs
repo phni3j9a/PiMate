@@ -679,6 +679,7 @@ impl PlatformTextSystem for NoopTextSystem {
         for (ix, c) in text.char_indices() {
             if let Some(glyph) = self.glyph_for_char(FontId(0), c) {
                 glyphs.push(ShapedGlyph {
+                    paint_offset: Default::default(),
                     id: glyph,
                     position: point(position, px(0.)),
                     index: ix,

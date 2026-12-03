@@ -51,3 +51,13 @@ Wayland の上限付き画像読み込みは転送開始から合計10秒を期�
 あわせて、cosmic-text が返すグリフの `x_offset`・`y_offset`（GPOS の位置ずらし）を位置に足す。元は捨てていたため、`palt`（日本語の字詰め）で左に寄せる「（」などが次の字と重なった。
 
 上流を更新するときは、隔離 GNOME（`apps/desktop/tests/linux-session.sh shots`）で `pimate-desktop --gallery` を開き、「文字」の節で太さ 400/500/600/700 の「直認誤画骨」がゴシック体の日本の字形で出ること、最初の画面の「PC（この PC でも…」でかっこが重ならないことを確認する。
+
+## 字詰めの描画と文字境界（#114）
+
+Linux の `ShapedGlyph.position` は advance による論理座標とし、GPOS のずれは `paint_offset` としてグリフを描くときだけ足す。これで `palt` の「漢（」のキャレットやクリック位置に「（」の負のオフセットが混入しない。
+
+## macOS のフォントとカスタムヘッダー（#114）
+
+`open_type.rs` はタグと数値の所有者を辞書生成まで保持する。`as_CFTypeRef` は借用で、解放は Rust の所有者に任せる。辞書が retain した Create 規則の配列は生成側の参照を解放する。
+
+透明なタイトルバーだけではその下のカスタムヘッダー全体を移動に使えない。`MacWindow::start_window_move` は [performWindowDragWithEvent:](https://developer.apple.com/documentation/appkit/nswindow/performdrag(with:)) に元の押下イベントを渡す。ダブルクリックには既存の `titlebar_double_click` を使い、macOS の設定に従う。
