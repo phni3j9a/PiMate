@@ -160,7 +160,7 @@ impl Desktop {
             if *section != group {
                 group = section;
                 section_count += 1;
-                list = list.child(p.caption(*section));
+                list = list.child(p.pop_label(*section));
             }
             if i == ix {
                 active_row = ix + section_count;
@@ -170,6 +170,8 @@ impl Desktop {
                 Button::new(("palette-choice", i))
                     .row()
                     .selected(ix == i)
+                    .h(px(34.))
+                    .px(px(10.))
                     .label(label.clone())
                     .on_click(cx.listener(move |app, _, w, cx| app.choose(&choice, w, cx))),
             );

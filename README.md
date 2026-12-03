@@ -389,7 +389,7 @@ Xcode 16.3 以降、iOS 17+。TS 版とは別の `dev.pimate.app.rs.debug` を�
 
 - **macOS:** `PiMate-Desktop-<版>-macos-{arm64,x86_64}.zip`。Apple Silicon / Intel ともネイティブ runner で Metal を含めてビルドし、不要なもう一方のバイナリを配らないため universal にはしません。zip を展開し `PiMate Desktop.app` を「アプリケーション」へ。開発版 `PiMate RS.app` を置換せず LaunchServices が区別できる名前と ID（配布版 `dev.pimate.desktop`、開発版 `dev.pimate.rs.desktop`）です。バンドルを区別しても通常起動の登録・設定の保存先は共通です。
 - **署名の確認:** ad-hoc は改変検出用で発行元の本人確認にはなりません。ブラウザから取得した未公証の `.app` は Gatekeeper に拒否される場合があります。出所と成果物を確認し、信頼できる場合だけ、一度開いて警告を閉じ「システム設定 → プライバシーとセキュリティ → このまま開く」で**そのアプリだけ**許可します（[Apple の手順](https://support.apple.com/102445)）。Gatekeeper 自体を切らず、隔離属性を一括削除しません。
-- **Linux:** `PiMate-Desktop-<版>-linux-{x86_64,aarch64}.tar.gz`。Ubuntu 24.04 同世代の glibc、Wayland または X11/XCB、xkbcommon（x11）、fontconfig、OpenSSL 3、Vulkan ローダーと対応 GPU ドライバ（Mesa 等）、ユーザーセッションの D-Bus と Secret Service の解除済み既定コレクション（GNOME Keyring 等）が必要です。展開後 `bin/pimate-desktop` で起動できます。アプリ一覧にも登録する場合は展開先の `bin/`・`share/` の内容を `~/.local/bin/`・`~/.local/share/` に同じ構造で配置し、デスクトップセッションの PATH に `~/.local/bin` を含めてください。
+- **Linux:** `PiMate-Desktop-<版>-linux-{x86_64,aarch64}.tar.gz`。Ubuntu 24.04 同世代の glibc、Wayland または X11/XCB、xkbcommon（x11）、fontconfig、日本語フォント（Noto Sans CJK JP を推奨。Ubuntu は `fonts-noto-cjk`）、OpenSSL 3、Vulkan ローダーと対応 GPU ドライバ（Mesa 等）、ユーザーセッションの D-Bus と Secret Service の解除済み既定コレクション（GNOME Keyring 等）が必要です。展開後 `bin/pimate-desktop` で起動できます。アプリ一覧にも登録する場合は展開先の `bin/`・`share/` の内容を `~/.local/bin/`・`~/.local/share/` に同じ構造で配置し、デスクトップセッションの PATH に `~/.local/bin` を含めてください。
 
 [Desktop packages](.github/workflows/desktop-package.yml) は PR・main の対象変更で4種類の release archive を Actions artifact に残します。ローカルで組み立てるには同じ OS/CPU でリポジトリ直下から `cargo build --release --locked -p pimate-desktop && apps/desktop/package.sh`（要 `jq`・`cargo-about` 0.9.3・Rust の標準ライブラリのライセンス文書）。MIT LICENSE、依存 crate・標準ライブラリの notices も収録し `dist/` に出力します。
 
@@ -403,7 +403,7 @@ Linux の配布物の接続試験は、tar.gz を展開し、`cargo build --lock
 
 ### デスクトップの操作
 
-左でマシンと Pi を選び、中央で会話を読み書きします。右には変更・サブエージェント・GitHub を開けます（幅 1080px 未満では会話に重ねます）。差分の行を選ぶと下書きに引用されます。モデル・Thinking と使用状況は入力欄の下、セッション操作は会話右上の ⋯ にあります。「新しい Pi」は小さいウィンドウでも本文だけをスクロールでき、下端の「起動」は常に表示されます。
+左でマシンと Pi を選び、中央で会話を読み書きします。左の上には「新しい Pi」と検索、下には設定とショートカット一覧があります。設定を開くと左の一覧が設定の項目に替わり、「← 設定」か Esc で戻ります。右には変更・サブエージェント・GitHub を開けます（幅 1080px 未満では会話に重ねます。入口は会話の右上で、変更の件数と実行中の子の数も出ます）。左の一覧は幅 760px 未満では隠れ、会話の左上のボタンか Ctrl+B で重ねて出します。一覧と会話の境目、会話と右ペインのすき間をドラッグすると幅を変えられます。差分の行を選ぶと下書きに引用されます。モデル・Thinking と使用状況は入力欄の下、セッション操作は会話右上の ⋯ にあります。「新しい Pi」は小さいウィンドウでも本文だけをスクロールでき、下端の「起動」は常に表示されます。
 
 | キー（macOS は Ctrl を ⌘ に読み替え） | 操作 |
 |---|---|
@@ -430,6 +430,7 @@ Xcode（Metal Toolchain を含む）と Rust stable で `apps/desktop/run-macos.
 - Linux は `cargo run --locked -p pimate-desktop`（開発用の模擬登録は末尾に `-- --demo`）。セッションの Secret Service と解除済みの既定コレクションが必要です。GPUI が既に使う `oo7` の暗号化 D-Bus セッションに直接保存するため、別の依存ツリーやファイルへのフォールバックはありません。macOS と同じ条件付き更新・登録形式を使い、読み取りから置換まで同じコレクションを使います。登録一覧と接続準備は画面スレッドの外で処理し、ロック中・既定コレクションなし・サービス利用不可・書き込み発行前の D-Bus 読み取りの5秒の期限超過は Storage エラーです。登録・保存の確認中も画面は操作できます。`CreateItem` を発行した後は返信まで編集ロックを保ち、5秒で失敗とはみなしません。通信断などで保存結果が不明なら、自動再送せず登録一覧を読み直します。サービスの起動・解除後に「登録を読み直す」で再試行してください。
 - Linux の画面を自動で確かめるには `cargo build --locked -p pimate-host -p pimate-desktop` 後、`apps/desktop/tests/linux-session.sh check /tmp/pi-check` と `apps/desktop/tests/linux-session.sh hotplug /tmp/pi-hotplug`。GNOME Shell（Wayland）・IBus/Mozc・gnome-keyring・wl-clipboard・tesseract（英語）・python3-dbus・python3-pil・PID/user namespace が必要です。各回の一時 HOME・D-Bus・仮想モニターで動かし、縮小 WebP のみを指定先に残します。どちらも 50 ms の連続差分中に見出しの一部を選択し、別の模擬クライアントが割り込んだ後、応答が履歴に変わっても同じ文字列だけをコピーできることを確認します。`check` は応答しない keyring を待つ間も画面を操作できること、`hotplug` は変換中のキーボード喪失とマウス追加を検査し、送信回数は模擬 RC の受信時点で照合します。実機でのスリープ復帰・物理入力機器の着脱・X11 の IME は未検証です。
 - 画面を撮るには `SESSION_SECONDS=900 DEMO_SCREENS=list apps/desktop/tests/linux-session.sh shots &` で同じ隔離 GNOME を起動します。`shots` は毎回、自分だけの新しいディレクトリ（`mktemp -d`、権限 700）を作って最初の行にそのパスを表示し、命令の FIFO・ログ・画像をすべてそこに置きます（既存のディレクトリは受け付けません）。表示されたディレクトリの `cmd` に `tests/linux-shots.py` の命令（`click X Y`・`key ctrl+k`・`snap 名前` など）を書くと、結果は `ack`、画像は同じ場所に PNG で残ります。ドライバーが起動できなければ `shots` は失敗で終わります。
+- 画面は [docs/design/desktop](docs/design/desktop/README.md) のモック（v2）に合わせます。色・寸法・文字のトークンと共通部品（ボタン・状態の印・メニューやダイアログの外枠など）は `apps/desktop/src/screen/theme.rs`・`ui.rs` にあり、使い方は [apps/desktop/UI.md](apps/desktop/UI.md)。`cargo run --locked -p pimate-desktop -- --gallery` で部品の見本だけを開けます。Inter と JetBrains Mono を同梱し（`apps/desktop/assets/fonts/`、OFL）、日本語は OS のフォント（Linux は Noto Sans CJK JP、macOS はヒラギノ）で描きます。
 - 画面担当は `screen.rs` と `markdown.rs` を変更できます。`model.rs` の revision と `main.rs` の接続・編集状態は維持してください。Host ごとの配送スレッド → 有界チャネル → GPUI Entity（UI スレッド）。過負荷・大きな差分は snapshot、再登録前の配送は接続の同一性で破棄。編集本文は Host・Pi・session（null 可）別でメモリだけに保持し、送信時のキーを渡します。RC の受付と履歴は別で、結果不明を成功扱いせず自動再送しません。未確認の復元は対象が一致し、入力が空の明示操作だけです。
 
 ツールの出力は会話内で一度開くと、画面外へスクロールして戻っても開いたままです。送信中・割り込み待ち・未確認の本文が長いときは、入力欄の上の待ち一覧をスクロールしてください。逐次の追記で選択範囲より前の表示が変わらなければ選択を保ち、構文の確定などで前の表示が変わったときは、別の箇所を推測せずに選択を解除します。

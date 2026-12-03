@@ -115,7 +115,9 @@ pub(super) fn editor(row: Div, input: Entity<InputState>, disabled: bool) -> Div
     })
 }
 pub(super) fn field(input: &Entity<InputState>, disabled: bool) -> Div {
-    editor(div(), input.clone(), disabled).child(Input::new(input).disabled(disabled))
+    // 枠の色・角丸は theme::sync_component_theme。1 行だけの欄を新しく作るなら ui::Field を使う。
+    editor(div(), input.clone(), disabled)
+        .child(Input::new(input).disabled(disabled).text_size(px(13.)))
 }
 impl OpenMenu {
     pub(super) fn layer(&self) -> AnyElement {

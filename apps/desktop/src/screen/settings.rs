@@ -360,10 +360,10 @@ impl Desktop {
     /// 設定の項目。設定を開いている間、サイドバーの Pi の一覧と入れ替わる（mock の `Settings`）。
     pub(super) fn settings_nav(&self, n: &Navigation, p: &Colors, cx: &Context<Self>) -> Div {
         let nav = n.read(cx);
-        let label = |text: &'static str| {
+        let label = |text: &'static str, top: f32| {
             div()
                 .h(px(28.))
-                .mt(px(10.))
+                .mt(px(top))
                 .px(px(9.))
                 .flex()
                 .flex_none()
@@ -378,16 +378,9 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .gap(px(2.))
             .px(px(10.))
-            .child(
-                self.nav_button(n, "back", "設定", Route::Home, cx)
-                    .nav()
-                    .lead("arrowLeft")
-                    .text_color(p.ink)
-                    .w6()
-                    .child(p.kbd_base(["esc"])),
-            )
-            .child(label("アプリ"));
+            .child(label("アプリ", 4.));
         for (section, id, icon_name, title) in [
             (Section::Display, "display", "monitor", "表示"),
             (Section::Keyboard, "keyboard", "keyboard", "キーボード"),
@@ -405,7 +398,7 @@ impl Desktop {
                     .label(title),
             );
         }
-        items = items.child(label("マシン"));
+        items = items.child(label("マシン", 10.));
         for h in &self.hosts {
             let on = matches!(&nav.route, Route::Machine(id) | Route::Providers(id) if id == &h.id);
             let online = self
@@ -430,7 +423,8 @@ impl Desktop {
             .child(
                 self.section_button(n, Section::Add, "register-machine", cx)
                     .lead("plus")
-                    .label("マシンを追加"),
+                    .label("マシンを追加")
+                    .text_color(p.accent_ink),
             )
             .child(
                 div().px(px(9.)).py(px(8.)).child(
@@ -445,6 +439,16 @@ impl Desktop {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .child(
+                div().flex_none().pt(px(2.)).px(px(10.)).pb(px(8.)).child(
+                    self.nav_button(n, "back", "設定", Route::Home, cx)
+                        .nav()
+                        .lead("arrowLeft")
+                        .text_color(p.ink)
+                        .w6()
+                        .child(p.kbd(["esc"])),
+                ),
+            )
             .child(items)
             .child(
                 div()
@@ -453,10 +457,10 @@ impl Desktop {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
-                    .px(px(18.))
-                    .f12()
+                    .px(px(19.))
+                    .f11()
                     .text_color(p.ink3)
-                    .child(ui::mark(p, 16.))
+                    .child(ui::mark(p, 14.))
                     .child(format!("PiMate {}", env!("CARGO_PKG_VERSION"))),
             )
     }
@@ -671,11 +675,10 @@ impl Desktop {
         }
     }
     /// 会話以外のページ（設定・マシン・案内）と「新しい Pi」の中身。ページはパネルを置き換え、
-    /// 「新しい Pi」は呼ぶ側がダイアログに入れる。`notices` はページのヘッダーの下に出す。
+    /// 「新しい Pi」は呼ぶ側がダイアログに入れる。知らせはページのヘッダーの下に出す。
     pub(super) fn other_panel(
         &mut self,
         n: &Navigation,
-        notices: &mut Vec<Div>,
         p: &Colors,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -778,7 +781,7 @@ impl Desktop {
                 .min_w_0()
                 .min_h_0()
                 .child(header)
-                .when(!is_new, |d| d.children(std::mem::take(notices)))
+                .when(!is_new, |d| d.children(self.notices(p, cx)))
                 .child(
                     div()
                         .min_w_0()

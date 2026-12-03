@@ -618,9 +618,10 @@ pub(crate) struct Button {
     disabled: bool,
     selected: bool,
     tooltip: Option<SharedString>,
-    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_click: Option<Click>,
     tab_stop: bool,
 }
+type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 #[allow(dead_code)] // 種類の一部は段階2以降の画面で使う（見本は --gallery）。
 impl Button {
     pub(super) fn new(id: impl Into<ElementId>) -> Self {

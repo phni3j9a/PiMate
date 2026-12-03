@@ -9,6 +9,7 @@ pub(crate) struct Gallery {
     switch: bool,
     input: Entity<InputState>,
     scroll: ScrollHandle,
+    focus: FocusHandle,
     _tick: Task<()>,
 }
 impl Gallery {
@@ -37,6 +38,7 @@ impl Gallery {
             switch: true,
             input: cx.new(|cx| InputState::new(w, cx).placeholder("名前・フォルダで検索")),
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
             _tick: tick,
         }
     }
@@ -87,6 +89,10 @@ impl Render for Gallery {
         };
         cx.set_global(p);
         sync_component_theme(&p, cx);
+        // Tab で部品を巡れるよう、何もフォーカスしていなければ根に置く。
+        if w.focused(cx).is_none() {
+            w.focus(&self.focus);
+        }
         let row = || div().flex().flex_wrap().items_center().gap(px(8.));
         let sub = |path: &'static str, extra: Option<&'static str>| {
             div()
@@ -532,6 +538,7 @@ impl Render for Gallery {
                     .child(dialog),
             );
         div()
+            .track_focus(&self.focus)
             .size_full()
             .relative()
             .font(ui_font())

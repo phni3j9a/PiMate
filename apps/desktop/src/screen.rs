@@ -254,7 +254,10 @@ impl Desktop {
                 sub,
             )
             .selected(selected)
-            .tooltip(format!("{} · {cwd}", self.host_label(h)))
+            // 右クリックのメニューを開いている間は、行のツールチップをメニューに重ねない。
+            .when(self.context_menu.is_none(), |row| {
+                row.tooltip(format!("{} · {cwd}", self.host_label(h)))
+            })
             .on_click(move |e, w, cx| click(e, w, cx));
         let app = cx.weak_entity();
         context::on_right_click(
@@ -634,6 +637,22 @@ impl Desktop {
             .child(div().flex_1())
             .children(ui::window_controls(p, w))
     }
+    /// ヘッダーの下に出す知らせ: 登録の結果と、送信の結果（別の欄にして、互いに上書きしない）。
+    fn notices(&self, p: &Colors, cx: &Context<Self>) -> Vec<Div> {
+        let mut notices = Vec::new();
+        if let Some(notice) = self.registration_notice(p, cx) {
+            notices.push(notice.mx(px(16.)).mt(px(10.)));
+        }
+        if !self.notice.is_empty() {
+            notices.push(
+                p.caption(self.notice.clone())
+                    .px(px(16.))
+                    .py(px(6.))
+                    .debug_selector(|| "chat-notice".into()),
+            );
+        }
+        notices
+    }
     /// 登録の進み具合・結果・失敗。読み出せないときは、ここから読み直せる。
     fn registration_notice(&self, p: &Colors, cx: &Context<Self>) -> Option<Div> {
         let r = &self.state.registration;
@@ -895,10 +914,23 @@ impl Render for Desktop {
         self.media_keys = None;
         let side = (self.has_sidebar(cx) && (layout == Layout::Narrow || !self.sidebar_hidden))
             .then(|| {
-                p.pane_ring(
-                    self.sidebar(&nav, &p, cx).track_focus(&self.side_focus),
-                    vec![],
-                )
+                // F6 で移ったときの枠。サイドバーはウィンドウの端に接するので、内側に描く。
+                let focused = self.keyboard_focus && self.side_focus.is_focused(w);
+                self.sidebar(&nav, &p, cx)
+                    .relative()
+                    .track_focus(&self.side_focus)
+                    .when(focused, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .rounded(px(theme::R_PANEL))
+                                .border_2()
+                                .border_color(p.accent),
+                        )
+                    })
             });
         // The answer belongs to the pending question, not to the visible workspace panel.
         let editor = self.editor();
@@ -921,21 +953,8 @@ impl Render for Desktop {
             .pane_ring(p.panel().track_focus(&self.main_focus), p.shadow_panel())
             .flex_1()
             .h_full();
-        // ヘッダーの下に出す知らせ（登録の結果と、送信の結果）。
-        let mut notices = Vec::new();
-        if !first && let Some(notice) = self.registration_notice(&p, cx) {
-            notices.push(notice.mx(px(16.)).mt(px(10.)));
-        }
-        if !self.notice.is_empty() {
-            notices.push(
-                p.caption(self.notice.clone())
-                    .px(px(16.))
-                    .py(px(6.))
-                    .debug_selector(|| "chat-notice".into()),
-            );
-        }
         let is_new = matches!(nav.read(cx).route, Route::New(_));
-        let panel = self.other_panel(&nav, &mut notices, &p, w, cx);
+        let panel = self.other_panel(&nav, &p, w, cx);
         let (new_pi, panel) = if is_new { (panel, None) } else { (None, panel) };
         let stage = if let Some(panel) = panel {
             main.child(panel)
@@ -943,10 +962,10 @@ impl Render for Desktop {
             main.child(self.page_header(None, &p, w, cx))
                 .child(self.first_screen(&nav, &p, cx))
         } else if let Some(key) = editor {
-            self.chat_area(main, notices, key, question, &p, w, cx)
+            self.chat_area(main, key, question, &p, w, cx)
         } else if let Some(hint) = self.reconnect_hint() {
             main.child(self.page_header(None, &p, w, cx))
-                .children(notices)
+                .children(self.notices(&p, cx))
                 .child(hint)
         } else {
             let description = self
@@ -955,7 +974,7 @@ impl Render for Desktop {
                 .and_then(|(host, pi)| self.machines.get(host).map(|m| m.rows.subscription(pi)))
                 .unwrap_or_else(|| "左の一覧から Pi を選ぶと、ここに会話が出ます。".into());
             main.child(self.page_header(None, &p, w, cx))
-                .children(notices)
+                .children(self.notices(&p, cx))
                 .child(
                     div()
                         .flex_1()

@@ -22,7 +22,6 @@ impl Desktop {
     pub(super) fn chat_area(
         &mut self,
         mut main: Div,
-        notices: Vec<Div>,
         key: EditorKey,
         question: Option<(String, Entity<super::chat_question::Form>)>,
         p: &Colors,
@@ -197,6 +196,8 @@ impl Desktop {
                             .flex()
                             .flex_1()
                             .min_w_0()
+                            // 幅が足りないときは、状態のチップに重ねず右から切る。
+                            .overflow_hidden()
                             .items_center()
                             .gap(px(6.))
                             .ml(px(4.))
@@ -249,7 +250,7 @@ impl Desktop {
                 // 右ペインを開いている間、ウィンドウの操作はそちらのヘッダーに置く。
                 .children(ui::window_controls(p, w).filter(|_| shown.is_none())),
         );
-        main = main.children(notices);
+        main = main.children(self.notices(p, cx));
         if let Some(rev) = movement {
             let shown = key.clone();
             main = main.child(ui::column(

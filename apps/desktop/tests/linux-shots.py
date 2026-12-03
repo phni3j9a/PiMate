@@ -24,7 +24,7 @@ shot = dbus.Interface(bus.get_object(ss, '/org/gnome/Shell/Screenshot'), ss)
 W, H = (int(v) for v in os.environ.get('MONITOR', '1280x800').split('x'))
 MODS = dict(ctrl=0xffe3, shift=0xffe1, alt=0xffe9, super=0xffeb)
 NAMED = dict(esc=0xff1b, enter=0xff0d, tab=0xff09, up=0xff52, down=0xff54, left=0xff51, right=0xff53,
-             pgup=0xff55, pgdn=0xff56, home=0xff50, end=0xff57, bs=0xff08, space=32, f10=0xffc7, menu=0xff67, delete=0xffff)
+             pgup=0xff55, pgdn=0xff56, home=0xff50, end=0xff57, bs=0xff08, space=32, f6=0xffc3, f10=0xffc7, menu=0xff67, delete=0xffff)
 def key(sym):
     seat.NotifyKeyboardKeysym(sym, True); time.sleep(.05); seat.NotifyKeyboardKeysym(sym, False); time.sleep(.08)
 def move(x, y):

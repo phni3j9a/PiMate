@@ -768,12 +768,16 @@ impl Desktop {
                     })
                     .child(
                         div()
+                            // 読む文は 14px／行 24px、字詰めなし。自分の発言は持ち上げた面に載せる。
+                            .prose()
                             .when(user, |v| {
-                                v.max_w(relative(0.9))
-                                    .rounded(px(theme::R_ROW))
-                                    .bg(p.sel_panel)
-                                    .px_3()
-                                    .py_2()
+                                v.max_w(relative(0.76))
+                                    .rounded(px(theme::R_COMPOSER))
+                                    .bg(p.raised)
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .px(px(12.))
+                                    .py(px(7.))
                             })
                             .child(conversation.update(cx, |c, cx| {
                                 let answer = if stream { &stream_answer } else { &id };

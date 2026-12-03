@@ -37,3 +37,17 @@ Wayland の上限付き画像読み込みは転送開始から合計10秒を期�
 ## フォーカスのスクロール追従（#101）
 
 `ScrollHandle::reveal_focus` は次のレイアウトで、本文内のフォーカス先が見える分だけ縦にスクロールする。「新しい Pi」の Tab 移動後だけ要求し、本文外のフッターや手動スクロールには干渉しない。更新時は `tab_reveals_the_message_and_shift_tab_scrolls_back` を確認する。
+
+## フォントのフォールバックとグリフの位置（#114）
+
+`src/platform/linux/text_system.rs` だけの修正。macOS（CoreText）は変更しない。デスクトップは Inter と JetBrains Mono を同梱し、日本語は OS のフォントに任せる。元の実装は要求フォントにない文字を cosmic-text のフォールバックに任せるが、次の問題があった。
+
+- 同じ太さの面がある系統しか選ばれない。太さ 600 は Noto Sans CJK（400/500/700）を飛ばし、600 を持つ明朝体（Noto Serif CJK）になった。
+- 漢字の字形はロケールが厳密に `ja` のときだけ日本、`ja-JP` や `C` では簡体字（Noto Sans CJK SC）になる。
+- `Font::fallbacks` を Linux では見ていなかった。
+
+修正後は、`Font::fallbacks` が指定されたフォントについて、要求フォントの charmap にない文字（空白を除く）を、fallbacks の順で最初にその文字を持つ系統の「太さが最も近い面」（同じ差なら太い方。CSS と同じ）で描く。面は系統と太さを明示して cosmic-text に渡すので、上の 2 つの選び方を通らない。fallbacks を指定しないフォントの動きは元のまま。
+
+あわせて、cosmic-text が返すグリフの `x_offset`・`y_offset`（GPOS の位置ずらし）を位置に足す。元は捨てていたため、`palt`（日本語の字詰め）で左に寄せる「（」などが次の字と重なった。
+
+上流を更新するときは、隔離 GNOME（`apps/desktop/tests/linux-session.sh shots`）で `pimate-desktop --gallery` を開き、「文字」の節で太さ 400/500/600/700 の「直認誤画骨」がゴシック体の日本の字形で出ること、最初の画面の「PC（この PC でも…」でかっこが重ならないことを確認する。
