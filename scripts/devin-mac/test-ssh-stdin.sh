@@ -11,7 +11,11 @@ export DEVIN_MAC_STATE_DIR="$d" DEVIN_MAC_SESSION=devin-000000000000000000000000
 git rev-parse --show-toplevel >"$d/owner"
 printf '%s\n' "$pid" >"$d/tunnel.pid"
 printf '%s\n' "$DEVIN_MAC_SESSION" >"$d/tunnel.session"
-printf '#!/bin/sh\ncat\n' >"$d/ssh"
+cat >"$d/ssh" <<'MOCK'
+#!/usr/bin/env bash
+# The probe would consume stdin if the caller failed to redirect it.
+case ${!#} in true|cat) cat ;; esac
+MOCK
 chmod +x "$d/ssh"
 export PATH="$d:$PATH"
 result=$(printf 'payload' | "$D" ssh cat)
@@ -23,4 +27,8 @@ read -r _ wait_pid _ <<<"$first"
 "$D" down
 [[ ! -f $d/wait && ! -f $d/owner ]]
 # A reparented process may briefly remain a zombie.
+for _ in {1..20}; do
+  [[ -e /proc/$wait_pid/stat && $(awk '{print $3}' "/proc/$wait_pid/stat") != Z ]] || break
+  sleep 0.05
+done
 [[ ! -e /proc/$wait_pid/stat || $(awk '{print $3}' "/proc/$wait_pid/stat") == Z ]]

@@ -35,6 +35,7 @@ select_vm() {
 			if (( auto )) && [[ $dir == "$base-2" ]]; then SSH_PORT=2223; VNC_PORT=16081; fi
 			printf '%s\n' "$root" >"$dir/owner"
 			exec 9>&-
+			trap '[[ ! -f $STATE_DIR/owner ]] || touch "$STATE_DIR/owner"' EXIT
 			return
 		done
 	done

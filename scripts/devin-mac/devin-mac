@@ -142,8 +142,14 @@ ensure_wait() {
 	local min=$1 token pid born marker prompt
 	[[ $min =~ ^[1-9][0-9]?$|^120$|^1[01][0-9]$ ]] || die 'keepalive: expected 1..120 minutes'
 	if [[ -f $STATE_DIR/wait ]] && read -r token pid born <"$STATE_DIR/wait" && wait_alive; then
-		marker="/tmp/devin-mac-$token"
-		if vm "test -f $marker && end=\$(cat $marker) && test \"\$end\" -gt \"\$(date +%s)\" && next=\$(( \$(date +%s) + $min * 60 )) && { test \"\$end\" -ge \"\$next\" || { echo \"\$next\" > $marker.new && mv $marker.new $marker; }; }"; then return; fi
+		[[ $token =~ ^[a-f0-9-]{36}$ ]] || die 'invalid wait token'
+		if vm "bash -s -- /tmp/devin-mac-$token $min" <<'RENEW'
+set -eu
+now=$(date +%s); next=$((now + $2 * 60))
+read -r end <"$1" && (( end > now )) || exit 1
+if (( next > end )); then echo "$next" >"$1.new" && mv "$1.new" "$1"; fi
+RENEW
+		then return; fi
 	fi
 	stop_wait
 	token=$(cat /proc/sys/kernel/random/uuid); marker="/tmp/devin-mac-$token"
@@ -162,9 +168,9 @@ stop_wait() {
 	read -r token pid born <"$STATE_DIR/wait"
 	[[ $token =~ ^[a-f0-9-]{36}$ ]] || die 'invalid wait token'
 	# Without a tunnel we cannot distinguish a sleeping VM from a broken forward.
+	if wait_alive; then kill -- "-$pid" 2>/dev/null || true; fi
 	open_tunnel </dev/null
 	vm "rm -f /tmp/devin-mac-$token"
-	if wait_alive; then kill -- "-$pid" 2>/dev/null || true; fi
 	rm -f "$STATE_DIR/wait"
 }
 
