@@ -19,64 +19,22 @@ mod settings;
 mod sheet_chat;
 mod sheet_tree;
 mod theme;
+mod ui;
 use super::*;
 pub(crate) use chat_review::Inspector;
 pub(crate) use conversation::History;
 use gpui_component::{
-    Disableable, Selectable, Sizable, TitleBar, WindowExt,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
+    Disableable, Sizable, WindowExt,
     input::{Enter, Input},
     scroll::ScrollableElement,
 };
 use serde_json::Value;
 pub(crate) use settings::Navigation;
 use settings::Route;
-pub(crate) struct Assets;
-macro_rules! mobile_mark {
-    ($name:literal) => {
-        include_bytes!(concat!(
-            "../../ios/App/Assets.xcassets/",
-            $name,
-            ".imageset/",
-            $name,
-            ".svg"
-        ))
-    };
-}
-// 同名のテーマ資産を差し替え、ブランドとウィンドウ装飾はそのまま使う。
-const MARKS: &[(&str, &[u8])] = &[
-    (
-        "icons/search.svg",
-        include_bytes!("screen/lucide/search.svg"),
-    ),
-    ("icons/bell.svg", include_bytes!("screen/lucide/bell.svg")),
-    ("icons/side.svg", include_bytes!("screen/lucide/side.svg")),
-    ("icons/copy.svg", include_bytes!("screen/lucide/copy.svg")),
-    ("icons/diff.svg", include_bytes!("screen/lucide/diff.svg")),
-    ("icons/x.svg", include_bytes!("screen/lucide/x.svg")),
-    (
-        "icons/circle-x.svg",
-        include_bytes!("screen/lucide/circle-x.svg"),
-    ),
-    ("icons/grok-bot.svg", mobile_mark!("grok-bot")),
-    ("icons/laptop.svg", mobile_mark!("lucide-monitor")),
-    ("icons/gear.svg", mobile_mark!("lucide-settings")),
-    ("icons/plus.svg", mobile_mark!("lucide-plus")),
-];
-impl AssetSource for Assets {
-    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        if let Some((_, bytes)) = MARKS.iter().find(|m| m.0 == path) {
-            return Ok(Some((*bytes).into()));
-        }
-        theme::Assets.load(path)
-    }
-    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        let mut paths = theme::Assets.list(path)?;
-        paths.push("icons/grok-bot.svg".into());
-        Ok(paths)
-    }
-}
-use theme::{Colors, Layout, icon};
+use theme::{Colors, Layout, Type};
+pub(crate) use theme::{INSPECTOR, register_fonts};
+pub(crate) use ui::{Assets, Gallery};
+use ui::{Button, State, icon};
 
 pub fn transcript() -> ListState {
     ListState::new(0, ListAlignment::Top, px(100.))
@@ -111,6 +69,26 @@ fn pi_title<'a>(v: &'a Value, id: &'a str) -> &'a str {
 }
 fn github_available(rows: &Rows, host: &str, pi: &str) -> bool {
     rows.get("host", "info")["github"] == true && rows.editor(host, pi).is_some()
+}
+/// 表示用にホームを `~` に縮める（スマホ版と同じ決め方）。コピーやツールチップには元のパスを使う。
+fn tilde(path: &str) -> String {
+    let rest = ["/home/", "/Users/"]
+        .iter()
+        .find_map(|root| {
+            let user = path.strip_prefix(root)?;
+            (!user.is_empty()).then(|| user.split_once('/').map_or("", |(_, rest)| rest))
+        })
+        .or_else(|| {
+            let rest = path.strip_prefix("/root")?;
+            rest.is_empty()
+                .then_some("")
+                .or_else(|| rest.strip_prefix('/'))
+        });
+    match rest {
+        Some("") => "~".into(),
+        Some(rest) => format!("~/{rest}"),
+        None => path.into(),
+    }
 }
 /// 一覧の行の右端に出す、最後の動きからの時間。
 fn ago(now_ms: u64, then_ms: u64) -> String {
@@ -150,10 +128,10 @@ impl Desktop {
             self.spinner_tick = None;
             self.spinner_phase = 0;
         } else if self.spinner_tick.is_none() {
-            // All rows share one tick; the rest of the window needn't redraw between phases.
+            // 作業中の印（2×2 の升）は全部この 1 つの刻みで進む。1 周 1 秒。
             self.spinner_tick = Some(cx.spawn(async |this, cx| {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(200))
+                    .timer(std::time::Duration::from_millis(250))
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     this.spinner_tick = None;
@@ -161,20 +139,6 @@ impl Desktop {
                     cx.notify();
                 });
             }));
-        }
-    }
-    fn working_spinner(&self, color: Hsla) -> Div {
-        let ring = div()
-            .size(px(11.))
-            .flex_none()
-            .rounded_full()
-            .border_2()
-            .border_color(color);
-        match self.spinner_phase {
-            0 => ring.border_t_0(),
-            1 => ring.border_r_0(),
-            2 => ring.border_b_0(),
-            _ => ring.border_l_0(),
         }
     }
     fn waiting_count(&self) -> usize {
@@ -210,49 +174,61 @@ impl Desktop {
             .map_or(0, |d| d.as_millis() as u64);
         let waiting = v["section"] == "waiting";
         let nav = nav.clone();
-        let working = v["working"] == true;
         let failure = v["failureText"].as_str().filter(|s| !s.is_empty());
         let cwd = v["cwd"].as_str().unwrap_or(id);
-        let (detail, color) = if let Some(text) = failure {
-            (format!("失敗: {text}"), p.fail_ink)
+        let state = if failure.is_some() {
+            State::Fail
         } else if waiting {
-            ("入力待ち".to_owned(), p.waiting)
+            State::Wait
+        } else if v["working"] == true {
+            State::Run
         } else {
-            let mut detail = cwd.to_owned();
-            match v["origin"].as_str() {
-                Some("mobile") => detail += " · スマホで起動",
-                Some("grok-bot") => detail += " · Grok Bot",
-                _ => {}
-            }
-            (detail, p.secondary)
+            State::Idle
         };
         let pending = v["subagents"]["waiting"].as_u64().unwrap_or(0);
         let running = v["subagents"]["active"]
             .as_u64()
             .unwrap_or(0)
             .saturating_sub(pending);
-        let counts = [(running, "実行中"), (pending, "入力待ち")]
-            .into_iter()
-            .filter(|(n, _)| *n > 0)
-            .map(|(n, state)| format!("{state} {n}"))
-            .collect::<Vec<_>>()
-            .join(" · ");
+        // 補足の 1 行: 失敗と入力待ちは文字で、ほかは等幅のフォルダに起動元と子の数を添える。
+        let sub = if let Some(text) = failure {
+            div().text_color(p.fail_ink).child(format!("失敗 · {text}"))
+        } else if waiting {
+            div().text_color(p.wait_ink).child("入力待ち")
+        } else {
+            let note = |text: String, color: Hsla| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(div().text_color(p.ink4).child("\u{a0}·\u{a0}"))
+                    .child(div().text_color(color).child(text))
+            };
+            div()
+                .flex()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .mono()
+                        .f(11., 16.)
+                        .child(tilde(cwd)),
+                )
+                .children(match v["origin"].as_str() {
+                    Some("mobile") => Some(note("スマホで起動".into(), p.ink3)),
+                    Some("grok-bot") => Some(note("Grok Bot".into(), p.ink3)),
+                    _ => None,
+                })
+                .when(running > 0, |d| {
+                    d.child(note(format!("子 {running} 実行中"), p.ink3))
+                })
+                .when(pending > 0, |d| {
+                    d.child(note(format!("子 {pending} 入力待ち"), p.wait_ink))
+                })
+        };
         let selected = self
             .selected
             .as_ref()
             .is_some_and(|(a, b)| a == &host && b == &pi);
-        let mark = if working {
-            self.working_spinner(p.secondary).mt(px(4.))
-        } else {
-            p.dot(if failure.is_some() {
-                p.fail
-            } else if waiting {
-                p.wait
-            } else {
-                p.secondary.opacity(0.55)
-            })
-            .mt(px(7.))
-        };
         let row_host = host.clone();
         let row_pi = pi.clone();
         let start = v["startedAt"].as_u64();
@@ -268,62 +244,17 @@ impl Desktop {
         let folder = v["cwd"].as_str().map(str::to_owned);
         let attach = v["abducoSession"].as_str().and_then(state::attach_command);
         let row = p
-            .row(
+            .pi_row(
                 SharedString::from(format!("pi-{}-{id}", h.id)),
-                selected,
-                cx,
+                state,
+                pi_title(v, id).to_owned(),
+                v["updatedAt"]
+                    .as_u64()
+                    .map_or_else(String::new, |t| ago(now, t)),
+                sub,
             )
-            .h(px(theme::ROW + if counts.is_empty() { 0. } else { 18. }))
-            .px_3()
+            .selected(selected)
             .tooltip(format!("{} · {cwd}", self.host_label(h)))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    // Button は中身を幅いっぱいに広げないので、行の内側の幅を決める
-                    // （サイドバーの左右 8px と行の左右 12px を引く）。
-                    .w(px(self.sidebar_width() - 40.))
-                    .child(mark)
-                    .when(v["origin"] == "grok-bot", |row| {
-                        row.child(icon("grok-bot", 14., p.ink))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(pi_title(v, id).to_owned()),
-                            )
-                            .when(!counts.is_empty(), |row| {
-                                row.child(
-                                    p.caption(format!("子: {counts}"))
-                                        .text_color(if pending > 0 {
-                                            p.waiting
-                                        } else {
-                                            p.secondary
-                                        }),
-                                )
-                            })
-                            .child(p.caption(detail).text_color(color).truncate()),
-                    )
-                    .child(
-                        p.caption(if working {
-                            "作業中".to_owned()
-                        } else {
-                            v["updatedAt"]
-                                .as_u64()
-                                .map_or_else(String::new, |t| ago(now, t))
-                        })
-                        .flex_none()
-                        .text_size(rems(0.69)),
-                    ),
-            )
             .on_click(move |e, w, cx| click(e, w, cx));
         let app = cx.weak_entity();
         context::on_right_click(
@@ -396,18 +327,61 @@ impl Desktop {
             },
         )
     }
-    /// サイドバー: 検索欄・要対応・マシンごと・最下段（設定／＋新しい Pi）。
+    /// サイドバー（ベース面）。上端はウィンドウを動かす持ち手で、macOS は信号ボタンの場所を空け、
+    /// ほかはマークを置く。設定を開いている間は、Pi の一覧の代わりに設定の項目を出す。
     fn sidebar(&self, n: &Navigation, p: &Colors, cx: &Context<Self>) -> Div {
-        let group = || {
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .px_3()
-                .pt_3()
-                .pb_1()
-                .text_size(rems(0.75))
-                .text_color(p.secondary)
+        let top = ui::window_drag(div().id("sidebar-top"))
+            .h(px(44.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .pl(px(18.))
+            .pr(px(10.))
+            .when(cfg!(not(target_os = "macos")), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .ml(px(-4.))
+                        .child(ui::mark(p, 16.))
+                        .child(div().f13().w6().child("PiMate")),
+                )
+            })
+            .child(div().flex_1())
+            .child(
+                Button::icon("sidebar-hide", "sidebar")
+                    .on_base()
+                    .tooltip("サイドバーを隠す")
+                    .on_click(
+                        cx.listener(|this, _, w, cx| this.command(keys::Command::Sidebar, w, cx)),
+                    ),
+            );
+        let body = if settings::in_settings(&n.read(cx).route) {
+            self.settings_nav(n, p, cx)
+        } else {
+            self.pi_list(n, p, cx)
+        };
+        div()
+            .debug_selector(|| "sidebar".into())
+            .flex()
+            .flex_col()
+            .flex_none()
+            .h_full()
+            .bg(p.base)
+            .child(top)
+            .child(body)
+    }
+    /// Pi の一覧: 新しい Pi・検索、要対応、マシンごと、下端の設定とショートカット。
+    fn pi_list(&self, n: &Navigation, p: &Colors, cx: &Context<Self>) -> Div {
+        let go = |id: &'static str, route: Route, button: Button| {
+            let n = n.clone();
+            button
+                .debug_selector(move || format!("nav-{id}"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.sidebar_open = false;
+                    this.navigate(&n, route.clone(), cx);
+                }))
         };
         let mut rows = div()
             .id("machine-list")
@@ -415,7 +389,8 @@ impl Desktop {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .px(px(10.));
         let waiting: Vec<_> = self
             .hosts
             .iter()
@@ -430,11 +405,12 @@ impl Desktop {
             .collect();
         if !waiting.is_empty() {
             rows = rows.child(
-                group()
-                    .text_color(p.waiting)
-                    .child(icon("bell", 13., p.waiting))
-                    .child(format!("要対応　{}", waiting.len()))
-                    .debug_selector(|| "sidebar-waiting".into()),
+                p.group_head(
+                    icon("bell", 13., p.wait_ink),
+                    div().text_color(p.wait_ink).child("要対応"),
+                )
+                .child(p.count(waiting.len(), true))
+                .debug_selector(|| "sidebar-waiting".into()),
             );
             for (h, id, v) in waiting {
                 rows = rows.child(self.pi_row(h, id, v, n, p, cx));
@@ -443,29 +419,41 @@ impl Desktop {
         for h in &self.hosts {
             let data = self.machines.get(&h.id).map(|m| &m.rows);
             let state = connection(h, data);
+            let server = data.is_some_and(|d| {
+                d.get("host", "info")["platform"]
+                    .as_str()
+                    .is_some_and(|s| s != "darwin" && s != "macos")
+            });
             rows = rows.child(
-                group()
-                    .child(icon("laptop", 14., p.secondary))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.host_label(h)),
-                    )
-                    .child(
-                        p.dot(if state == "接続中" { p.done } else { p.wait })
-                            .size(px(6.)),
-                    )
-                    .child(div().flex_none().text_size(rems(0.69)).child(state)),
+                p.group_head(
+                    icon(if server { "server" } else { "laptop" }, 13., p.ink3),
+                    self.host_label(h),
+                )
+                .map(|head| {
+                    if state == "接続中" {
+                        // このマシンを選んだ状態で「新しい Pi」を開く。
+                        head.child(go(
+                            "new-here",
+                            Route::New(h.id.clone()),
+                            Button::icon(SharedString::from(format!("new-here-{}", h.id)), "plus")
+                                .small()
+                                .on_base()
+                                .mr(px(-4.))
+                                .tooltip("このマシンで新しい Pi"),
+                        ))
+                    } else {
+                        head.child(div().flex_none().w5().text_color(p.wait_ink).child(state))
+                    }
+                }),
             );
             if let Some(error) = self.state.registration.connection_errors.get(&h.id) {
                 rows = rows.child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_1()
-                        .pl_3()
+                        .gap(px(8.))
+                        .px(px(9.))
+                        .py(px(4.))
                         .child(
                             p.caption(format!("接続できません: {error}"))
                                 .text_color(p.fail_ink)
@@ -476,7 +464,6 @@ impl Desktop {
                             self.reload_button(
                                 SharedString::from(format!("retry-{}", h.id)),
                                 "つなぎ直す",
-                                p,
                                 cx,
                             )
                             .flex_none(),
@@ -492,8 +479,8 @@ impl Desktop {
                         } else {
                             "一覧を取得しています…"
                         })
-                        .px_3()
-                        .py_2(),
+                        .px(px(9.))
+                        .py(px(6.)),
                     );
                 }
                 for (id, v) in entries
@@ -508,9 +495,19 @@ impl Desktop {
                     .peekable();
                 if bots.peek().is_some() {
                     rows = rows.child(
-                        group()
+                        div()
                             .debug_selector(|| "sidebar-bots".into())
-                            .child(icon("grok-bot", 14., p.ink))
+                            .h(px(24.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(7.))
+                            .pl(px(30.))
+                            .pr(px(9.))
+                            .f11()
+                            .w5()
+                            .text_color(p.ink3)
+                            .child(icon("grok-bot", 13., p.ink3))
                             .child("Grok Bot"),
                     );
                     for (id, v) in bots {
@@ -519,65 +516,123 @@ impl Desktop {
                 }
             }
         }
-        let go = |id: &'static str, route: Route, button: Button| {
-            let n = n.clone();
-            button
-                .debug_selector(move || format!("nav-{id}"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.sidebar_open = false;
-                    this.navigate(&n, route.clone(), cx);
-                }))
-        };
         div()
-            .debug_selector(|| "sidebar".into())
             .flex()
             .flex_col()
-            .flex_none()
-            .h_full()
-            .bg(p.surface)
-            .px_2()
-            .pt_3()
-            .pb_2()
+            .flex_1()
+            .min_h_0()
             .child(
-                p.row("sidebar-search", false, cx)
-                    .h(px(theme::CONTROL))
-                    .child(icon("search", 16., p.secondary))
-                    .label("Pi・コマンドを検索")
-                    .on_click(cx.listener(|app, _, w, cx| app.open_palette(false, w, cx))),
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(px(2.))
+                    .pt(px(2.))
+                    .px(px(10.))
+                    .pb(px(8.))
+                    // 「新しい Pi」は白い札にするが、塗りの主ボタンにはしない。
+                    .child(go(
+                        "new-pi",
+                        self.new_route(),
+                        Button::new("new-pi")
+                            .nav()
+                            .selected(true)
+                            .lead("plus")
+                            .label("新しい Pi")
+                            .child(p.kbd([ui::MOD, "N"])),
+                    ))
+                    .child(
+                        Button::new("sidebar-search")
+                            .nav()
+                            .lead("search")
+                            .label("検索")
+                            .child(p.kbd_base([ui::MOD, "K"]))
+                            .on_click(cx.listener(|app, _, w, cx| app.open_palette(false, w, cx))),
+                    ),
             )
             .child(rows)
             .child(
                 div()
+                    .h(px(44.))
                     .flex()
                     .flex_none()
                     .items_center()
-                    .justify_between()
-                    .px_1()
-                    .pt_2()
+                    .gap(px(2.))
+                    .px(px(10.))
                     .child(go(
                         "settings",
                         Route::Settings,
-                        p.text_button("settings", p.secondary, cx)
-                            .child(icon("gear", 16., p.secondary))
-                            .child("設定"),
+                        Button::new("settings")
+                            .ghost()
+                            .on_base()
+                            .lead("settings")
+                            .label("設定"),
                     ))
-                    .child(go(
-                        "new-pi",
-                        self.new_route(),
-                        p.primary("new-pi", cx)
-                            .child(icon("plus", 16., p.on_accent))
-                            .child("新しい Pi"),
-                    )),
+                    .child(div().flex_1())
+                    .child(
+                        Button::icon("shortcuts", "keyboard")
+                            .on_base()
+                            .tooltip("キーボードショートカット")
+                            .on_click(cx.listener(|app, _, w, cx| app.open_palette(true, w, cx))),
+                    ),
             )
     }
     fn sidebar_width(&self) -> f32 {
         let (min, max) = theme::SIDEBAR_RANGE;
         self.sidebar_width.unwrap_or(theme::SIDEBAR).clamp(min, max)
     }
-    fn sidebar_toggle(&self, p: &Colors, cx: &Context<Self>) -> Button {
-        p.icon_button("sidebar-toggle", "side", "Pi の一覧", cx)
+    /// サイドバーが会話の横に並んでいるか（隠した・760px 未満・マシンなしでは並ばない）。
+    fn sidebar_docked(&self, w: &Window, cx: &App) -> bool {
+        self.has_sidebar(cx)
+            && !self.sidebar_hidden
+            && Layout::of(w.viewport_size().width) != Layout::Narrow
+    }
+    /// マシンが 1 台もないうちは並べる Pi がないので出さない。設定の項目はサイドバーに出す。
+    fn has_sidebar(&self, cx: &App) -> bool {
+        !self.hosts.is_empty()
+            || self
+                .navigation
+                .as_ref()
+                .is_some_and(|n| settings::in_settings(&n.read(cx).route))
+    }
+    fn sidebar_toggle(&self, cx: &Context<Self>) -> Button {
+        Button::icon("sidebar-toggle", "sidebar")
+            .tooltip("サイドバーを開く")
             .debug_selector(|| "sidebar-toggle".into())
             .on_click(cx.listener(|this, _, w, cx| this.command(keys::Command::Sidebar, w, cx)))
+    }
+    /// パネルのヘッダー（48px）。ウィンドウを動かす持ち手で、サイドバーが横にないときは
+    /// 左に信号ボタンの場所（macOS）とサイドバーを開くボタンを置く。右端には
+    /// `ui::window_controls` を足す（いちばん右のパネルだけ）。
+    fn panel_header(
+        &self,
+        id: &'static str,
+        p: &Colors,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let docked = self.sidebar_docked(w, cx);
+        ui::window_drag(p.header().id(id))
+            .when(
+                !docked && cfg!(target_os = "macos") && !w.is_fullscreen(),
+                |d| d.child(div().w(px(56.)).flex_none()),
+            )
+            .when(!docked && self.has_sidebar(cx), |d| {
+                d.child(self.sidebar_toggle(cx).ml(px(-8.)))
+            })
+    }
+    /// 会話のヘッダーがない画面（ページ・空の画面）のヘッダー: タイトルと、右端のウィンドウの操作。
+    fn page_header(
+        &self,
+        title: Option<SharedString>,
+        p: &Colors,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        self.panel_header("page-header", p, w, cx)
+            .children(title.map(|t| p.title(t)))
+            .child(div().flex_1())
+            .children(ui::window_controls(p, w))
     }
     /// 登録の進み具合・結果・失敗。読み出せないときは、ここから読み直せる。
     fn registration_notice(&self, p: &Colors, cx: &Context<Self>) -> Option<Div> {
@@ -594,10 +649,17 @@ impl Desktop {
         };
         Some(
             p.card()
+                .px(px(12.))
+                .py(px(8.))
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap_1()
+                .gap(px(4.))
+                .f12()
+                .text_color(p.ink2)
+                .when(warning, |card| {
+                    card.bg(p.fail_soft).border_color(p.fail_line)
+                })
                 .debug_selector(|| "registration-notice".into())
                 // 保存の応答は待ち続けることがある。その間も画面は操作できるよう、幕は出さない。
                 .when(self.pairing, |card| card.child("登録・保存の結果を確認中…"))
@@ -610,12 +672,13 @@ impl Desktop {
                 })
                 .children(r.error.map(|e| {
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .font_family("monospace")
+                        .w6()
+                        .mono()
+                        .text_color(p.fail_ink)
                         .child(format!("Error: {e}"))
                 }))
                 .when(warning, |card| {
-                    card.child(self.reload_button("reload", "登録を読み直す", p, cx))
+                    card.child(self.reload_button("reload", "登録を読み直す", cx))
                 }),
         )
     }
@@ -624,10 +687,10 @@ impl Desktop {
         &self,
         id: impl Into<ElementId>,
         label: &'static str,
-        p: &Colors,
         cx: &Context<Self>,
     ) -> Button {
-        p.text_button(id, p.accent_ink, cx)
+        Button::new(id)
+            .link()
             .label(label)
             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
     }
@@ -646,11 +709,14 @@ impl Desktop {
         let choices = (cancel.clone(), accept.clone());
         let confirm = accept.clone();
         let ring = |focus: &FocusHandle| {
-            div().track_focus(focus).when(self.keyboard_focus, |d| {
-                d.focus(|d| d.border_2().border_color(p.accent))
-            })
+            p.focus_ring(
+                div().rounded(px(theme::R_CONTROL)).track_focus(focus),
+                vec![],
+            )
         };
-        let card = div()
+        let (name, address) = target.rsplit_once(" · ").unwrap_or((target, ""));
+        let card = p
+            .dialog()
             .key_context("PairDialog")
             .on_action(move |_: &keys::PairTab, w, cx| {
                 w.focus(if choices.0.is_focused(w) {
@@ -670,46 +736,34 @@ impl Desktop {
                     cx.notify()
                 }
             }))
-            .w(px(380.))
+            .w(px(400.))
             .max_w(relative(0.9))
-            .p_5()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .rounded(px(theme::R_CARD))
-            .bg(p.bg)
-            .shadow_lg()
-            .debug_selector(|| "pair-dialog".into());
-        let (name, address) = target.rsplit_once(" · ").unwrap_or((target, ""));
-        let card = card
-            .child(p.caption("接続先を確認"))
+            .debug_selector(|| "pair-dialog".into())
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name.to_owned()),
-            )
-            .child(p.caption(address.to_owned()).font_family("monospace"))
-            .child(
-                div()
-                    .mt_3()
                     .flex()
-                    .justify_end()
-                    .items_center()
-                    .gap_2()
+                    .flex_col()
+                    .gap(px(4.))
+                    .p(px(16.))
+                    .child(p.dialog_title("接続先を確認"))
+                    .child(div().mt(px(6.)).w6().child(name.to_owned()))
+                    .child(p.caption(address.to_owned()).mono()),
+            )
+            .child(
+                p.dialog_foot()
                     .child(
-                        ring(&cancel).child(
-                            p.text_button("cancel", p.secondary, cx)
-                                .label("キャンセル")
-                                .on_click(cx.listener(|this, _, w, cx| {
-                                    this.confirmation = None;
-                                    this.restore_input(w, cx);
-                                    cx.notify()
-                                })),
-                        ),
+                        ring(&cancel).child(Button::new("cancel").label("キャンセル").on_click(
+                            cx.listener(|this, _, w, cx| {
+                                this.confirmation = None;
+                                this.restore_input(w, cx);
+                                cx.notify()
+                            }),
+                        )),
                     )
                     .child(
                         ring(&accept).child(
-                            p.primary("pair", cx)
+                            Button::new("pair")
+                                .primary()
                                 .label("この接続先を登録")
                                 .disabled(self.pairing)
                                 .on_click(cx.listener(|this, _, w, cx| {
@@ -721,12 +775,13 @@ impl Desktop {
             );
         Some(p.scrim().items_center().justify_center().child(card))
     }
-    /// 3ペインの入れ物。幅に応じてサイドバーとインスペクターを並べるか重ねる。
+    /// ウィンドウの中身を並べる。サイドバー（ベース面）の右に、パネルを 8px の余白で置く。
+    /// 760px 未満ではサイドバーを並べず、覆いの上に重ねて出す。
     fn panes(
         &self,
         layout: Layout,
         side: Option<Div>,
-        main: Div,
+        stage: Div,
         p: &Colors,
         cx: &Context<Self>,
     ) -> (Div, Option<Div>) {
@@ -735,8 +790,16 @@ impl Desktop {
         let side = side.map(|s| s.w(px(width)));
         let mut panes = div().relative().flex().flex_1().min_h_0();
         let mut overlay = None;
+        let gutter = px(theme::GUTTER);
+        let stage = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .p(gutter)
+            .child(stage);
         match side {
-            Some(side) if layout != Layout::Narrow => {
+            Some(side) if layout != Layout::Narrow && !self.sidebar_hidden => {
                 panes = panes
                     .on_drag_move(cx.listener(
                         move |this, e: &DragMoveEvent<DragSidebar>, _, cx| {
@@ -751,14 +814,16 @@ impl Desktop {
                             .and_then(|p| state::save_sidebar_width(&p, this.sidebar_width()));
                     }))
                     .child(side)
+                    // サイドバーの右はすぐパネルなので、左の余白は取らない（mock の stage）。
+                    .child(stage.pl_0())
                     .child(
                         div()
                             .id("sidebar-handle")
                             .absolute()
-                            .top_0()
-                            .left(px(width - 3.))
-                            .w(px(6.))
-                            .h_full()
+                            .top(px(theme::HEADER))
+                            .bottom_0()
+                            .left(px(width - 4.))
+                            .w(gutter)
                             .cursor_col_resize()
                             .on_drag(DragSidebar, |drag, _, _, cx| {
                                 cx.stop_propagation();
@@ -766,11 +831,14 @@ impl Desktop {
                             }),
                     )
             }
-            side => overlay = side.filter(|_| self.sidebar_open),
+            side => {
+                overlay = side.filter(|_| self.sidebar_open);
+                panes = panes.child(stage)
+            }
         }
-        panes = panes.child(main);
         let overlay = overlay.map(|side| {
             p.scrim()
+                .p(gutter)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, w, cx| {
@@ -780,7 +848,9 @@ impl Desktop {
                     }),
                 )
                 .child(
-                    side.shadow_lg()
+                    side.rounded(px(theme::R_PANEL))
+                        .overflow_hidden()
+                        .shadow(p.shadow_dialog())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
                 )
         });
@@ -799,8 +869,14 @@ impl Render for Desktop {
         w.set_text_scale(self.size / 16.);
         let p = Colors {
             keyboard_focus: self.keyboard_focus,
+            phase: self.spinner_phase,
             ..Colors::new(dark)
         };
+        // 部品（Button など）は描くときにここからテーマを読む。
+        if cx.try_global::<Colors>() != Some(&p) {
+            cx.set_global(p);
+        }
+        theme::sync_component_theme(&p, cx);
         self.sync_title(w);
         let layout = Layout::of(w.viewport_size().width);
         if self.search.is_none() {
@@ -817,17 +893,13 @@ impl Render for Desktop {
         self.chat_keys = None;
         self.slash_visible = false;
         self.media_keys = None;
-        // マシンが1台もないうちは、並べる Pi がないのでサイドバーを出さない。
-        let side = (!self.hosts.is_empty() && (layout == Layout::Narrow || !self.sidebar_hidden))
+        let side = (self.has_sidebar(cx) && (layout == Layout::Narrow || !self.sidebar_hidden))
             .then(|| {
-                self.sidebar(&nav, &p, cx)
-                    .track_focus(&self.side_focus)
-                    .when(self.keyboard_focus, |d| {
-                        d.focus(|d| d.border_2().border_color(p.accent))
-                    })
+                p.pane_ring(
+                    self.sidebar(&nav, &p, cx).track_focus(&self.side_focus),
+                    vec![],
+                )
             });
-        let toggle =
-            (side.is_some() && layout == Layout::Narrow).then(|| self.sidebar_toggle(&p, cx));
         // The answer belongs to the pending question, not to the visible workspace panel.
         let editor = self.editor();
         if editor.as_ref() != self.history.as_ref().map(|h| &h.key) {
@@ -844,91 +916,59 @@ impl Render for Desktop {
         });
         let home = nav.read(cx).route == Route::Home;
         let first = home && self.hosts.is_empty();
-        let mut main = div()
-            .track_focus(&self.main_focus)
-            .when(self.keyboard_focus, |d| {
-                d.focus(|d| d.border_2().border_color(p.accent))
-            })
-            .flex()
-            .flex_col()
+        // 会話・ページを載せるパネル。F6 で移ったときはアクセントの枠を出す。
+        let main = p
+            .pane_ring(p.panel().track_focus(&self.main_focus), p.shadow_panel())
             .flex_1()
-            .min_w_0()
             .h_full();
+        // ヘッダーの下に出す知らせ（登録の結果と、送信の結果）。
+        let mut notices = Vec::new();
         if !first && let Some(notice) = self.registration_notice(&p, cx) {
-            main = main.child(notice.mx_4().mt_3());
+            notices.push(notice.mx(px(16.)).mt(px(10.)));
         }
         if !self.notice.is_empty() {
-            main = main.child(
+            notices.push(
                 p.caption(self.notice.clone())
-                    .px_4()
-                    .py_2()
+                    .px(px(16.))
+                    .py(px(6.))
                     .debug_selector(|| "chat-notice".into()),
             );
         }
-        // 会話のヘッダーがない画面では、狭いときの一覧のボタンだけを上に置く。
-        let bar = |toggle: Option<Button>| {
-            toggle.map(|t| {
-                div()
-                    .h(px(theme::HEADER))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .child(t)
-            })
-        };
         let is_new = matches!(nav.read(cx).route, Route::New(_));
-        let panel = self.other_panel(&nav, &p, w, cx);
+        let panel = self.other_panel(&nav, &mut notices, &p, w, cx);
         let (new_pi, panel) = if is_new { (panel, None) } else { (None, panel) };
-        if let Some(panel) = panel {
-            main = main
-                .children(bar(toggle))
-                .child(div().flex().flex_1().min_h_0().child(panel));
+        let stage = if let Some(panel) = panel {
+            main.child(panel)
         } else if first {
-            main = main.child(self.first_screen(&nav, &p, cx));
+            main.child(self.page_header(None, &p, w, cx))
+                .child(self.first_screen(&nav, &p, cx))
         } else if let Some(key) = editor {
-            main = self.chat_area(main, key, question, &p, w, cx);
+            self.chat_area(main, notices, key, question, &p, w, cx)
         } else if let Some(hint) = self.reconnect_hint() {
-            main = main.children(bar(toggle)).child(hint);
+            main.child(self.page_header(None, &p, w, cx))
+                .children(notices)
+                .child(hint)
         } else {
             let description = self
                 .selected
                 .as_ref()
                 .and_then(|(host, pi)| self.machines.get(host).map(|m| m.rows.subscription(pi)))
                 .unwrap_or_else(|| "左の一覧から Pi を選ぶと、ここに会話が出ます。".into());
-            main = main.children(bar(toggle)).child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .p_4()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(rems(1.06))
-                            .child("会話を開く"),
-                    )
-                    .child(div().text_color(p.secondary).child(description)),
-            );
-        }
-        // Linux で OS がタイトルバーを描かない（GNOME）ときだけ、アプリが描く。
-        let titlebar = (cfg!(target_os = "linux")
-            && matches!(w.window_decorations(), Decorations::Client { .. }))
-        .then(|| {
-            TitleBar::new().bg(p.fill2).border_color(p.fill2).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_center()
-                    .text_size(rems(0.75))
-                    .text_color(p.secondary)
-                    .child(self.title.clone()),
-            )
-        });
+            main.child(self.page_header(None, &p, w, cx))
+                .children(notices)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.))
+                        .p(px(16.))
+                        .child(div().f15().w6().child("会話を開く"))
+                        .child(div().text_color(p.ink3).child(description)),
+                )
+        };
         if w.focused(cx).is_none() {
             w.focus(&self.root_focus);
         }
@@ -941,23 +981,15 @@ impl Render for Desktop {
                 }
             }),
         );
-        let (panes, mut sidebar) = self.panes(layout, side, main, &p, cx);
+        let (panes, mut sidebar) = self.panes(layout, side, stage, &p, cx);
         let mut new_pi = new_pi.map(|panel| {
             p.scrim().items_center().justify_center().child(
-                div()
+                p.dialog()
                     .id("new-pi-dialog")
                     .debug_selector(|| "new-pi-dialog".into())
                     .track_focus(&self.modal_focus)
-                    .occlude()
-                    .flex()
-                    .flex_col()
                     .w(px(560.))
-                    .max_w_full()
                     .h(relative(0.86))
-                    .bg(p.surface)
-                    .rounded(px(theme::R_CARD))
-                    .shadow_lg()
-                    .overflow_hidden()
                     .child(panel),
             )
         });
@@ -967,10 +999,10 @@ impl Render for Desktop {
             .flex()
             .flex_col()
             .size_full()
-            .bg(p.bg)
+            .bg(p.base)
             .text_color(p.ink)
-            .text_size(rems(0.875))
-            .children(titlebar)
+            .font(theme::ui_font())
+            .f13()
             .child(panes);
         for layer in stack {
             use keys::Overlay::*;
@@ -1075,7 +1107,7 @@ mod tests {
             cx.notify();
         });
         w.run_until_parked();
-        for (ms, phase) in [(199, 0), (1, 1), (200, 2)] {
+        for (ms, phase) in [(249, 0), (1, 1), (250, 2)] {
             w.executor().advance_clock(Duration::from_millis(ms));
             assert_eq!(desktop.read_with(w, |d, _| d.spinner_phase), phase);
         }
@@ -1084,7 +1116,7 @@ mod tests {
             cx.notify();
         });
         w.run_until_parked();
-        w.executor().advance_clock(Duration::from_millis(400));
+        w.executor().advance_clock(Duration::from_millis(500));
         desktop.read_with(w, |d, _| {
             assert!(d.spinner_tick.is_none());
             assert_eq!(d.spinner_phase, 0);
@@ -1153,6 +1185,21 @@ mod tests {
         (desktop, w, socket)
     }
     #[test]
+    fn home_is_shortened_only_for_display() {
+        for (path, shown) in [
+            ("/home/me/code/demo", "~/code/demo"),
+            ("/Users/me", "~"),
+            ("/home/me/", "~"),
+            ("/root/ops", "~/ops"),
+            ("/root", "~"),
+            ("/rootfs/x", "/rootfs/x"),
+            ("/home/", "/home/"),
+            ("/srv/app", "/srv/app"),
+        ] {
+            assert_eq!(super::tilde(path), shown);
+        }
+    }
+    #[test]
     fn row_time_and_window_title_follow_the_design() {
         let minute = 60_000;
         for (age, text) in [
@@ -1196,17 +1243,18 @@ mod tests {
             w.run_until_parked();
             let at = format!("{font} {width}");
             // The header stays one line: fixed height, nothing wrapped below or cut off.
+            // The panel sits on the base with an 8px gutter, and directly beside a docked sidebar.
             let header = w.debug_bounds("chat-header").unwrap();
-            assert_eq!(header.size.height, px(52.), "{at}");
-            assert_eq!(header.left(), px(if docked { 264. } else { 0. }), "{at}");
-            assert_eq!(header.right(), px(width), "{at}");
-            let mut parts = vec!["chat-title", "nav-github"];
+            assert_eq!(header.size.height, px(48.), "{at}");
+            assert_eq!(header.top(), px(8.), "{at}");
+            assert_eq!(header.left(), px(if docked { 272. } else { 8. }), "{at}");
+            assert_eq!(header.right(), px(width - 8.), "{at}");
+            let mut parts = vec!["chat-title", "chat-status", "nav-github"];
             if docked {
                 let side = w.debug_bounds("sidebar").unwrap();
                 assert_eq!((side.left(), side.right()), (px(0.), header.left()));
             } else {
-                // Without room for its text, the state keeps a mark with a tooltip to hover.
-                parts.extend(["sidebar-toggle", "chat-status"]);
+                parts.push("sidebar-toggle");
             }
             for part in parts {
                 let b = w.debug_bounds(part).unwrap();
@@ -1219,9 +1267,14 @@ mod tests {
                     "{part} at {at}: {b:?}"
                 );
             }
-            // The conversation keeps a 720px column (plus its 16px gutters) in the middle.
+            // The conversation keeps a 760px column (plus its rows' 16px gutters) in the middle,
+            // at least 8px inside the panel.
             let column = w.debug_bounds("chat-column").unwrap();
-            assert_eq!(column.size.width, header.size.width.min(px(752.)), "{at}");
+            assert_eq!(
+                column.size.width,
+                (header.size.width - px(16.)).min(px(792.)),
+                "{at}"
+            );
             assert_eq!(
                 column.left() - header.left(),
                 header.right() - column.right(),
@@ -1232,7 +1285,7 @@ mod tests {
         let toggle = w.debug_bounds("sidebar-toggle").unwrap().center();
         w.simulate_click(toggle, Default::default());
         desktop.read_with(w, |d, _| assert!(d.sidebar_open));
-        assert_eq!(w.debug_bounds("chat-header").unwrap().left(), px(0.));
+        assert_eq!(w.debug_bounds("chat-header").unwrap().left(), px(8.));
         w.simulate_click(point(px(400.), px(400.)), Default::default());
         desktop.read_with(w, |d, _| {
             assert!(!d.sidebar_open);
@@ -1267,7 +1320,12 @@ mod tests {
         // Desktop::new never reads the saved width, so these tests don't depend on the user's file.
         let (desktop, w, _socket) = open_chat(cx);
         w.simulate_resize(size(px(1280.), px(800.)));
-        for (saved, shown) in [(None, 264.), (Some(300.), 300.), (Some(1000.), 360.)] {
+        for (saved, shown) in [
+            (None, 272.),
+            (Some(300.), 300.),
+            (Some(100.), 232.),
+            (Some(1000.), 360.),
+        ] {
             desktop.update(w, |d, cx| {
                 d.sidebar_width = saved;
                 cx.notify()
@@ -1363,7 +1421,10 @@ mod tests {
                 });
                 w.run_until_parked();
             }
-            click(w, "nav-back");
+            // 設定からは、サイドバーの「← 設定」で会話へ戻る。GitHub は右ペインなので戻る操作がない。
+            if dest == "nav-settings" {
+                click(w, "nav-back");
+            }
             click(w, "question-card");
             w.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into())));
             w.simulate_keystrokes(if cfg!(target_os = "macos") {
@@ -1905,11 +1966,12 @@ mod key_tests {
             w.run_until_parked();
             let pane = w.debug_bounds("inspector").unwrap();
             let header = w.debug_bounds("chat-header").unwrap();
-            assert_eq!(pane.right(), gpui::px(width));
+            // Docked beside the conversation with the 8px gutter; overlaid on it below 1080px.
+            assert_eq!(pane.right(), gpui::px(width - 8.));
             assert_eq!(
                 header.right(),
                 if width >= 1080. {
-                    pane.left()
+                    pane.left() - gpui::px(8.)
                 } else {
                     pane.right()
                 }

@@ -276,8 +276,8 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .bg(p.surface)
-                    .rounded_md()
+                    .bg(p.raised)
+                    .rounded(px(theme::R_CONTROL))
                     .p_3();
                 if let Some(record) = &r.shown {
                     log = log
@@ -387,7 +387,8 @@ impl Desktop {
                     let unit = unit.clone();
                     let pg = page.clone();
                     body = body.child(context::field(&input, disable)).child(
-                        p.primary("instruct-child", cx)
+                        Button::new("instruct-child")
+                            .primary()
                             .label(label)
                             .disabled(disable || text.trim().is_empty())
                             .on_click(cx.listener(move |this, _, w, cx| {
@@ -499,8 +500,8 @@ impl Desktop {
                     }
                     let mut card = div()
                         .p_3()
-                        .rounded_md()
-                        .bg(p.surface)
+                        .rounded(px(theme::R_CONTROL))
+                        .bg(p.raised)
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -556,7 +557,7 @@ impl Desktop {
                     .items_center()
                     .justify_between()
                     .border_b_1()
-                    .border_color(p.border)
+                    .border_color(p.line)
                     .child(title)
                     .when(detail, |d| {
                         d.child(Button::new("back-agents").label("一覧に戻る").on_click(

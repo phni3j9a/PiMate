@@ -134,7 +134,7 @@ impl Desktop {
             modal_focus: cx.focus_handle(),
             popover_anchors: Default::default(),
             inspector_focus: cx.focus_handle(),
-            inspector_width: 400.,
+            inspector_width: screen::INSPECTOR,
             keyboard_focus: false,
             navigation: None,
             chat_keys: None,
@@ -504,48 +504,66 @@ fn main() {
         println!("pimate-desktop {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    Application::new().with_assets(screen::Assets).run(|cx| {
-        gpui_component::init(cx);
-        screen::keys::init(cx);
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit()
-            }
-        })
-        .detach();
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1280.), px(800.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(480.), px(480.))),
-                window_decorations: Some(
-                    if draws_own_titlebar(
-                        &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
-                        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
-                    ) {
-                        WindowDecorations::Client
-                    } else {
-                        WindowDecorations::Server
-                    },
-                ),
-                ..Default::default()
-            },
-            |w, cx| {
-                let view = cx.new(|cx| {
-                    let mut app =
-                        Desktop::new(Arc::new(Core::new(Arc::new(store::Store::open()))), w, cx);
-                    app.load_saved();
-                    app
-                });
-                cx.new(|cx| Root::new(view, w, cx))
-            },
-        )
-        .expect("open PiMate window");
-        cx.activate(true);
-    });
+    // 部品の見本だけを開く（開発用。docs/design/desktop の Components と見比べる）。
+    let gallery = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--gallery"));
+    Application::new()
+        .with_assets(screen::Assets)
+        .run(move |cx| {
+            gpui_component::init(cx);
+            screen::register_fonts(cx);
+            screen::keys::init(cx);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                        None,
+                        size(px(1440.), px(900.)),
+                        cx,
+                    ))),
+                    window_min_size: Some(size(px(480.), px(480.))),
+                    // macOS: タイトルバーを描かず、信号ボタンをサイドバーの左上に置く（mock の Main）。
+                    titlebar: Some(TitlebarOptions {
+                        title: None,
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(18.), px(16.))),
+                    }),
+                    window_decorations: Some(
+                        if draws_own_titlebar(
+                            &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+                            std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
+                        ) {
+                            WindowDecorations::Client
+                        } else {
+                            WindowDecorations::Server
+                        },
+                    ),
+                    ..Default::default()
+                },
+                move |w, cx| {
+                    if gallery {
+                        let view = cx.new(|cx| screen::Gallery::new(w, cx));
+                        return cx.new(|cx| Root::new(view, w, cx));
+                    }
+                    let view = cx.new(|cx| {
+                        let mut app = Desktop::new(
+                            Arc::new(Core::new(Arc::new(store::Store::open()))),
+                            w,
+                            cx,
+                        );
+                        app.load_saved();
+                        app
+                    });
+                    cx.new(|cx| Root::new(view, w, cx))
+                },
+            )
+            .expect("open PiMate window");
+            cx.activate(true);
+        });
 }
 
 #[cfg(test)]

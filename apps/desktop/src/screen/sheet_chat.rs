@@ -65,8 +65,8 @@ fn section(title: &str, p: &Colors) -> Div {
         .flex_col()
         .gap_2()
         .p_4()
-        .bg(p.surface)
-        .rounded_lg()
+        .bg(p.raised)
+        .rounded(px(theme::R_ROW))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -222,12 +222,9 @@ impl Desktop {
             .get("view", "abducoSession")
             .as_str()
             .and_then(state::attach_command);
-        Button::new("session-menu")
+        Button::icon("session-menu", "more")
             .debug_selector(|| "session-menu".into())
-            .small()
-            .ghost()
-            .label("⋯")
-            .tooltip("セッション")
+            .tooltip("セッションのメニュー")
             .on_click(cx.listener(move |app, e: &ClickEvent, w, cx| {
                 if !page.visible(app) || app.dialog_focus.borrow().is_some() {
                     return;
@@ -673,7 +670,7 @@ impl Desktop {
                     .px_4()
                     .py_2()
                     .border_b_1()
-                    .border_color(p.border)
+                    .border_color(p.line)
                     .flex()
                     .items_center()
                     .justify_between()

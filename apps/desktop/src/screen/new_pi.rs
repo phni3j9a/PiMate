@@ -614,10 +614,11 @@ impl Desktop {
                 .px_4()
                 .py_2()
                 .border_t_1()
-                .border_color(p.border)
+                .border_color(p.line)
                 .child(p.caption("起動した Pi はマシン一覧に表示されます。"))
                 .child(
-                    p.primary("spawn", cx)
+                    Button::new("spawn")
+                        .primary()
                         .debug_selector(|| "spawn".into())
                         .label("起動")
                         .disabled(disabled)

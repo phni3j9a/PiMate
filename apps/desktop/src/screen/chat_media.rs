@@ -425,7 +425,7 @@ impl Viewer {
             .px_4()
             .py_2()
             .border_b_1()
-            .border_color(p.border);
+            .border_color(p.line);
         let body = if let Some((g, i)) = v.photo.clone().filter(|_| media.is_some()) {
             head = head
                 .child(g.label(i))

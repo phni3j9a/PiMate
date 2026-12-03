@@ -50,9 +50,7 @@ fn device_code(flow: &str, code: &str, w: &mut Window, cx: &mut App) -> Div {
                     })
                 }),
         )
-        .when(shown, |el| {
-            el.child(div().font_family("monospace").child(code.to_owned()))
-        })
+        .when(shown, |el| el.child(div().mono().child(code.to_owned())))
 }
 impl settings::Nav {
     fn show_login_result(&self, flow: &Value) -> bool {
@@ -292,39 +290,39 @@ impl Desktop {
                 let input = n.read(cx).providers.prompt.as_ref().unwrap().2.clone();
                 let nav = n.clone();
                 let f = fid.clone();
-                form = form
-                    .child(p.caption(label))
-                    .child(
-                        div()
-                            .capture_action(|_: &gpui_component::input::Copy, _, cx| {
-                                cx.stop_propagation()
-                            })
-                            .capture_action(|_: &gpui_component::input::Cut, _, cx| {
-                                cx.stop_propagation()
-                            })
-                            .child(context::field(&input, false)),
-                    )
-                    .child(p.primary("respond", cx).label("送信").on_click(cx.listener(
-                        move |app, _, w, cx| {
-                            if input.update(cx, |i, cx| i.marked_text_range(w, cx).is_some()) {
-                                return;
-                            }
-                            let value = input.read(cx).value().to_string();
-                            if value.is_empty() {
-                                return;
-                            }
-                            app.auth_request(
-                                &nav,
-                                AuthAction::Respond(AuthRespondParams {
-                                    flow_id: f.clone(),
-                                    prompt_id: pid.clone(),
-                                    value,
-                                }),
-                                w,
-                                cx,
-                            );
-                        },
-                    )));
+                form =
+                    form.child(p.caption(label))
+                        .child(
+                            div()
+                                .capture_action(|_: &gpui_component::input::Copy, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .capture_action(|_: &gpui_component::input::Cut, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .child(context::field(&input, false)),
+                        )
+                        .child(Button::new("respond").primary().label("送信").on_click(
+                            cx.listener(move |app, _, w, cx| {
+                                if input.update(cx, |i, cx| i.marked_text_range(w, cx).is_some()) {
+                                    return;
+                                }
+                                let value = input.read(cx).value().to_string();
+                                if value.is_empty() {
+                                    return;
+                                }
+                                app.auth_request(
+                                    &nav,
+                                    AuthAction::Respond(AuthRespondParams {
+                                        flow_id: f.clone(),
+                                        prompt_id: pid.clone(),
+                                        value,
+                                    }),
+                                    w,
+                                    cx,
+                                );
+                            }),
+                        ));
             }
             let nav = n.clone();
             return v

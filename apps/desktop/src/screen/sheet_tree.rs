@@ -35,8 +35,8 @@ impl Desktop {
         let idle = rows.get("view", "status") == "idle" && rows.get("view", "agentActive") != true;
         let mut card = div()
             .p_4()
-            .bg(p.surface)
-            .rounded_md()
+            .bg(p.raised)
+            .rounded(px(theme::R_CONTROL))
             .flex()
             .flex_col()
             .gap_2();
@@ -159,7 +159,7 @@ impl Desktop {
                         .border_color(if v["onBranch"] == true {
                             p.accent
                         } else {
-                            p.border
+                            p.line
                         })
                         .pl_2()
                         .child(p.caption(format!(

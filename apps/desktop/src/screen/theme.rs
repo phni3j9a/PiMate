@@ -1,27 +1,48 @@
-//! 色・角丸・寸法と部品の置き場（docs/design/desktop）。
-//! 画面のコードでは色と角丸を直接書かず、ここのものを使う。
+//! デザイントークン。値の正本は docs/design/desktop/src/tokens.mjs（ライト＝Paper、ダーク＝Ink）。
+//! 画面のコードでは色・角丸・影・文字の大きさを直接書かず、ここの役割名で参照する。
+//! 部品は `ui.rs`、使い方は apps/desktop/UI.md。
 use super::*;
-use std::borrow::Cow;
 
-pub(super) const SIDEBAR: f32 = 264.;
-pub(super) const SIDEBAR_RANGE: (f32, f32) = (220., 360.);
-pub(super) const COLUMN: f32 = 720.;
-pub(super) const HEADER: f32 = 52.;
-pub(super) const ROW: f32 = 48.;
-pub(super) const CONTROL: f32 = 36.;
-/// 角丸。行=10、ボタン=8、カード・ダイアログ=16、入力欄と主ボタン=カプセル。
-pub(super) const R_ROW: f32 = 10.;
-pub(super) const R_CONTROL: f32 = 8.;
-pub(super) const R_CARD: f32 = 16.;
-pub(super) const R_KBD: f32 = 5.;
-pub(super) const R_COMPOSER: f32 = 20.;
+pub(super) const FONT_UI: &str = "Inter";
+pub(super) const FONT_MONO: &str = "JetBrains Mono";
+/// Inter・JetBrains Mono にない文字（日本語）を任せる OS のフォント。先頭から探す。
+/// Linux は vendor/gpui の text_system がこの順で選ぶ（PATCH.md「フォントのフォールバック」）。
+pub(super) const FONT_FALLBACKS: &[&str] = &[
+    "Noto Sans CJK JP",
+    "Noto Sans JP",
+    "Hiragino Sans",
+    "IPAexGothic",
+    "IPAGothic",
+    "VL Gothic",
+    "TakaoGothic",
+];
+
+// 寸法（px）。tokens.mjs の SIZE。
+pub(super) const SIDEBAR: f32 = 272.;
+pub(super) const SIDEBAR_RANGE: (f32, f32) = (232., 360.);
+pub(crate) const INSPECTOR: f32 = 464.;
+pub(super) const INSPECTOR_RANGE: (f32, f32) = (380., 720.);
+/// ベースとパネルの間・パネル同士の間。ドラッグの持ち手でもある。
+pub(super) const GUTTER: f32 = 8.;
+/// 会話の列の最大幅。
+pub(super) const COLUMN: f32 = 760.;
+pub(super) const HEADER: f32 = 48.;
+// 角丸。カプセル型は使わない。
+pub(super) const R_PANEL: f32 = 10.;
+pub(super) const R_CARD: f32 = 10.;
+pub(super) const R_ROW: f32 = 8.;
+pub(super) const R_CONTROL: f32 = 6.;
+pub(super) const R_CHIP: f32 = 4.;
+pub(super) const R_DIALOG: f32 = 12.;
+/// 入力欄（css.mjs の composer）。
+pub(super) const R_COMPOSER: f32 = 12.;
 
 /// ウィンドウの幅ごとの並べ方（README「並べ方」）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Layout {
-    /// 1080px 以上: サイドバー＋会話＋インスペクター。
+    /// 1080px 以上: サイドバー＋会話＋右ペイン。
     Wide,
-    /// 760〜1079px: サイドバー＋会話。インスペクターは重ねる。
+    /// 760〜1079px: サイドバー＋会話。右ペインは重ねる。
     Medium,
     /// 760px 未満: 会話だけ。サイドバーは重ねて出す。
     Narrow,
@@ -38,319 +59,423 @@ impl Layout {
     }
 }
 
-#[derive(Clone, Copy)]
-#[allow(dead_code)] // 差分・リング・完了の色は段階3・4の画面で使う。
+/// 色（役割名は tokens.mjs と同じ）と、描画のたびに変わる 2 つの状態。
+/// `Desktop::render` が毎回作って `cx` の Global にも置く（`Colors::of(cx)`）。
+#[derive(Clone, Copy, PartialEq)]
+#[allow(dead_code)] // 差分・コードの色などは段階2以降の画面で使う。
 pub(super) struct Colors {
+    pub dark: bool,
+    /// キーボードで動かしている間だけ true。フォーカスの枠はこのときだけ出す。
     pub keyboard_focus: bool,
-    pub bg: Hsla,
-    /// 塗り（サイドバー・入力欄・カード）。
-    pub surface: Hsla,
-    /// 塗り濃（ホバー・区切り線・kbd）。
-    pub fill2: Hsla,
-    /// 選択。
-    pub bubble: Hsla,
+    /// 作業中の印（2×2 の升）の位相 0〜3。250ms ごとに進む。
+    pub phase: u8,
+    // 面
+    /// ウィンドウとサイドバー。
+    pub base: Hsla,
+    /// 会話・右ペイン・浮く面。
+    pub panel: Hsla,
+    /// パネル上のカード（コード・出力・質問）。
+    pub raised: Hsla,
+    /// くぼみ（セグメントの溝・kbd・メーターの空）。
+    pub sunken: Hsla,
+    pub line: Hsla,
+    pub line_strong: Hsla,
+    pub hover_base: Hsla,
+    pub hover_panel: Hsla,
+    /// サイドバーの選択（白い札）。
+    pub sel_base: Hsla,
+    /// パネルの中の選択（青みの面）。
+    pub sel_panel: Hsla,
+    // 文字
     pub ink: Hsla,
-    pub secondary: Hsla,
-    pub border: Hsla,
+    pub ink2: Hsla,
+    pub ink3: Hsla,
+    /// 記号・無効。文字には使わない。
+    pub ink4: Hsla,
+    // アクセント（Pi Blue）
     pub accent: Hsla,
-    pub accent_ink: Hsla,
+    pub accent_hover: Hsla,
     pub on_accent: Hsla,
-    /// 入力待ちの文字。印は `wait`。
-    pub waiting: Hsla,
+    pub accent_ink: Hsla,
+    pub accent_soft: Hsla,
+    pub accent_line: Hsla,
+    // 状態。印は run/idle/wait/fail、文字は *_ink。
+    pub run: Hsla,
+    pub idle: Hsla,
     pub wait: Hsla,
+    pub wait_ink: Hsla,
+    pub wait_soft: Hsla,
+    pub wait_line: Hsla,
     pub fail: Hsla,
     pub fail_ink: Hsla,
-    pub done: Hsla,
+    pub fail_soft: Hsla,
+    pub fail_line: Hsla,
+    // 差分（追加＝青、削除＝コーラル）
     pub add_bg: Hsla,
     pub add_ink: Hsla,
+    pub add_hl: Hsla,
+    pub add_bar: Hsla,
     pub del_bg: Hsla,
     pub del_ink: Hsla,
-    pub track: Hsla,
+    pub del_hl: Hsla,
+    pub del_bar: Hsla,
+    // コードの色
+    pub syn_kw: Hsla,
+    pub syn_str: Hsla,
+    pub syn_num: Hsla,
+    pub syn_com: Hsla,
+    pub syn_fn: Hsla,
+    /// ダイアログの背景を暗くする覆い。
     pub scrim: Hsla,
+    // マーク
+    pub mark_blue: Hsla,
+    pub mark_coral: Hsla,
+    pub mark_yellow: Hsla,
 }
+impl Global for Colors {}
 impl Colors {
     pub(super) fn new(dark: bool) -> Self {
-        let c = |light, d| -> Hsla { rgb(if dark { d } else { light }).into() };
-        let fill2 = c(0xe6e9eb, 0x293035);
+        let c = |light: u32, d: u32| -> Hsla { rgb(if dark { d } else { light }).into() };
         Self {
+            dark,
             keyboard_focus: false,
-            bg: c(0xffffff, 0x131618),
-            surface: c(0xf1f3f4, 0x1e2326),
-            fill2,
-            bubble: c(0xdfe7ec, 0x293a43),
-            ink: c(0x1f2326, 0xe4e8ea),
-            secondary: c(0x5e686d, 0xa8b2b8),
-            border: fill2,
-            accent: c(0x1b6b91, 0x88c8e6),
-            accent_ink: c(0x155a7a, 0x88c8e6),
-            on_accent: c(0xffffff, 0x10242e),
-            waiting: c(0x8b5d20, 0xf1bd68),
-            wait: c(0xe1ad42, 0xf1bd68),
-            fail: c(0xe37769, 0xf0958a),
-            fail_ink: c(0xa84d45, 0xf0958a),
-            done: c(0x4d9abf, 0x6bb4d6),
-            add_bg: c(0xe8f3f9, 0x173340),
-            add_ink: c(0x22607e, 0x9fd3ea),
-            del_bg: c(0xfbedeb, 0x3a2523),
-            del_ink: c(0x9a453e, 0xf0a69c),
-            track: c(0xc5cdd1, 0x3b454b),
+            phase: 0,
+            base: c(0xF0F1F3, 0x0C0E12),
+            panel: c(0xFFFFFF, 0x14171C),
+            raised: c(0xF6F7F9, 0x1A1E25),
+            sunken: c(0xECEEF1, 0x0F1216),
+            line: c(0xE3E5E9, 0x242830),
+            line_strong: c(0xD2D6DC, 0x323743),
+            hover_base: c(0xE5E7EB, 0x171A20),
+            hover_panel: c(0xF1F2F5, 0x1B1F26),
+            sel_base: c(0xFFFFFF, 0x1C2028),
+            sel_panel: c(0xEAF2F8, 0x152535),
+            ink: c(0x14171C, 0xE9ECF1),
+            ink2: c(0x48505C, 0xAEB5C0),
+            ink3: c(0x5C6470, 0x858D9A),
+            ink4: c(0xA2A9B4, 0x535A66),
+            accent: c(0x156FA8, 0x3D9FF2),
+            accent_hover: c(0x0F6299, 0x5AAEF5),
+            on_accent: c(0xFFFFFF, 0x04121F),
+            accent_ink: c(0x0E5E92, 0x72BDF8),
+            accent_soft: c(0xE7F1F8, 0x11263A),
+            accent_line: c(0xBCD7E9, 0x1F4463),
+            run: c(0x2389D7, 0x3D9FF2),
+            idle: c(0xA9B0BA, 0x4E5561),
+            wait: c(0xE0A01A, 0xF2BE3E),
+            wait_ink: c(0x85560A, 0xF3C75C),
+            wait_soft: c(0xFCF4E0, 0x2B2410),
+            wait_line: c(0xEDD59B, 0x51421A),
+            fail: c(0xE4604E, 0xF5786A),
+            fail_ink: c(0xAD3829, 0xFF968A),
+            fail_soft: c(0xFDEEEB, 0x311A19),
+            fail_line: c(0xF2C6BF, 0x5A2C29),
+            add_bg: c(0xEAF3FB, 0x10273A),
+            add_ink: c(0x0E5A8C, 0xA3D3F8),
+            add_hl: c(0xC4DDF2, 0x1B4667),
+            add_bar: c(0x5BA6DE, 0x3D9FF2),
+            del_bg: c(0xFDEFEC, 0x321C1B),
+            del_ink: c(0xA5382A, 0xFFB0A6),
+            del_hl: c(0xF8D2CB, 0x5C2B28),
+            del_bar: c(0xEC8E81, 0xF5786A),
+            syn_kw: c(0x0E5E92, 0x72BDF8),
+            syn_str: c(0x85560A, 0xF3C75C),
+            syn_num: c(0xAD3829, 0xFF968A),
+            syn_com: c(0x5C6470, 0x8C94A1),
+            syn_fn: c(0x14171C, 0xE9ECF1),
             scrim: if dark {
-                gpui::black().opacity(0.5)
+                gpui::black().opacity(0.56)
             } else {
-                c(0x1f2326, 0).opacity(0.28)
+                Hsla::from(rgb(0x11151C)).opacity(0.36)
             },
+            mark_blue: c(0x4C93BC, 0x329DFD),
+            mark_coral: c(0xF38C7B, 0xFC7466),
+            mark_yellow: c(0xF5C15E, 0xFDCA3D),
         }
     }
-    fn variant(&self, bg: Hsla, fg: Hsla, hover: Hsla, cx: &App) -> ButtonCustomVariant {
-        ButtonCustomVariant::new(cx)
-            .color(bg)
-            .foreground(fg)
-            .hover(hover)
-            .active(self.bubble)
+    /// いまのテーマ。部品（`Button` など）が描くときに読む。試験で未設定ならライト。
+    pub(super) fn of(cx: &App) -> Self {
+        cx.try_global::<Self>()
+            .copied()
+            .unwrap_or_else(|| Self::new(false))
     }
-    /// 塗りの主ボタン（カプセル型）。1画面に1つ。
-    pub(super) fn primary(&self, id: &'static str, cx: &App) -> Button {
-        Button::new(id)
-            .when(self.keyboard_focus, |b| {
-                b.focus(|s| s.border_2().border_color(self.accent))
-            })
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .color(self.accent)
-                    .foreground(self.on_accent)
-                    .hover(self.accent.opacity(0.9))
-                    .active(self.accent.opacity(0.8)),
-            )
-            // 文字の指定を足すと Button の文字色が消えるので、大きさは small に任せる。
-            .small()
-            .rounded(px(CONTROL / 2.))
-            .h(px(CONTROL))
-            .px_4()
+    /// 押している間の面。ホバーより一段濃い。
+    pub(super) fn press(&self, on_base: bool) -> Hsla {
+        if on_base { self.line_strong } else { self.line }
     }
-    /// 文字ボタン。`danger` は終了・削除・停止・取り消し。
-    pub(super) fn text_button(&self, id: impl Into<ElementId>, color: Hsla, cx: &App) -> Button {
-        Button::new(id)
-            .when(self.keyboard_focus, |b| {
-                b.focus(|s| s.border_2().border_color(self.accent))
-            })
-            .custom(self.variant(gpui::transparent_black(), color, self.fill2, cx))
-            .small()
-            .rounded(px(R_CONTROL))
-            .h(px(32.))
-    }
-    /// アイコンだけのボタン。ツールチップを必ず付ける。
-    pub(super) fn icon_button(
-        &self,
-        id: impl Into<ElementId>,
-        name: &'static str,
-        tooltip: &'static str,
-        cx: &App,
-    ) -> Button {
-        self.text_button(id, self.secondary, cx)
-            .size(px(32.))
-            .flex_none()
-            .tooltip(tooltip)
-            .child(icon(name, 16., self.secondary))
-    }
-    /// 一覧の行。ホバーは塗り濃、選択は選択色。
-    pub(super) fn row(&self, id: impl Into<ElementId>, selected: bool, cx: &App) -> Button {
-        let bg = if selected {
-            self.bubble
+    pub(super) fn hover(&self, on_base: bool) -> Hsla {
+        if on_base {
+            self.hover_base
         } else {
-            gpui::transparent_black()
-        };
-        let hover = if selected { self.bubble } else { self.fill2 };
-        Button::new(id)
-            .when(self.keyboard_focus, |b| {
-                b.focus(|s| s.border_2().border_color(self.accent))
-            })
-            .custom(self.variant(bg, self.ink, hover, cx))
-            .small()
-            .rounded(px(R_ROW))
-            .w_full()
-            .justify_start()
-    }
-    pub(super) fn caption(&self, text: impl Into<SharedString>) -> Div {
-        div()
-            .text_size(rems(0.75))
-            .text_color(self.secondary)
-            .child(text.into())
-    }
-    /// 状態の印（7px の丸）。
-    pub(super) fn dot(&self, color: Hsla) -> Div {
-        div().size(px(7.)).flex_none().rounded_full().bg(color)
-    }
-    /// 浮く面（ダイアログ・重ねたサイドバー）の背景を暗くする幕。
-    pub(super) fn scrim(&self) -> Div {
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .occlude()
-            .flex()
-            .bg(self.scrim)
-    }
-    pub(super) fn card(&self) -> Div {
-        div().bg(self.surface).rounded(px(R_CARD)).px_4().py_3()
-    }
-}
-/// 段階2以降の画面（メニュー・設定・ショートカット）で使う部品。
-#[allow(dead_code)]
-impl Colors {
-    pub(super) fn kbd(&self, keys: &'static str) -> Div {
-        div()
-            .flex_none()
-            .px_1()
-            .rounded(px(R_KBD))
-            .bg(self.fill2)
-            .text_color(self.secondary)
-            .text_size(rems(0.69))
-            .font_family("monospace")
-            .child(keys)
-    }
-    /// セグメント（どれか1つを選ぶ）。
-    pub(super) fn segment(&self, items: impl IntoIterator<Item = (AnyElement, bool)>) -> Div {
-        div()
-            .flex()
-            .p_0p5()
-            .rounded(px(R_ROW))
-            .bg(self.fill2)
-            .children(items.into_iter().map(|(item, on)| {
-                div()
-                    .px_3()
-                    .py_1()
-                    .rounded(px(R_CONTROL))
-                    .text_color(self.secondary)
-                    .when(on, |d| {
-                        d.bg(self.bg)
-                            .text_color(self.ink)
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .child(item)
-            }))
-    }
-    /// メニューの行（高さ 34px）。
-    pub(super) fn menu_row(&self, id: impl Into<ElementId>, cx: &App) -> Button {
-        self.row(id, false, cx).rounded(px(R_CONTROL)).h(px(34.))
-    }
-}
-
-/// 会話の列。幅 720px までを中央に置く（行の左右の余白 16px ぶんを足す）。
-pub(super) fn column(child: impl IntoElement) -> Div {
-    div().w_full().flex().justify_center().child(
-        div()
-            .w_full()
-            .max_w(px(COLUMN + 32.))
-            .min_w_0()
-            .debug_selector(|| "chat-column".into())
-            .child(child),
-    )
-}
-
-/// アイコンキットの線画（24px の格子、線 1.7）。色は文字色に従う。
-const ICONS: &[(&str, &str)] = &[
-    (
-        "search",
-        r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"#,
-    ),
-    ("x", r#"<path d="m6 6 12 12M18 6 6 18"/>"#),
-    ("plus", r#"<path d="M12 5v14M5 12h14"/>"#),
-    (
-        "gear",
-        r#"<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>"#,
-    ),
-    (
-        "github",
-        r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a4 4 0 0 0-4-4h-3"/>"#,
-    ),
-    (
-        "diff",
-        r#"<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 9h6M12 6v6M9 16h6"/>"#,
-    ),
-    (
-        "copy",
-        r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>"#,
-    ),
-    (
-        "laptop",
-        r#"<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/>"#,
-    ),
-    (
-        "side",
-        r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>"#,
-    ),
-    (
-        "bell",
-        r#"<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/>"#,
-    ),
-    // gpui-component が使う名前: 入力欄の消去ボタンと TitleBar。
-    (
-        "circle-x",
-        r#"<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>"#,
-    ),
-    ("window-close", r#"<path d="M6 6l12 12M18 6 6 18"/>"#),
-    ("window-minimize", r#"<path d="M5 12h14"/>"#),
-    (
-        "window-maximize",
-        r#"<rect x="5" y="5" width="14" height="14" rx="1.5"/>"#,
-    ),
-    (
-        "window-restore",
-        r#"<rect x="5" y="8" width="11" height="11" rx="1.5"/><path d="M8 8V5h11v11h-3"/>"#,
-    ),
-];
-/// svg は親の文字色を継がないので、色は必ず渡す。
-pub(super) fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {
-    svg()
-        .path(format!("icons/{name}.svg"))
-        .size(px(size))
-        .flex_none()
-        .text_color(color)
-}
-pub(crate) struct Assets;
-impl AssetSource for Assets {
-    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        match path {
-            "icons/pimate-mark.svg" => {
-                return Ok(Some(Cow::Borrowed(include_bytes!(
-                    "../../../../docs/design/icon-kit/source/mark-black.svg"
-                ))));
-            }
-            "icons/github-mark.svg" => {
-                return Ok(Some(Cow::Borrowed(include_bytes!(
-                    "../../../ios/App/Assets.xcassets/github-mark.imageset/github-mark.svg"
-                ))));
-            }
-            _ => {}
+            self.hover_panel
         }
-        let name = path
-            .strip_prefix("icons/")
-            .and_then(|s| s.strip_suffix(".svg"));
-        Ok(ICONS.iter().find(|(n, _)| Some(*n) == name).map(|(_, body)| {
-            format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
-            )
-            .into_bytes()
-            .into()
-        }))
     }
-    fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(ICONS
-            .iter()
-            .map(|(n, _)| format!("icons/{n}.svg").into())
-            .chain([
-                "icons/pimate-mark.svg".into(),
-                "icons/github-mark.svg".into(),
-            ])
-            .collect())
+
+    // ── 影（tokens.mjs の shadow*）。浮く面だけに使う。CSS と逆順（後のものが上）。──
+    fn tint(&self, light: f32, dark: f32) -> Hsla {
+        if self.dark {
+            gpui::white().opacity(dark)
+        } else {
+            Hsla::from(rgb(0x111827)).opacity(light)
+        }
     }
+    fn drop(&self, y: f32, blur: f32, light: f32, dark: f32) -> BoxShadow {
+        BoxShadow {
+            color: if self.dark {
+                gpui::black().opacity(dark)
+            } else {
+                Hsla::from(rgb(0x111827)).opacity(light)
+            },
+            offset: point(px(0.), px(y)),
+            // GPUI のぼかしは標準偏差、CSS はその 2 倍。
+            blur_radius: px(blur / 2.),
+            spread_radius: px(0.),
+        }
+    }
+    /// パネル: 縁の 1px。
+    pub(super) fn shadow_panel(&self) -> Vec<BoxShadow> {
+        if self.dark {
+            vec![edge(1., self.tint(0., 0.06))]
+        } else {
+            vec![self.drop(1., 2., 0.04, 0.), edge(1., self.tint(0.07, 0.))]
+        }
+    }
+    /// 入力欄・パネル上のカード: 弱い影。
+    pub(super) fn shadow_card(&self) -> Vec<BoxShadow> {
+        if self.dark {
+            vec![self.drop(2., 8., 0., 0.30), edge(1., self.tint(0., 0.08))]
+        } else {
+            vec![
+                self.drop(4., 12., 0.04, 0.),
+                self.drop(1., 2., 0.05, 0.),
+                edge(1., self.tint(0.08, 0.)),
+            ]
+        }
+    }
+    /// メニュー・ポップオーバー。
+    pub(super) fn shadow_pop(&self) -> Vec<BoxShadow> {
+        if self.dark {
+            vec![
+                self.drop(16., 40., 0., 0.50),
+                self.drop(4., 12., 0., 0.36),
+                edge(1., self.tint(0., 0.10)),
+            ]
+        } else {
+            vec![
+                self.drop(12., 32., 0.14, 0.),
+                self.drop(2., 6., 0.06, 0.),
+                edge(1., self.tint(0.09, 0.)),
+            ]
+        }
+    }
+    /// ダイアログ・パレット・重ねたペイン。
+    pub(super) fn shadow_dialog(&self) -> Vec<BoxShadow> {
+        if self.dark {
+            vec![
+                self.drop(40., 88., 0., 0.60),
+                self.drop(12., 28., 0., 0.45),
+                edge(1., self.tint(0., 0.10)),
+            ]
+        } else {
+            vec![
+                self.drop(32., 72., 0.24, 0.),
+                self.drop(8., 20., 0.10, 0.),
+                edge(1., self.tint(0.09, 0.)),
+            ]
+        }
+    }
+    /// キーボードのフォーカス枠: 面の色 2px を空けてアクセント 2px。
+    pub(super) fn shadow_focus(&self) -> Vec<BoxShadow> {
+        vec![edge(4., self.accent), edge(2., self.panel)]
+    }
+    /// 入力中の欄: アクセントの縁の外に淡い 3px。
+    pub(super) fn shadow_field_focus(&self) -> Vec<BoxShadow> {
+        vec![edge(
+            3.,
+            self.accent.opacity(if self.dark { 0.28 } else { 0.20 }),
+        )]
+    }
+}
+/// 要素の外側に付ける幅 `width` の縁（CSS の `0 0 0 Npx`）。
+/// GPUI の影はぼかし 0 だと描かれないので、ごく小さいぼかしを付ける。
+pub(super) fn edge(width: f32, color: Hsla) -> BoxShadow {
+    BoxShadow {
+        color,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.25),
+        spread_radius: px(width),
+    }
+}
+
+/// 文字の大きさ・行の高さ・太さ。名前は css.mjs のクラス（f13・w5・mono）と同じ。
+/// 行の高さは文字に対する比で持つので、設定の「文字サイズ」で一緒に伸び縮みする。
+#[allow(dead_code)] // 使っていない大きさは段階2以降の画面で使う。
+pub(super) trait Type: Styled + Sized {
+    fn f(self, size: f32, line: f32) -> Self {
+        self.text_size(px(size)).line_height(relative(line / size))
+    }
+    fn f10(self) -> Self {
+        self.f(10., 14.)
+    }
+    /// ラベル・時刻・件数。
+    fn f11(self) -> Self {
+        self.f(11., 16.)
+    }
+    /// 補足・小さいボタン。
+    fn f12(self) -> Self {
+        self.f(12., 18.)
+    }
+    /// UI の標準（一覧・ボタン・メニュー）。
+    fn f13(self) -> Self {
+        self.f(13., 20.)
+    }
+    /// パネルのタイトル。
+    fn f14(self) -> Self {
+        self.f(14., 20.)
+    }
+    /// ダイアログの見出し。
+    fn f15(self) -> Self {
+        self.f(15., 22.)
+    }
+    fn f16(self) -> Self {
+        self.f(16., 24.)
+    }
+    /// ページの見出し。
+    fn f20(self) -> Self {
+        self.f(20., 28.)
+    }
+    /// 読む文（Pi の回答と自分の発言）。字詰めはしない。
+    fn prose(mut self) -> Self {
+        self.text_style()
+            .get_or_insert_with(Default::default)
+            .font_features = Some(FontFeatures(Arc::new(vec![("palt".into(), 0)])));
+        self.f(14., 24.)
+    }
+    /// 機械の言葉（パス・コマンド・件数・経過時間・キー・モデルの ID）。合字は使わない。
+    fn mono(mut self) -> Self {
+        let text = self.text_style().get_or_insert_with(Default::default);
+        text.font_family = Some(FONT_MONO.into());
+        text.font_features = Some(FontFeatures(Arc::new(vec![
+            ("palt".into(), 0),
+            ("calt".into(), 0),
+        ])));
+        self
+    }
+    fn w4(self) -> Self {
+        self.font_weight(FontWeight::NORMAL)
+    }
+    fn w5(self) -> Self {
+        self.font_weight(FontWeight::MEDIUM)
+    }
+    fn w6(self) -> Self {
+        self.font_weight(FontWeight::SEMIBOLD)
+    }
+    fn w7(self) -> Self {
+        self.font_weight(FontWeight::BOLD)
+    }
+    /// グループ名・欄の名前（11px・600・弱い文字）。
+    fn label(self, p: &Colors) -> Self {
+        self.f11().w6().text_color(p.ink3)
+    }
+}
+impl<T: Styled> Type for T {}
+
+/// UI の文字: Inter 13px／行 20px、日本語は字詰め（palt）。ウィンドウの根に一度だけ付ける。
+pub(super) fn ui_font() -> Font {
+    Font {
+        family: FONT_UI.into(),
+        features: FontFeatures(Arc::new(vec![("palt".into(), 1)])),
+        fallbacks: Some(FontFallbacks::from_fonts(
+            FONT_FALLBACKS.iter().map(|s| (*s).into()).collect(),
+        )),
+        weight: FontWeight::NORMAL,
+        style: FontStyle::Normal,
+    }
+}
+
+/// 同梱フォントを登録する（起動時に 1 回）。置き場所とライセンスは assets/fonts/。
+pub(crate) fn register_fonts(cx: &mut App) {
+    macro_rules! font {
+        ($($name:literal),*) => {
+            vec![$(std::borrow::Cow::Borrowed(
+                include_bytes!(concat!("../../assets/fonts/", $name, ".ttf")).as_slice(),
+            )),*]
+        };
+    }
+    cx.text_system()
+        .add_fonts(font![
+            "Inter-Regular",
+            "Inter-Medium",
+            "Inter-SemiBold",
+            "Inter-Bold",
+            "JetBrainsMono-Regular",
+            "JetBrainsMono-Medium",
+            "JetBrainsMono-Bold"
+        ])
+        .expect("register bundled fonts");
+}
+
+/// gpui-component の部品（Input・メニュー・確認ダイアログ・スクロールバー）の既定の色・角丸・フォントを
+/// トークンに合わせる。`Theme::change` が既定値へ戻すので、ずれていたら描画の前に掛け直す。
+pub(super) fn sync_component_theme(p: &Colors, cx: &mut App) {
+    use gpui_component::Theme;
+    let t = Theme::global(cx);
+    if t.font_family == FONT_UI && t.background == p.panel && t.ring == p.accent {
+        return;
+    }
+    let t = Theme::global_mut(cx);
+    t.font_family = FONT_UI.into();
+    t.mono_font_family = FONT_MONO.into();
+    t.mono_font_size = px(12.);
+    t.radius = px(R_CONTROL);
+    t.radius_lg = px(R_DIALOG);
+    t.shadow = false;
+    t.background = p.panel;
+    t.foreground = p.ink;
+    t.border = p.line;
+    t.input = p.line_strong;
+    t.ring = p.accent;
+    t.caret = p.accent;
+    t.selection = p.accent.opacity(if p.dark { 0.36 } else { 0.22 });
+    t.muted = p.raised;
+    t.muted_foreground = p.ink3;
+    t.popover = p.panel;
+    t.popover_foreground = p.ink;
+    t.accent = p.hover_panel;
+    t.accent_foreground = p.ink;
+    t.primary = p.accent;
+    t.primary_hover = p.accent_hover;
+    t.primary_active = p.accent_hover;
+    t.primary_foreground = p.on_accent;
+    t.secondary = p.sunken;
+    t.secondary_hover = p.hover_panel;
+    t.secondary_active = p.line;
+    t.secondary_foreground = p.ink;
+    t.danger = p.fail_ink;
+    t.danger_hover = p.fail_ink;
+    t.danger_active = p.fail_ink;
+    t.danger_foreground = p.panel;
+    t.link = p.accent_ink;
+    t.link_hover = p.accent_ink;
+    t.link_active = p.accent_ink;
+    t.list = p.panel;
+    t.list_hover = p.hover_panel;
+    t.list_active = p.sel_panel;
+    t.list_active_border = p.accent;
+    t.scrollbar = gpui::transparent_black();
+    t.scrollbar_thumb = p.ink4.opacity(0.5);
+    t.scrollbar_thumb_hover = p.ink3.opacity(0.7);
+    t.switch = p.line_strong;
+    t.title_bar = p.base;
+    t.title_bar_border = p.base;
+    t.window_border = p.line_strong;
+    t.overlay = p.scrim;
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Assets, ICONS, Layout};
-    use gpui::{AssetSource, px};
+    use super::{Colors, Layout};
+    use gpui::{Hsla, Rgba, px};
     #[test]
     fn layout_breaks_at_1080_and_760() {
         for (width, layout) in [
@@ -364,12 +489,44 @@ mod tests {
             assert_eq!(Layout::of(px(width)), layout, "{width}");
         }
     }
+    /// tokens.mjs の PAIRS と同じ検査: 文字と背景の組み合わせは 4.5:1 以上。
     #[test]
-    fn every_icon_is_served_as_svg() {
-        for (name, _) in ICONS {
-            let svg = Assets.load(&format!("icons/{name}.svg")).unwrap().unwrap();
-            assert!(svg.starts_with(b"<svg") && svg.ends_with(b"</svg>"));
+    fn text_on_its_surfaces_keeps_contrast() {
+        fn lum(c: Hsla) -> f32 {
+            let c = Rgba::from(c);
+            let f = |v: f32| {
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
         }
-        assert!(Assets.load("icons/unknown.svg").unwrap().is_none());
+        for dark in [false, true] {
+            let p = Colors::new(dark);
+            for (name, fg, bg) in [
+                ("ink/panel", p.ink, p.panel),
+                ("ink/base", p.ink, p.base),
+                ("ink2/panel", p.ink2, p.panel),
+                ("ink2/base", p.ink2, p.base),
+                ("ink3/panel", p.ink3, p.panel),
+                ("ink3/base", p.ink3, p.base),
+                ("ink3/hover_base", p.ink3, p.hover_base),
+                ("ink3/sunken", p.ink3, p.sunken),
+                ("on_accent/accent", p.on_accent, p.accent),
+                ("accent_ink/accent_soft", p.accent_ink, p.accent_soft),
+                ("wait_ink/wait_soft", p.wait_ink, p.wait_soft),
+                ("wait_ink/base", p.wait_ink, p.base),
+                ("fail_ink/fail_soft", p.fail_ink, p.fail_soft),
+                ("fail_ink/base", p.fail_ink, p.base),
+                ("add_ink/add_bg", p.add_ink, p.add_bg),
+                ("del_ink/del_bg", p.del_ink, p.del_bg),
+            ] {
+                let (a, b) = (lum(fg), lum(bg));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(ratio >= 4.5, "{name} dark={dark}: {ratio:.2}");
+            }
+        }
     }
 }

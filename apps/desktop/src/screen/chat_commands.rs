@@ -114,7 +114,8 @@ impl Desktop {
                     Some(
                         list.child(p.caption(format!("候補を取得できません: {e}")))
                             .child(
-                                p.text_button("retry-commands", p.accent_ink, cx)
+                                Button::new("retry-commands")
+                                    .link()
                                     .label("再試行")
                                     .debug_selector(|| "retry-commands".into())
                                     .on_click(cx.listener(move |app, _, _, cx| {
@@ -173,7 +174,9 @@ impl Desktop {
                     _ => "この Pi のコマンド",
                 });
             list = list.child(
-                p.row(("candidate", i), ix == i, cx)
+                Button::new(("candidate", i))
+                    .row()
+                    .selected(ix == i)
                     .debug_selector(|| format!("command-choice-{i}"))
                     .label(format!("/{name}　{description}"))
                     .on_click(cx.listener(move |app, _, w, cx| {

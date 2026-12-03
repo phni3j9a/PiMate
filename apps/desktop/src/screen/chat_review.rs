@@ -43,17 +43,61 @@ impl Inspector {
         cx.notify()
     }
 }
+/// ヘッダーの入口に出す変更の件数（ファイル数・追加・削除）。読み込み済みの会話にあるツールの結果から
+/// 数える（セッション全体）。差分を描画のたびに読み直さないよう、会話が変わったときだけ数え直す。
+pub(super) fn change_stats(
+    rows: &Rows,
+    w: &mut Window,
+    cx: &mut App,
+) -> Option<(usize, usize, usize)> {
+    let memo = w.use_keyed_state(
+        SharedString::from(format!("change-stats:{:p}", Arc::as_ptr(&rows.view_life))),
+        cx,
+        |_, _| (u64::MAX, None),
+    );
+    if memo.read(cx).0 != rows.entry_revision {
+        let mut files = std::collections::HashSet::new();
+        let (mut added, mut removed) = (0, 0);
+        for (_, v) in rows.group("entry") {
+            if v["kind"] != "tool_result" {
+                continue;
+            }
+            let patch = match v["toolName"].as_str() {
+                Some("edit") => &v["details"]["patch"],
+                Some("write") => &v["details"]["pimate"]["patch"],
+                _ => continue,
+            };
+            let Some(patch) = patch.as_str() else {
+                continue;
+            };
+            let patch = state::review::Patch::parse(patch);
+            if !patch.hunks.is_empty() {
+                files.insert(patch.path.unwrap_or_default().to_owned());
+                added += patch.added;
+                removed += patch.removed;
+            }
+        }
+        let stats = (!files.is_empty()).then_some((files.len(), added, removed));
+        let revision = rows.entry_revision;
+        memo.update(cx, |m, _| *m = (revision, stats));
+    }
+    memo.read(cx).1
+}
 impl Desktop {
+    /// ヘッダーの「変更」の入口。件数は呼ぶ側が足す。
     pub(super) fn review_button(
         &self,
         ins: &Entity<Inspector>,
         pg: &Page,
-        p: &Colors,
         cx: &Context<Self>,
     ) -> Button {
         let pg = pg.clone();
         let ins = ins.clone();
-        p.icon_button("review", "diff", "変更をレビュー", cx)
+        Button::new("review")
+            .ghost()
+            .accent()
+            .lead("diff")
+            .tooltip("変更をレビュー")
             .on_click(cx.listener(move |app, _, w, cx| {
                 if pg.visible(app) {
                     ins.update(cx, |s, cx| {
@@ -136,9 +180,9 @@ impl Desktop {
                 );
                 let closed = *collapsed.read(cx);
                 let mut card = div()
-                    .rounded_md()
+                    .rounded(px(theme::R_CONTROL))
                     .border_1()
-                    .border_color(p.border)
+                    .border_color(p.line)
                     .p_3()
                     .child(
                         Button::new(("toggle-file", fi))
@@ -185,13 +229,13 @@ impl Desktop {
                                     .child(
                                         div()
                                             .w_full()
-                                            .font_family("monospace")
+                                            .mono()
                                             .bg(if l.starts_with('+') {
                                                 p.add_bg
                                             } else if l.starts_with('-') {
                                                 p.del_bg
                                             } else {
-                                                p.bg
+                                                p.panel
                                             })
                                             .child(l.to_owned()),
                                     )
@@ -236,7 +280,7 @@ impl Desktop {
                     .px_4()
                     .py_2()
                     .border_b_1()
-                    .border_color(p.border)
+                    .border_color(p.line)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -252,7 +296,8 @@ impl Desktop {
             .child(body)
             .child(
                 div().p_3().child(
-                    p.primary("ask-changes", cx)
+                    Button::new("ask-changes")
+                        .primary()
                         .debug_selector(|| "ask-changes".into())
                         .label("この変更について依頼")
                         .disabled(review.as_ref().is_none_or(|r| r.files.is_empty()))
