@@ -3,8 +3,8 @@
 set -euo pipefail
 check=$(realpath "$(dirname "$0")/../check-release.sh")
 lab=$(mktemp -d); trap 'rm -rf "$lab"' EXIT
-if bash "$(dirname "$check")/tests/linux-session.sh" package "$lab/out"; then
-  echo 'package smoke accepted a missing executable' >&2; exit 1
+if bash "$(dirname "$check")/tests/linux-session.sh" package "$lab/out" "$lab/missing.deb"; then
+  echo 'package smoke accepted a missing .deb' >&2; exit 1
 fi
 export GITHUB_OUTPUT="$lab/signing"
 export P12='' P12_PASSWORD='' ASC_KEY='' ASC_KEY_ID='' ASC_ISSUER=''
@@ -16,7 +16,7 @@ fi
 cd "$lab"; git init -qb main; git remote add origin .
 git config user.name test; git config user.email test@example.invalid
 mkdir -p apps/desktop
-cp "$(dirname "$check")/Cargo.toml" apps/desktop/Cargo.toml
+printf '[package]\nversion = "0.3.1"\n' > apps/desktop/Cargo.toml
 git add .; git commit -qm approved; expected=$(git rev-parse HEAD)
 tag=desktop-v0.3.1; git update-ref "refs/tags/$tag" HEAD; git commit --allow-empty -qm newer
 test "$(bash "$check" "$tag")" = "$expected"
