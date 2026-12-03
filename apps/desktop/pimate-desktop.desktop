@@ -5,3 +5,4 @@ Exec=pimate-desktop
 Icon=pimate-desktop
 Terminal=false
 Categories=Development;
+StartupWMClass=pimate-desktop

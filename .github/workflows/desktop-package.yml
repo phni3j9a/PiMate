@@ -56,26 +56,29 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15]
     runs-on: ${{ matrix.runner }}
     env:
-      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.source.outputs.sha }}
       - run: rustup update stable && rustup default stable
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libclang-dev libfontconfig1-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev libfontconfig1-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev lintian desktop-file-utils
+      - if: runner.os == 'Linux'
+        run: cargo install cargo-deb --version '=3.8.0' --locked -j 3
       - if: runner.os == 'macOS'
         run: xcrun -sdk macosx metal -v || xcodebuild -downloadComponent MetalToolchain
       - uses: actions/download-artifact@v4
         with:
           name: crate-notices
-      - run: cargo build --release --locked -p pimate-desktop && apps/desktop/package.sh crates.txt
+      - run: cargo build -j 3 --release --locked -p pimate-desktop && apps/desktop/package.sh crates.txt
       - name: Record the Linux executable's version on its own architecture
         if: runner.os == 'Linux'
         run: |
+          lintian --fail-on error dist/*.deb
           bin=target/release/pimate-desktop
           mkdir receipts
-          { "$bin" --version; sha256sum "$bin" | cut -d' ' -f1; } > "receipts/$(uname -m).txt"
+          { "$bin" --version; sha256sum "$bin" | cut -d' ' -f1; } > "receipts/$(dpkg --print-architecture).txt"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -114,7 +117,15 @@ jobs:
           ASC_KEY: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
-        run: bash apps/desktop/notarize.sh archives/*.zip
+        run: bash apps/desktop/notarize.sh archives/*.dmg
+      - env:
+          TAG: ${{ inputs.release_tag }}
+        run: python3 apps/desktop/check-archive.py "${TAG#desktop-v}" receipts archives/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: version-final-dmg
+          path: receipts/*.sha256
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: release-archives
@@ -148,7 +159,7 @@ jobs:
         run: |
           test "$(bash apps/desktop/check-release.sh "$TAG")" = "$BUILT_SHA"
           prefix="archives/PiMate-Desktop-${TAG#desktop-v}-"
-          files=("$prefix"macos-{arm64,x86_64}.zip "$prefix"linux-{aarch64,x86_64}.tar.gz)
+          files=("$prefix"macos-{arm64,x86_64}.dmg "$prefix"linux-{amd64,arm64}.deb)
           python3 apps/desktop/check-archive.py "${TAG#desktop-v}" receipts "${files[@]}"
           case "$SIGNING" in 'ad-hoc・未公証'|'Developer ID 署名・公証済み') ;; *) exit 1 ;; esac
           gh release create "$TAG" "${files[@]}" --verify-tag --notes "macOS: $SIGNING" --generate-notes --latest=false

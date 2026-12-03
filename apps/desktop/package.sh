@@ -15,7 +15,7 @@ cp LICENSE apps/ios/App/{Lucide,GrokBot}-LICENSE.txt "$stage/notices/"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$stage/notices/"
 case $(uname -s) in
 Darwin)
-  app="$stage/PiMate Desktop.app"; contents="$app/Contents"; p="$contents/Info.plist"
+  volume="$stage/volume"; app="$volume/PiMate Desktop.app"; contents="$app/Contents"; p="$contents/Info.plist"
   mkdir -p "$contents/MacOS" "$contents/Resources"
   install -m755 "$bin" "$contents/MacOS/pimate-desktop"
   cp "$icons/macos/pimate-light.icns" "$contents/Resources/PiMate.icns"
@@ -29,15 +29,14 @@ Darwin)
   lipo "$contents/MacOS/pimate-desktop" -verify_arch "$arch"
   codesign --force --sign - "$app"
   codesign --verify --strict "$app"
-  ditto -c -k --keepParent "$app" "dist/PiMate-Desktop-$version-macos-$arch.zip" ;;
+  ln -s /Applications "$volume/Applications"
+  hdiutil create -fs HFS+ -format UDZO -volname 'PiMate Desktop' -srcfolder "$volume" -ov "dist/PiMate-Desktop-$version-macos-$arch.dmg" ;;
 Linux)
-  name="PiMate-Desktop-$version-linux-$arch"; tree="$stage/$name"
-  mkdir -p "$tree/bin" "$tree/share/applications" "$tree/share/icons/hicolor/256x256/apps"
-  install -m755 "$bin" "$tree/bin/pimate-desktop"
-  cp "$icons/png/pimate-light-256.png" "$tree/share/icons/hicolor/256x256/apps/pimate-desktop.png"
-  mkdir -p "$tree/share/doc/pimate-desktop"
-  mv "$stage/notices" "$tree/share/doc/pimate-desktop/"
-  cp apps/desktop/pimate-desktop.desktop "$tree/share/applications/"
-  tar -C "$stage" -czf "dist/$name.tar.gz" "$name" ;;
+  [[ $(cargo deb --version) == 'cargo-deb 3.8.0' ]] || { echo 'cargo-deb 3.8.0 required' >&2; exit 1; }
+  mkdir -p target/pimate-deb
+  rm -rf target/pimate-deb/notices
+  mv "$stage/notices" target/pimate-deb/
+  desktop-file-validate apps/desktop/pimate-desktop.desktop
+  cargo deb -p pimate-desktop --no-build --no-strip -o "dist/PiMate-Desktop-$version-linux-$(dpkg --print-architecture).deb" ;;
 *) exit 2 ;;
 esac

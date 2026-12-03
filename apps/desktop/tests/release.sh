@@ -3,8 +3,8 @@
 set -euo pipefail
 check=$(realpath "$(dirname "$0")/../check-release.sh")
 lab=$(mktemp -d); trap 'rm -rf "$lab"' EXIT
-if bash "$(dirname "$check")/tests/linux-session.sh" package "$lab/out"; then
-  echo 'package smoke accepted a missing executable' >&2; exit 1
+if bash "$(dirname "$check")/tests/linux-session.sh" package "$lab/out" "$lab/missing.deb"; then
+  echo 'package smoke accepted a missing .deb' >&2; exit 1
 fi
 export GITHUB_OUTPUT="$lab/signing"
 export P12='' P12_PASSWORD='' ASC_KEY='' ASC_KEY_ID='' ASC_ISSUER=''

@@ -515,6 +515,7 @@ fn main() {
         .detach();
         cx.open_window(
             WindowOptions {
+                app_id: Some("pimate-desktop".into()),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
                     size(px(1280.), px(800.)),
