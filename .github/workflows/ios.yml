@@ -58,6 +58,7 @@ jobs:
         suite: [machine, light, dark, large]
     env:
       PIMATE_IOS_SUITE: ${{ matrix.suite }}
+      PIMATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-18-5
       PIMATE_IOS_PREBUILT: '1'
       TEST_RUNNER_PIMATE_SLOW_UI: '1'
     steps:
