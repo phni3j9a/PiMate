@@ -320,9 +320,10 @@ extension ProbeTests {
             app.buttons["次へ：PC に PiMate を入れる"].tap(); XCTAssertTrue(app.buttons["この手順を PC に送る"].waitForUI(8)); shot("Setup-PC")
             try popSheetRoute(app, from: "PC に PiMate を入れる", to: "Tailscale でつなぐ"); app.buttons["閉じる"].tap()
         }
-        tap(app.buttons["リンクを貼り付ける"]); app.descendants(matching: .any)["paste"].firstMatch.tap(); app.buttons["接続先を確認"].tap()
+        tap(app.buttons["リンクを貼り付ける"]); app.descendants(matching: .any)["paste"].firstMatch.tap(); let preview = app.buttons["接続先を確認"]; XCTAssertTrue(actionable(preview)); preview.tap()
+        try confirmFixtureAddress(app)
         XCTAssertEqual(app.staticTexts["pair-name"].label, mode == "faux" ? "検証用 PC" : "デモ PC")
-        try confirmFixtureAddress(app); app.buttons["このマシンに接続"].tap()
+        app.buttons["このマシンに接続"].tap()
         if mode == "empty" {
             XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "まだ起動中")).firstMatch.waitForUI(20)); shot("First-Step-Empty")
             app.buttons["新しい Pi を起動"].tap(); XCTAssertTrue(app.textFields["フォルダのパス"].waitForUI(8)); return

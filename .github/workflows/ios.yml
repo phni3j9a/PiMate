@@ -24,8 +24,33 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
 jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios-arm64
+      - run: command -v xcodegen || brew install xcodegen
+      - run: PIMATE_ARM64_ONLY=1 apps/ios/prepare.sh
+      - run: |
+          xcodebuild -project apps/ios/PiMate.xcodeproj -scheme PiMate -destination 'generic/platform=iOS Simulator' -derivedDataPath apps/ios/build ARCHS=arm64 build-for-testing
+          tar -C apps/ios/build/Build -czf "$RUNNER_TEMP/products.tgz" Products
+      - run: cargo build --locked -p pimate-host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}/products.tgz
+          retention-days: 1
+          compression-level: 0
   simulator:
+    needs: build
     runs-on: macos-26
     timeout-minutes: 35
     strategy:
@@ -33,19 +58,20 @@ jobs:
       matrix:
         suite: [machine, light, dark, large]
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       PIMATE_IOS_SUITE: ${{ matrix.suite }}
-      PIMATE_ARM64_ONLY: '1'
+      PIMATE_IOS_PREBUILT: '1'
       TEST_RUNNER_PIMATE_SLOW_UI: '1'
     steps:
       - uses: actions/checkout@v6
-      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ios-arm64
-          cache-on-failure: true
-          save-if: ${{ matrix.suite == 'machine' }}
-      - run: command -v xcodegen || brew install xcodegen
+          save-if: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}
+      - run: mkdir -p apps/ios/build/Build && tar -C apps/ios/build/Build -xzf "$RUNNER_TEMP/products.tgz"
       - name: Verify a test UDID is required
         run: |
           rc=0; apps/ios/test.sh || rc=$?; test "$rc" = 64
@@ -69,6 +95,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v4
         with:
+          pattern: "!(ios-test-products)"
           path: apps/ios/build/attachments
       - name: Compose mock, light, dark and large-text comparisons
         env:
