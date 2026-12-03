@@ -1,23 +1,213 @@
 <!DOCTYPE html>
-<html lang="ja"><head><meta charset="utf-8"><title>PiMate デスクトップ 画面モック</title>
-<!-- export.mjs が生成するファイル。直接編集しない -->
-<style>body{font:14px/1.9 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#1F2326}a{color:#155A7A}code{color:#5E686D}</style></head>
-<body><h1 style="font-size:22px">PiMate デスクトップ 画面モック</h1>
-<p>使い方は <a href="README.md">README.md</a>、現状の監査は <a href="AUDIT.md">AUDIT.md</a>、実装の段階は <a href="PLAN.md">PLAN.md</a>。</p>
-<ul>
-<li><a href="html/Context-Menu.html">右クリックメニューとセッションのメニュー</a>　<a href="html/Context-Menu.html?theme=dark">ダーク</a>　<code>Context-Menu</code></li>
-<li><a href="html/Edge.html">チャット — 再接続・未確認・PC で操作が必要</a>　<a href="html/Edge.html?theme=dark">ダーク</a>　<code>Edge</code></li>
-<li><a href="html/GitHub.html">GitHub — Issue / PR</a>　<a href="html/GitHub.html?theme=dark">ダーク</a>　<code>GitHub</code></li>
-<li><a href="html/Main.html">チャット — 作業中</a>　<a href="html/Main.html?theme=dark">ダーク</a>　<code>Main</code></li>
-<li><a href="html/Model.html">モデル・Thinking と使用状況 — ポップオーバー</a>　<a href="html/Model.html?theme=dark">ダーク</a>　<code>Model</code></li>
-<li><a href="html/Narrow.html">ウィンドウを狭めたとき</a>　<a href="html/Narrow.html?theme=dark">ダーク</a>　<code>Narrow</code></li>
-<li><a href="html/New-Pi.html">新しい Pi を起動 — ダイアログ</a>　<a href="html/New-Pi.html?theme=dark">ダーク</a>　<code>New-Pi</code></li>
-<li><a href="html/Pair.html">はじめての起動 — ペアリング</a>　<a href="html/Pair.html?theme=dark">ダーク</a>　<code>Pair</code></li>
-<li><a href="html/Palette.html">コマンドパレット（Ctrl / ⌘ + K）</a>　<a href="html/Palette.html?theme=dark">ダーク</a>　<code>Palette</code></li>
-<li><a href="html/Resume.html">過去のセッションを開く（/resume）— ダイアログ</a>　<a href="html/Resume.html?theme=dark">ダーク</a>　<code>Resume</code></li>
-<li><a href="html/Review.html">変更レビュー — インスペクター</a>　<a href="html/Review.html?theme=dark">ダーク</a>　<code>Review</code></li>
-<li><a href="html/Settings.html">設定 — マシン詳細</a>　<a href="html/Settings.html?theme=dark">ダーク</a>　<code>Settings</code></li>
-<li><a href="html/Shortcuts.html">キーボードショートカット</a>　<a href="html/Shortcuts.html?theme=dark">ダーク</a>　<code>Shortcuts</code></li>
-<li><a href="html/Subagents.html">サブエージェント — インスペクター</a>　<a href="html/Subagents.html?theme=dark">ダーク</a>　<code>Subagents</code></li>
-<li><a href="html/Waiting.html">チャット — 入力待ち</a>　<a href="html/Waiting.html?theme=dark">ダーク</a>　<code>Waiting</code></li>
-</ul></body></html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiMate デスクトップ 画面モック</title>
+<!-- build.mjs が生成するファイル。直接編集しない -->
+<style>
+html{background:#F0F1F3}
+body{margin:0;padding:40px 24px 72px;color:#14171C;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Noto Sans JP',system-ui,sans-serif;font-size:14px;line-height:1.6}
+main{max-width:1060px;margin:0 auto}
+h1{margin:0;font-size:22px;font-weight:600}
+.lead{margin:8px 0 0;color:#48505C}
+a{color:#0E5E92}
+h2{margin:44px 0 14px;font-size:15px;font-weight:600}
+.grid{display:flex;flex-wrap:wrap;gap:28px 20px}
+.card{display:flex;flex-direction:column;gap:2px;width:320px}
+.thumb{display:block;width:320px;overflow:hidden;border-radius:6px;background:#FFFFFF;box-shadow:0 0 0 1px #D2D6DC;margin-bottom:8px}
+.thumb iframe{border:0;transform-origin:0 0;pointer-events:none;display:block}
+.title{font-size:13px;font-weight:600}
+.file{font-size:12px;color:#5C6470;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace}
+</style>
+</head>
+<body>
+<main>
+  <h1>PiMate デスクトップ 画面モック</h1>
+  <p class="lead">画面を選ぶと、実寸の HTML を開きます。使い方と設計の決まりは <a href="README.md">README.md</a>、仕様の正本は <a href="../../SPEC.md">docs/SPEC.md</a> です。</p>
+  <h2>会話</h2>
+  <div class="grid">
+    <div class="card">
+      <a class="thumb" href="html/Main.html" style="height:200px"><iframe src="html/Main.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">会話 — 作業中</span>
+      <span class="file">Main · <a href="html/Main.html">ライト</a> · <a href="html/Main-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Waiting.html" style="height:200px"><iframe src="html/Waiting.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">会話 — 入力待ち（Pi からの質問）</span>
+      <span class="file">Waiting · <a href="html/Waiting.html">ライト</a> · <a href="html/Waiting-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Failed.html" style="height:200px"><iframe src="html/Failed.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">会話 — 失敗で終わったターン</span>
+      <span class="file">Failed · <a href="html/Failed.html">ライト</a> · <a href="html/Failed-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Rich.html" style="height:200px"><iframe src="html/Rich.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">会話 — 表・コード・画像・添付</span>
+      <span class="file">Rich · <a href="html/Rich.html">ライト</a> · <a href="html/Rich-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Commands.html" style="height:200px"><iframe src="html/Commands.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">会話 — コマンドの候補</span>
+      <span class="file">Commands · <a href="html/Commands.html">ライト</a> · <a href="html/Commands-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Drop.html" style="height:200px"><iframe src="html/Drop.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">会話 — 画像をドロップ</span>
+      <span class="file">Drop · <a href="html/Drop.html">ライト</a> · <a href="html/Drop-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Empty.html" style="height:200px"><iframe src="html/Empty.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">会話 — 空のセッション</span>
+      <span class="file">Empty · <a href="html/Empty.html">ライト</a> · <a href="html/Empty-Dark.html">ダーク</a></span>
+    </div>
+  </div>
+  <h2>右ペイン — 変更・サブエージェント・GitHub</h2>
+  <div class="grid">
+    <div class="card">
+      <a class="thumb" href="html/Review.html" style="height:200px"><iframe src="html/Review.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">変更レビュー</span>
+      <span class="file">Review · <a href="html/Review.html">ライト</a> · <a href="html/Review-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Subagents.html" style="height:200px"><iframe src="html/Subagents.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">サブエージェント</span>
+      <span class="file">Subagents · <a href="html/Subagents.html">ライト</a> · <a href="html/Subagents-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/GitHub.html" style="height:200px"><iframe src="html/GitHub.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">GitHub — Issue と PR</span>
+      <span class="file">GitHub · <a href="html/GitHub.html">ライト</a> · <a href="html/GitHub-Dark.html">ダーク</a></span>
+    </div>
+  </div>
+  <h2>重ねる面 — パレット・メニュー・ポップオーバー・ダイアログ</h2>
+  <div class="grid">
+    <div class="card">
+      <a class="thumb" href="html/Palette.html" style="height:200px"><iframe src="html/Palette.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">コマンドパレット</span>
+      <span class="file">Palette · <a href="html/Palette.html">ライト</a> · <a href="html/Palette-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Model.html" style="height:200px"><iframe src="html/Model.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">モデル・Thinking</span>
+      <span class="file">Model · <a href="html/Model.html">ライト</a> · <a href="html/Model-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Usage.html" style="height:200px"><iframe src="html/Usage.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">使用状況</span>
+      <span class="file">Usage · <a href="html/Usage.html">ライト</a> · <a href="html/Usage-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Menu.html" style="height:200px"><iframe src="html/Menu.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">セッションのメニュー（⋯）</span>
+      <span class="file">Menu · <a href="html/Menu.html">ライト</a> · <a href="html/Menu-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Context.html" style="height:200px"><iframe src="html/Context.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">右クリックのメニュー</span>
+      <span class="file">Context · <a href="html/Context.html">ライト</a> · <a href="html/Context-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Resume.html" style="height:200px"><iframe src="html/Resume.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">過去のセッションを開く（/resume）</span>
+      <span class="file">Resume · <a href="html/Resume.html">ライト</a> · <a href="html/Resume-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Tree.html" style="height:200px"><iframe src="html/Tree.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">セッションツリー（/tree）</span>
+      <span class="file">Tree · <a href="html/Tree.html">ライト</a> · <a href="html/Tree-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Confirm.html" style="height:200px"><iframe src="html/Confirm.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">確認 — この Pi を終了</span>
+      <span class="file">Confirm · <a href="html/Confirm.html">ライト</a> · <a href="html/Confirm-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Viewer.html" style="height:200px"><iframe src="html/Viewer.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">画像を大きく見る</span>
+      <span class="file">Viewer · <a href="html/Viewer.html">ライト</a> · <a href="html/Viewer-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Shortcuts.html" style="height:200px"><iframe src="html/Shortcuts.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">キーボードショートカット</span>
+      <span class="file">Shortcuts · <a href="html/Shortcuts.html">ライト</a> · <a href="html/Shortcuts-Dark.html">ダーク</a></span>
+    </div>
+  </div>
+  <h2>ページ — 新しい Pi・設定・はじめての起動</h2>
+  <div class="grid">
+    <div class="card">
+      <a class="thumb" href="html/New-Pi.html" style="height:200px"><iframe src="html/New-Pi.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">新しい Pi</span>
+      <span class="file">New-Pi · <a href="html/New-Pi.html">ライト</a> · <a href="html/New-Pi-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Settings.html" style="height:200px"><iframe src="html/Settings.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">設定 — 一般</span>
+      <span class="file">Settings · <a href="html/Settings.html">ライト</a> · <a href="html/Settings-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Machine.html" style="height:200px"><iframe src="html/Machine.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">設定 — マシン詳細</span>
+      <span class="file">Machine · <a href="html/Machine.html">ライト</a> · <a href="html/Machine-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Pair.html" style="height:200px"><iframe src="html/Pair.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">はじめての起動 — PC の Pi とつなぐ</span>
+      <span class="file">Pair · <a href="html/Pair.html">ライト</a> · <a href="html/Pair-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Pair-Confirm.html" style="height:200px"><iframe src="html/Pair-Confirm.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">はじめての起動 — 接続先を確認</span>
+      <span class="file">Pair-Confirm · <a href="html/Pair-Confirm.html">ライト</a> · <a href="html/Pair-Confirm-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/First-Step.html" style="height:200px"><iframe src="html/First-Step.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">最初のペアリング直後</span>
+      <span class="file">First-Step · <a href="html/First-Step.html">ライト</a> · <a href="html/First-Step-Dark.html">ダーク</a></span>
+    </div>
+  </div>
+  <h2>状態 — 再接続・PC で操作・狭いウィンドウ・Linux</h2>
+  <div class="grid">
+    <div class="card">
+      <a class="thumb" href="html/Reconnect.html" style="height:200px"><iframe src="html/Reconnect.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">再接続・未確認・送信先の変更</span>
+      <span class="file">Reconnect · <a href="html/Reconnect.html">ライト</a> · <a href="html/Reconnect-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Attach.html" style="height:200px"><iframe src="html/Attach.html" loading="lazy" tabindex="-1" style="width:1520px;height:980px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">PC で操作が必要</span>
+      <span class="file">Attach · <a href="html/Attach.html">ライト</a> · <a href="html/Attach-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Medium.html" style="height:230px"><iframe src="html/Medium.html" loading="lazy" tabindex="-1" style="width:1080px;height:800px;transform:scale(0.3200);margin:-12.8px 0 0 -12.8px"></iframe></a>
+      <span class="title">幅 1080px 未満 — 右ペインを重ねる</span>
+      <span class="file">Medium · <a href="html/Medium.html">ライト</a> · <a href="html/Medium-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Compact.html" style="height:384px"><iframe src="html/Compact.html" loading="lazy" tabindex="-1" style="width:680px;height:800px;transform:scale(0.5333);margin:-21.333333333333332px 0 0 -21.333333333333332px"></iframe></a>
+      <span class="title">幅 760px 未満 — サイドバーを重ねる</span>
+      <span class="file">Compact · <a href="html/Compact.html">ライト</a> · <a href="html/Compact-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Linux.html" style="height:200px"><iframe src="html/Linux.html" loading="lazy" tabindex="-1" style="width:1360px;height:880px;transform:scale(0.2500);margin:-10px 0 0 -10px"></iframe></a>
+      <span class="title">Linux（GNOME）— タイトルバーなしのウィンドウ</span>
+      <span class="file">Linux · <a href="html/Linux.html">ライト</a> · <a href="html/Linux-Dark.html">ダーク</a></span>
+    </div>
+  </div>
+  <h2>デザインシステム</h2>
+  <div class="grid">
+    <div class="card">
+      <a class="thumb" href="html/Tokens.html" style="height:256px"><iframe src="html/Tokens.html" loading="lazy" tabindex="-1" style="width:1520px;height:1230px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">デザイントークン</span>
+      <span class="file">Tokens · <a href="html/Tokens.html">ライト</a> · <a href="html/Tokens-Dark.html">ダーク</a></span>
+    </div>
+    <div class="card">
+      <a class="thumb" href="html/Components.html" style="height:176px"><iframe src="html/Components.html" loading="lazy" tabindex="-1" style="width:1520px;height:870px;transform:scale(0.2222);margin:-8.88888888888889px 0 0 -8.88888888888889px"></iframe></a>
+      <span class="title">部品と状態</span>
+      <span class="file">Components · <a href="html/Components.html">ライト</a> · <a href="html/Components-Dark.html">ダーク</a></span>
+    </div>
+  </div>
+</main>
+</body>
+</html>
