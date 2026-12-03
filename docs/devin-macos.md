@@ -14,7 +14,7 @@
 | ssh・rsync・scp | `devin forward` で VM の sshd を手元に転送し、普通の ssh で入る。接続を使い回すので、2回目以降のコマンドは1秒未満 |
 | VM が眠る条件 | **Devin が5分間何もしないと眠る。ssh の接続や操作、`devin cloud drs run` は「作業」と見なされない。** 待機を頼んでいないと、起こしてから5分経たずに眠ることもあった |
 | 起き直したとき | 再起動になる（約30秒）。実行中のプロセスと `/tmp` は消える。`~/.ssh/authorized_keys` は Devin の鍵だけに戻される（`devin-mac` が毎回登録し直す）。ホームのそれ以外（ビルドのキャッシュ、ツール）とアクセシビリティの許可は残る |
-| 起こしたままにする | `devin-mac keepalive` で Devin に長い待機コマンドを実行してもらうと、その間は起きたまま（20分と45分で確認） |
+| 起こしたままにする | VM を使うコマンドが自動で Devin に待機を頼み、その間は起きたまま（20分と45分で確認） |
 | iOS シミュレーター | 起動・インストール・起動したアプリのスクリーンショット（`simctl`）・VNC からのタップができる。Rust を UniFFI で呼ぶ SwiftUI アプリが動くことも確認 |
 | macOS アプリ | GPUI（Zed の UI フレームワーク）のアプリが描画され、日本語も表示された。ssh から起動できる |
 | 画面の取得 | `screencapture` は macOS のアクセス許可（TCC）で失敗する。代わりに Devin の VNC（6080 番ポート、WebSocket）を転送して取得する |
@@ -42,54 +42,44 @@ scripts/devin-mac/devin-mac setup    # ssh 鍵の登録・転送の開始・IME 
 
 ## セッションを選ぶ
 
-セットアップ済みの2台を使い回します。**1台を同時に操作するのは1人だけ**です。作業前に割り当てを確認してください。たとえば iOS 担当が1台目（既定: SSH 2222 / VNC 16080）なら Host 担当は2台目を使います。2台目では下記の関数を使い、`keepalive` から `down` まで毎回同じ状態ディレクトリとポートを指定します。`use` / `setup` のやり直しや `create` は不要です。
-
-```sh
-mac2() {
-  DEVIN_MAC_STATE_DIR="$HOME/.cache/pimate-devin-mac-2" \
-  DEVIN_MAC_SSH_PORT=2223 DEVIN_MAC_VNC_PORT=16081 \
-    scripts/devin-mac/devin-mac "$@"
-}
-```
+セットアップ済みの2台から空いている VM を自動で確保し、同じ worktree は `down` まで同じ VM を使います。両方使用中なら待たずに終了します。コマンドの実行中はロックし、放置された予約は2時間で失効します。VM 2 を指定するには `DEVIN_MAC_STATE_DIR="$HOME/.cache/pimate-devin-mac-2"` だけで SSH 2223・VNC 16081 になります。別スロットであってもセッション ID やポートが使用中なら予約できません。既存 VM の `create`・`use`・`setup` は不要です。
 
 ## 毎回の流れ
 
 ```sh
 D=scripts/devin-mac/devin-mac
-$D keepalive 60          # 作業の最初に。Devin に60分の待機を頼む
-$D status                # VM の稼働時間と、待機の最新の記録を見る
-$D sync                  # この git checkout 全体を VM の ~/work/<名前> に送る（.gitignore に従い、無視されたファイルは送らず消さない）
-$D ssh 'cd ~/work/pimate-rs && …'   # ビルドやテスト（<名前> は checkout のディレクトリ名）
-$D vnc "shot /tmp/s.png"         # デスクトップ全体のスクリーンショット（1600x1200）
-$D pull path/on/vm.png /tmp/x.png
+$D sync                     # 自動で起こして待機を頼み、~/work/<checkout 名> に同期
+$D ssh 'cd ~/work/<checkout 名> && …'
+$D vnc "shot /tmp/s.png"     # デスクトップ全体
+$D status                   # VM のディスク容量と待機の最新記録
+$D down                     # この予約の待機とトンネルを止めて解放
 ```
 
-- **VM が眠っていても、どのコマンドも自動で起こしてから実行します**（`up`。約10〜30秒）。起こすときに ssh の鍵も登録し直します。
-- `keepalive` を頼まずに作業すると、数分で VM が眠り、ビルドや起動中のアプリが止まります。眠っている間は、転送が「administratively prohibited」で失敗します。
-- 待機は、前の待機が終わってから頼みます。`status` の `keepalive (VM time)` が進んでいれば待機中です。
+- 接続時に ssh の鍵を登録し直します。起動・転送の接続待ちの上限はそれぞれ約90秒です。
+- 新しい待機は VM 上で専用の時刻が更新されるまで確認し、60秒で始まらなければ作業前に失敗します。前の依頼が終わってから再実行してください。各操作で待機期限を60分先まで延ばします。単独で60分を超える処理の前には `$D keepalive 120` で延長できます。手元の `devin` を `pkill -f` で探して止める必要はありません。
+- `sync` の宛先では大文字・小文字を区別しません。VM の管理領域（`DerivedData`・`Library`・隠しディレクトリ）は宛先に指定できません。`sync` は `.gitignore` に従います。**無視されていない未追跡ファイルも送る**ので個人の鍵や実際のリンクを作業ディレクトリに置かないでください。
 - `vnc` の座標はスクリーンショットの画素（1600x1200）です。操作は `"click X Y"`、`"type TEXT"`（ASCII のみ）、`"key Return"`、`"sleep 0.5"` を並べて書けます。日本語の入力を試すときは、次の節の `devin-mac key` を使います。
 
 ## Host の LaunchAgent を確認する
 
-1. `mac2 keepalive 10` のように必要な分だけ頼み、`mac2 sync`。同期先はリポジトリ名でなく **worktree のディレクトリ名**です。`mac2 ssh 'cd ~/work/<同期先名> && cargo build --locked -p pimate-host'` で arm64 の Host を作り、同じツリーの `packages/pimate` で `npm ci && npm run build`。#45 の VM では debug ビルドは約20秒、同期から試験・片付けまでは数分でした（キャッシュ・通信状態で変動）。開発途中は VM で確認し、最後の検証に CI を使います。
+1. `$D sync`。同期先はリポジトリ名でなく **worktree のディレクトリ名**です。`$D ssh 'cd ~/work/<同期先名> && cargo build --locked -p pimate-host'` で arm64 の Host を作り、同じツリーの `packages/pimate` で `npm ci && npm run build`。#45 の VM では debug ビルドは約20秒、同期から試験・片付けまでは数分でした（キャッシュ・通信状態で変動）。開発途中は VM で確認し、最後の検証に CI を使います。
 2. VM に短い `lab=$(mktemp -d /tmp/p45.XXXXXX)` を作り、その配下に `PIMATE_RUN_DIR`・`PIMATE_CONFIG_DIR`・`PI_CODING_AGENT_DIR`・`XDG_CONFIG_HOME` を指定。macOS の既定の一時パスは長く、Unix socket の上限に注意。未使用の `PIMATE_SERVICE_PORT`（例: 47845）を指定します。Pi は `npm install --prefix "$lab/pi" @earendil-works/pi-coding-agent@1.6.0`。`PIMATE_EXTENSION` はビルドした `dist/extension.js`、`PIMATE_PI` は `PI_OFFLINE=1` と `-e <同期先>/packages/pimate/test/fixtures/faux.ts` を追加する一時ラッパーを絶対パスで指定し、モデルは `pimate-faux/scripted` に限定します。
 3. **GUI ユーザーのジョブ名は一つだけ**です。`service status` で未登録・非稼働、plist 不在を確認してから `service install`。`plutil -p` で実行ファイル・引数・環境・`StandardErrorPath` を照合し、`launchctl print gui/$(id -u)/dev.pimate.rs.host` の PID と `/health` の PID を突き合わせます。隔離 Host に一時クライアントをペアリングし WS `spawn` → `attach` → Ctrl+\ で切り離し。**異常終了からの復帰**はこの Host PID だけを `kill -KILL` して検査します。`SIGTERM` は正常終了扱いで、`KeepAlive.SuccessfulExit=false` の検査にはなりません。新 PID の health、同じ Pi PID・Instance の再発見、faux 応答、再 attach、RC `shutdown` とソケット消失を確認します。
-4. 再 `install` 後も plist が同一で health が成功することを確認。`service uninstall` → ジョブ・PID・plist・待受の消失を確かめ、試験プロセス・一時ディレクトリを片付けます。早く終わったらこの VM の待機ループと対応する手元の `devin --cloud -r <セッション>` だけを停止し、`mac2 down`。`down` はトンネルを閉じるだけです。別の作業者の待機は止めません。節目ごとに keepalive の依頼分数と実使用の目安を報告します。
+4. 再 `install` 後も plist が同一で health が成功することを確認。`service uninstall` → ジョブ・PID・plist・待受の消失を確かめ、試験プロセス・一時ディレクトリを片付けます。`$D down` で待機とトンネルを止めて解放します。
 
-## iOS（SwiftUI / Expo）
+## iOS（SwiftUI）
 
 ```sh
-$D ssh 'xcrun simctl list devices available | grep iPhone'      # UDID を確認
-$D ssh 'cd ~/work/… && xcodebuild -scheme … -destination "id=<UDID>" -derivedDataPath build build'
-$D ssh 'xcrun simctl boot <UDID>; xcrun simctl bootstatus <UDID> -b; open -a Simulator'
-$D ssh 'xcrun simctl install <UDID> path/to/App.app && xcrun simctl launch <UDID> <bundle id>'
-$D ssh 'xcrun simctl io <UDID> screenshot ~/sim.png' && $D pull sim.png /tmp/sim.png
+$D ios build                         # sync → prepare → ビルド
+$D ios test                          # XCTest（模擬 Host 必須の統合試験はスキップ）
+$D ios test -only-testing:PiMateTests/FoundationTests
+$D ios ui AgentReviewJourney/testChatPages  # 指定の UI 試験だけ、VM 内に模擬 Host を作る
+$D ios shot /tmp/ios.png             # 画面を手元へ取得
+$D ios clean                         # この作業の専用端末と DerivedData を削除
+$D down
 ```
 
-- `-destination 'platform=iOS Simulator,name=iPhone 17 Pro'` のように名前で指定すると見つからないことがありました（iOS 26.5 と 27.0 に同じ名前の端末があるため）。**UDID で指定してください。**
-- シミュレーターの起動が終わる前に `install` すると失敗します。`bootstatus -b` で起動を待ってください。眠りから起き直した直後のシミュレーターの起動には約60秒かかります。
-- Xcode 27 RC を使うときは `DEVELOPER_DIR=/Applications/Xcode-27.0-RC.app/Contents/Developer` を付けます。
-- Rust を iOS 向けにビルドするときは、`rustup target add aarch64-apple-ios-sim aarch64-apple-ios` を実行しておきます。
+同期先名ごとにシミュレーターを作り、記録した UDID を使い回します。最初の同期時に手元の絶対パスを識別子として記録します。別の親ディレクトリにある同名の checkout からの同期・端末操作は拒否するので、異なる名前を使ってください。DerivedData は同期先の外の `~/DerivedData/devin-mac/<名前>`。初回は Rust の3ターゲット・XcodeGen が必要です。UI 試験中に接続が切れたら、`ios clean` でその試験の模擬 Host も片付けてから再開します。
 
 ### iOS の作業の進め方
 
@@ -102,12 +92,7 @@ CI はアプリと UI 試験コードをビルドし、XCTest と模擬 Host と
 | XCTest 40件 | 約14秒 |
 | シートの UI 試験 | 約57秒 |
 
-- 作業の最初に `keepalive`（見込みの分）、`sync` で worktree を送り、XcodeGen → xcodebuild → XCTest・必要な UI 試験を繰り返します。通ったら push し、CI で最終の確認をします。
-- 差分ビルドのキャッシュ（`-derivedDataPath`）は `sync` の送信先の外（例 `~/DerivedData/<作業名>`）に置きます。（PR #44 の作業者の助言。送信先の中の生成物と同期が干渉しないようにするため）
-- 試験用のシミュレーターは作業ごとに作って最後に消し（`apps/ios/test-disposable.sh` と同じ考え方）、普段の端末やほかの作業者の端末を使いません。
-- 終わったら、VM の上のシミュレーター・模擬 Host を止め、手元の `devin --cloud`（keepalive）が残っていないことを確かめて `down` します。
-- 手元の keepalive を止めるときは、自分のシェルに一致しない書き方で探します（例: `pgrep -af '^devin --cloud'`、`pgrep -af '^timeout .*devin --cloud'` で PID を確かめてから `kill PID`）。`pkill -f 'devin --cloud -r …'` は、そのコマンドを含む自分のシェルまで止めてしまいます。VM の上の待機ループは `pgrep -fl devin-mac-keepalive` で探して止めます。
-- 小さな修正の確認だけなら、`keepalive 15` → `sync` → `apps/ios/prepare.sh` → `xcodebuild ... -destination "generic/platform=iOS Simulator" build` で、同期とビルドを合わせて約2分でした（#44 の最後の修正）。
+[PR #119 の CI 実測](https://github.com/phni3j9a/PiMate/actions/runs/47111422907) は、Rust キャッシュを復元して実行8分08秒、順番待ち込み8分11秒でした。
 
 ## macOS アプリ（GPUI など）
 
