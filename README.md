@@ -365,7 +365,9 @@ Rust 版のデザインの正本は [docs/design](docs/design) と [docs/SPEC.md
 
 Xcode 16.3 以降、iOS 17+。TS 版とは別の `dev.pimate.app.rs.debug` を使います。macOS で `brew install xcodegen` と前述の Rust 3 ターゲットを用意し、`apps/ios/prepare.sh` → `open apps/ios/PiMate.xcodeproj`。Rust や binding の変更後も prepare を実行します。XcodeGen は差分が読める `apps/ios/project.yml` だけを管理し、同じ checkout でビルドした XCFramework（arm64 実機／arm64 + x86_64 simulator）と Swift を組み込みます。生成プロジェクト、バイナリ、テスト結果はコミットしません。
 
-`apps/ios/test-disposable.sh` が CI と同じビルド・XCTest・画面撮影を実行します。認証試験には Node.js と npm が必要です（模擬 Host 用の `ws` は既存 lockfile の版を試験用の一時ディレクトリに取得）。`simctl create` で新規の iPhone 15 を作成し、成功・失敗によらず今回の UDID だけを削除します。既存の UDID を `test.sh` に直接渡す方法は、開発版アプリを上書きするため非推奨です。試験起動は毎回空の試験専用 Keychain サービスを使います。一時ディレクトリの loopback 模擬 Host で登録→一覧→日本語送信→履歴到着を通し、終了時に模擬 Host とシミュレーターを止めます。UI 試験は専用 Host のリンクをシミュレーターのペーストボードに渡して、Pair → 一覧 → 会話 → 質問への回答を操作します。CI の `ios-comparison` はモック｜ライト｜ダーク｜OS の文字が大きい場合の WebP です。専用モックのない画像・表・コマンド候補は3つの表示条件を並べます。Devin では [既存 VM の使い方](docs/devin-macos.md)に従い、`devin-mac ios build`・`ios test`・`ios ui Class/test`・`ios shot` を実行します。VM の選択・待機・ビルド前の同期は自動です。個人の認証情報は転送せず、終了時は `ios clean` → `down`。
+iOS の CI は関連する PR と main への push で、アプリ・単体試験・UI 試験コードをビルドします。macos-15 の使い捨て iPhone 15（iOS 18.5）1台で `PiMateTests` を実行し、試験専用 Keychain とループバックの模擬 Host で登録・日本語送信・履歴到着まで確認します。UI 操作・比較画像の生成は CI では行いません。
+
+UI を変更したら [Devin VM](docs/devin-macos.md) で `devin-mac ios ui Class/test`・`ios shot` を使って該当画面を確認し、試した操作と結果を PR に一行記録してください。配布前・広い UI 変更時は VM の同期先で `apps/ios/test-disposable.sh`（既定は全試験）を実行します。比較画像が必要なら同じ場所で `python3 apps/ios/compare.py`（Pillow が必要）。個人の認証情報や実運用のリンクは使いません。
 
 初回は QR（タップしたときだけカメラを許可）またはリンクで接続先の名前・アドレスを確認してから登録します。写真は対応する Pi に最大4枚まで添付でき、サムネイルの×で個別に取り消せます。会話中の画像は表示範囲に入ると読み込みます。表のセルの画像も、表を開いてからタップすると回答内の画像を順番に閲覧できます。画像はタップで全画面にし、スワイプか前後のボタンで切り替えます。HTTP 画像は自動取得せずリンクで開きます。`/` の候補はタップで入力するだけで送信しません。先頭に空白がある ` /new` などは操作ではなく本文として送ります。PC 専用の画面はターミナルでの操作を案内し、安全な attach コマンドがある場合にだけコピーできます。iPhone は Pi 一覧から会話に入り、戻る操作で切り替えます。iPad は標準のサイドバー。設定は一覧のスライダーです。質問には会話内で回答。本文は長押しで部分コピー、表はタップで拡大して選択、コードは全体コピーもできます。Return は改行・変換確定だけで、送信（作業中は割り込み）は矢印。
 
@@ -385,21 +387,22 @@ Xcode 16.3 以降、iOS 17+。TS 版とは別の `dev.pimate.app.rs.debug` を�
 
 ### デスクトップ配布版（macOS・Linux）
 
-0.3.0 の配布対象は Linux のみです。macOS は署名・公証待ちで、CI の zip は公開版ではありません。版の正本は `apps/desktop/Cargo.toml` の `package.version`、タグは `desktop-vX.Y.Z` です。設定では公開版と比較できます。自動で更新はしません。
+既存の 0.3.0・0.3.1 の配布物は Linux の tar.gz のままです。以下は新形式の手順です。CI の成果物と公開版は区別してください。版の正本は `apps/desktop/Cargo.toml` の `package.version`、タグは `desktop-vX.Y.Z` です。設定では公開版と比較できます。自動で更新はしません。
 
-- **macOS:** `PiMate-Desktop-<版>-macos-{arm64,x86_64}.zip`。Apple Silicon / Intel ともネイティブ runner で Metal を含めてビルドし、不要なもう一方のバイナリを配らないため universal にはしません。zip を展開し `PiMate Desktop.app` を「アプリケーション」へ。開発版 `PiMate RS.app` を置換せず LaunchServices が区別できる名前と ID（配布版 `dev.pimate.desktop`、開発版 `dev.pimate.rs.desktop`）です。バンドルを区別しても通常起動の登録・設定の保存先は共通です。
+- **macOS:** `PiMate-Desktop-<版>-macos-{arm64,x86_64}.dmg`。Apple Silicon / Intel ともネイティブ runner で Metal を含めてビルドし、不要なもう一方のバイナリを配らないため universal にはしません。dmg を開き、`PiMate Desktop.app` を隣の「Applications（アプリケーション）」にドラッグしてからディスクを取り出します。開発版 `PiMate RS.app` を置換せず LaunchServices が区別できる名前と ID（配布版 `dev.pimate.desktop`、開発版 `dev.pimate.rs.desktop`）です。バンドルを区別しても通常起動の登録・設定の保存先は共通です。
 - **署名の確認:** ad-hoc は改変検出用で発行元の本人確認にはなりません。ブラウザから取得した未公証の `.app` は Gatekeeper に拒否される場合があります。出所と成果物を確認し、信頼できる場合だけ、一度開いて警告を閉じ「システム設定 → プライバシーとセキュリティ → このまま開く」で**そのアプリだけ**許可します（[Apple の手順](https://support.apple.com/102445)）。Gatekeeper 自体を切らず、隔離属性を一括削除しません。
-- **Linux:** `PiMate-Desktop-<版>-linux-{x86_64,aarch64}.tar.gz`。Ubuntu 24.04 同世代の glibc、Wayland または X11/XCB、xkbcommon（x11）、fontconfig、OpenSSL 3、Vulkan ローダーと対応 GPU ドライバ（Mesa 等）、ユーザーセッションの D-Bus と Secret Service の解除済み既定コレクション（GNOME Keyring 等）が必要です。展開後 `bin/pimate-desktop` で起動できます。アプリ一覧にも登録する場合は展開先の `bin/`・`share/` の内容を `~/.local/bin/`・`~/.local/share/` に同じ構造で配置し、デスクトップセッションの PATH に `~/.local/bin` を含めてください。
+- **Linux（Ubuntu 24.04）:** `dpkg --print-architecture` で `amd64` / `arm64` を確認し、該当する `PiMate-Desktop-<版>-linux-<arch>.deb` をダウンロード。ファイルのある場所で `sudo apt install ./PiMate-Desktop-<版>-linux-<arch>.deb`（版と arch は置換）を実行し、アプリ一覧の **PiMate Desktop** から起動します。削除は `sudo apt remove pimate-desktop`。Wayland または X11、対応する Vulkan ドライバと解除済みの Secret Service が必要です。画像添付には `xdg-desktop-portal` と使用中のデスクトップに対応する FileChooser バックエンド（GTK・GNOME・KDE 等）を使います。
+- **旧 Linux 配布物から移行する場合:** 以前手動で配置した `~/.local/bin/pimate-desktop` は PATH で `/usr/bin` より優先される場合があります。旧版のこのファイルと `~/.local/share/applications/pimate-desktop.desktop`、`~/.local/share/icons/hicolor/256x256/apps/pimate-desktop.png`、旧 notices（`~/.local/share/doc/pimate-desktop/notices/`）だけを削除してください。設定・登録情報を消す必要はありません。
 
-[Desktop packages](.github/workflows/desktop-package.yml) は PR・main の対象変更で4種類の release archive を Actions artifact に残します。ローカルで組み立てるには同じ OS/CPU でリポジトリ直下から `cargo build --release --locked -p pimate-desktop && apps/desktop/package.sh`（要 `jq`・`cargo-about` 0.9.3・Rust の標準ライブラリのライセンス文書）。MIT LICENSE、依存 crate・標準ライブラリの notices も収録し `dist/` に出力します。
+[Desktop packages](.github/workflows/desktop-package.yml) は PR・main の対象変更で4種類の release archive を Actions artifact に残します。ローカルで組み立てるには同じ OS/CPU でリポジトリ直下から `cargo build --release --locked -p pimate-desktop && apps/desktop/package.sh`（要 `jq`・`cargo-about` 0.9.3・Rust の標準ライブラリのライセンス文書。Linux は `cargo install cargo-deb --version =3.8.0 --locked` と `dpkg-dev`・`desktop-file-utils`、macOS は Xcode・`hdiutil`・`pipx install dmgbuild==1.6.7`）。MIT LICENSE、依存 crate・標準ライブラリの notices も収録し `dist/` に出力します。
 
 **両 OS を配布する場合の署名・公開手順:** 下記の `publish=true` は macOS も添付するため、Linux のみの 0.3.0 には使いません。
 
 1. GitHub Environment `desktop-release` の deployment branch policy を branch `main` のみ・tag なしに設定済みです。公開前にもこの制限を確認してください。可能なら承認者も設定します。Apple Developer Program で **Developer ID Application** 証明書と秘密鍵を用意し、パスワード付き PKCS#12 にエクスポート。公証用に App Store Connect のチーム API キー・Key ID・Issuer ID を用意します。
-2. `desktop-release` の **Environment secrets のみ**に `DEVELOPER_ID_P12_BASE64`（p12 の base64）、`DEVELOPER_ID_PASSWORD`、`ASC_PRIVATE_KEY_BASE64`（p8 の base64）、`ASC_KEY_ID`、`ASC_ISSUER_ID` を設定します。repository・organization secret や動作確認 VM には置きません。5個すべて未設定なら ad-hoc のまま、一部だけなら失敗。設定済みなら公開時に一時 keychain で hardened runtime・タイムスタンプ付き署名 → `notarytool submit --wait` → staple と検証を経て zip を作り直します。
-3. 公開承認後、main に統合された対象 commit の既存 `desktop-v<版>` タグを指定し、Actions の **Use workflow from: main**・`publish=false`（既定）で dry-run。タグ名・main の履歴・Cargo 版を照合した SHA からビルドします。タグ push は公開を開始しません。検証後だけ `publish=true`。公開直前に live tag・ビルド SHA・最終アーカイブ内の版を再照合します。macOS は Info.plist の両版、Linux は native runner の `--version` と tar.gz 内バイナリの SHA-256 を照合し、公開権限のあるジョブではバイナリを起動しません。同一実行の4成果物を添付し、Release 本文に macOS の署名・公証状態を書きます。公開済みファイルは上書きしません。
+2. `desktop-release` の **Environment secrets のみ**に `DEVELOPER_ID_P12_BASE64`（p12 の base64）、`DEVELOPER_ID_PASSWORD`、`ASC_PRIVATE_KEY_BASE64`（p8 の base64）、`ASC_KEY_ID`、`ASC_ISSUER_ID` を設定します。repository・organization secret や動作確認 VM には置きません。5個すべて未設定なら ad-hoc のまま、一部だけなら失敗。設定済みなら公開時に一時 keychain で hardened runtime・タイムスタンプ付きで app を署名 → 圧縮 dmg を再作成・署名 → `notarytool submit --wait` → dmg に staple して検証します。
+3. 公開承認後、main に統合された対象 commit の既存 `desktop-v<版>` タグを指定し、Actions の **Use workflow from: main**・`publish=false`（既定）で dry-run。タグ名・main の履歴・Cargo 版を照合した SHA からビルドします。タグ push は公開を開始しません。検証後だけ `publish=true`。公開直前に live tag・ビルド SHA・最終アーカイブ内の版を再照合します。macOS は署名の有無にかかわらず、署名前に各 native runner で起動確認した dmg の SHA-256 と照合します。最終 dmg をマウントして Info.plist の両版を検査し、その受領記録と dmg の SHA-256 を照合します。Linux は deb の Package・Version・Architecture と native runner の `--version`・バイナリの SHA-256 を照合し、公開権限のあるジョブではバイナリを起動しません。同一実行の4成果物を添付し、Release 本文に macOS の署名・公証状態を書きます。公開済みファイルは上書きしません。
 
-Linux の配布物の接続試験は、tar.gz を展開し、`cargo build --locked -p pimate-host` 後に `apps/desktop/tests/linux-session.sh package /tmp/pi-package /展開先/bin/pimate-desktop`。模擬 Host は debug ビルド、起動するアプリには必ず展開したバイナリを指定します。隔離 GNOME の必要ツールは次節を参照してください。
+Linux の配布物の接続試験は、`cargo build --locked -p pimate-host` 後に `apps/desktop/tests/linux-session.sh package /tmp/pi-package dist/PiMate-Desktop-<版>-linux-<arch>.deb`。模擬 Host は debug ビルド、アプリはスクリプトが `dpkg-deb -x` で展開したバイナリです。隔離 GNOME の必要ツールは次節を参照してください。
 
 ### デスクトップの操作
 

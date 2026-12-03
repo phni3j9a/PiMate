@@ -3,6 +3,8 @@ name = "pimate-desktop"
 version = "0.3.1"
 edition.workspace = true
 license.workspace = true
+description = "Desktop client for PiMate hosts"
+repository = "https://github.com/phni3j9a/PiMate"
 
 [dependencies]
 gpui = "=0.2.2"
@@ -33,3 +35,31 @@ futures-util.workspace = true
 oo7 = { version = "0.5", default-features = false, features = ["async-std", "native_crypto"] }
 futures-lite = "2"
 async-io = "2"
+
+[package.metadata.deb]
+maintainer = "phni3j9a <108939093+phni3j9a@users.noreply.github.com>"
+section = "devel"
+revision = ""
+extended-description = "Connect to PiMate hosts to read and write conversations with Pi coding agents."
+# $auto: dpkg-shlibdeps resolves ELF dependencies (including XCB and xkbcommon-x11).
+# libvulkan1: Blade loads libvulkan.so.1 at runtime through ash::Entry::load.
+# libwayland-client0: GPUI enables wayland-backend's client_system + dlopen features.
+# libfontconfig1: GPUI's font-kit uses source-fontconfig-dlopen (libfontconfig.so.1).
+depends = "$auto, libvulkan1, libwayland-client0, libfontconfig1"
+recommends = "mesa-vulkan-drivers | vulkan-icd, gnome-keyring | keepassxc, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-gnome | xdg-desktop-portal-kde | xdg-desktop-portal-lxqt"
+assets = [
+    ["target/release/pimate-desktop", "usr/bin/pimate-desktop", "755"],
+    ["pimate-desktop.desktop", "usr/share/applications/", "644"],
+    ["debian/copyright", "usr/share/doc/pimate-desktop/copyright", "644"],
+    ["debian/changelog", "usr/share/doc/pimate-desktop/changelog", "644"],
+    ["../../target/pimate-deb/notices/*", "usr/share/doc/pimate-desktop/notices/", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-16.png", "usr/share/icons/hicolor/16x16/apps/pimate-desktop.png", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-24.png", "usr/share/icons/hicolor/24x24/apps/pimate-desktop.png", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-32.png", "usr/share/icons/hicolor/32x32/apps/pimate-desktop.png", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-48.png", "usr/share/icons/hicolor/48x48/apps/pimate-desktop.png", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-64.png", "usr/share/icons/hicolor/64x64/apps/pimate-desktop.png", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-128.png", "usr/share/icons/hicolor/128x128/apps/pimate-desktop.png", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-256.png", "usr/share/icons/hicolor/256x256/apps/pimate-desktop.png", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-512.png", "usr/share/icons/hicolor/512x512/apps/pimate-desktop.png", "644"],
+    ["../../docs/design/icon-kit/desktop/png/pimate-light-1024.png", "usr/share/icons/hicolor/1024x1024/apps/pimate-desktop.png", "644"],
+]
