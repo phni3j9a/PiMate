@@ -142,7 +142,7 @@ private struct Conversation: View {
                         })
                         .overlay(alignment: .bottomTrailing) {
                             if showJump {
-                                Button { reader.scrollTo("tail", anchor: .bottom) } label: {
+                                Button { withAnimation { reader.scrollTo("tail", anchor: .bottom) } } label: {
                                     Label("最新へ", systemImage: "arrow.down").padding(10).background(.regularMaterial, in: Capsule())
                                 }.padding(8)
                             }

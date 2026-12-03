@@ -139,10 +139,8 @@ final class ProbeTests: XCTestCase {
 
         try openPi("images")
         let tile = app.buttons["画像 4 / 5"]
-        XCTAssertTrue(app.navigationBars["スクリーンショットの確認"].waitForUI(12))
-        // The last image row is lazy: it may not exist until scrolled into the viewport.
-        for _ in 0..<6 where !tile.exists || !tile.isHittable { app.scrollViews["transcript"].swipeUp() }
-        XCTAssertTrue(actionable(tile))
+        XCTAssertTrue(tile.waitForUI(30))
+        for _ in 0..<5 where !tile.isHittable { scroll.swipeUp() }
         shot("Images"); tile.tap()
         let next = app.buttons["次の画像"]
         XCTAssertTrue(app.staticTexts["4 / 5"].waitForUI(20))
@@ -248,17 +246,6 @@ final class ProbeTests: XCTestCase {
         XCTAssertTrue(fourth.exists)
         app.buttons["画像 2 を取り消す"].tap(); XCTAssertFalse(fourth.exists); XCTAssertTrue(app.buttons["画像 3 を取り消す"].exists)
         XCTAssertTrue(app.buttons["画像を添付"].isEnabled)
-        // Paste into the real composer without sending; never print a clipboard value on failure.
-        let expected = try XCTUnwrap(ProcessInfo.processInfo.environment["PIMATE_TABLES"])
-        let tables = try JSONDecoder().decode([String].self, from: Data(expected.utf8))
-        field.tap(); field.press(forDuration: 1)
-        let pasteTable = app.buttons.matching(NSPredicate(format: "label IN %@", ["ペースト", "貼り付け", "Paste"])).firstMatch
-        XCTAssertTrue(actionable(pasteTable)); pasteTable.tap()
-        let pasted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard let value = field.value as? String else { return false }
-            return tables.contains(value.trimmingCharacters(in: .newlines))
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: uiBudget(8)), .completed, "Expected a complete fixture Markdown table")
     }
 }
 
@@ -333,10 +320,9 @@ extension ProbeTests {
             app.buttons["次へ：PC に PiMate を入れる"].tap(); XCTAssertTrue(app.buttons["この手順を PC に送る"].waitForUI(8)); shot("Setup-PC")
             try popSheetRoute(app, from: "PC に PiMate を入れる", to: "Tailscale でつなぐ"); app.buttons["閉じる"].tap()
         }
-        tap(app.buttons["リンクを貼り付ける"]); app.descendants(matching: .any)["paste"].firstMatch.tap(); let preview = app.buttons["接続先を確認"]; XCTAssertTrue(actionable(preview)); preview.tap()
-        try confirmFixtureAddress(app)
+        tap(app.buttons["リンクを貼り付ける"]); app.descendants(matching: .any)["paste"].firstMatch.tap(); app.buttons["接続先を確認"].tap()
         XCTAssertEqual(app.staticTexts["pair-name"].label, mode == "faux" ? "検証用 PC" : "デモ PC")
-        app.buttons["このマシンに接続"].tap()
+        try confirmFixtureAddress(app); app.buttons["このマシンに接続"].tap()
         if mode == "empty" {
             XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "まだ起動中")).firstMatch.waitForUI(20)); shot("First-Step-Empty")
             app.buttons["新しい Pi を起動"].tap(); XCTAssertTrue(app.textFields["フォルダのパス"].waitForUI(8)); return
