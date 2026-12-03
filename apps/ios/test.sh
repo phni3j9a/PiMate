@@ -25,11 +25,6 @@ cleanup() {
 }
 trap cleanup EXIT
 xcrun simctl boot "$id"; booted=yes
-if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-  # A headless iOS 26 simulator can time out on simctl pbcopy. Do not sync links to the Mac.
-  defaults write com.apple.iphonesimulator PasteboardAutomaticSync -bool false
-  open -a "${DEVELOPER_DIR:-$(xcode-select -p)}/Applications/Simulator.app" --args -CurrentDeviceUDID "$id"
-fi
 xcrun simctl bootstatus "$id" -b
 # Only generated swatches enter this disposable photo library.
 python3 - "$lab" <<'PHOTOS'
@@ -41,19 +36,14 @@ for n in range(4):
 PHOTOS
 xcrun simctl addmedia "$id" "$lab"/swatch-*.png
 build="$PWD/apps/ios/build"
-xcb=(xcodebuild -destination "id=$id" -parallel-testing-enabled NO)
-if [[ ${PIMATE_IOS_PREBUILT:-0} == 1 ]]; then
-  xcb+=(-xctestrun "$build"/Build/Products/*.xctestrun)
-else
+xcb=(xcodebuild -project apps/ios/PiMate.xcodeproj -scheme PiMate -destination "id=$id" -derivedDataPath "$build" -parallel-testing-enabled NO)
+if [[ ${PIMATE_IOS_PREBUILT:-0} != 1 ]]; then
   apps/ios/prepare.sh
-  xcb+=(-project apps/ios/PiMate.xcodeproj -scheme PiMate -derivedDataPath "$build")
   "${xcb[@]}" build-for-testing
 fi
 xcrun simctl install "$id" "$build/Build/Products/Debug-iphonesimulator/PiMate.app"
 link="$(xcrun simctl get_app_container "$id" dev.pimate.app.rs.debug data)/Library/Caches/pimate-test-link"
 mkdir -p "$(dirname "$link")"
-# Bring the app to the foreground before using the iOS 26 pasteboard on a fresh simulator.
-SIMCTL_CHILD_PIMATE_TEST_STORE=1 xcrun simctl launch "$id" dev.pimate.app.rs.debug
 cargo build --locked -p pimate-host
 start_fixture() {
   local n=$1 fixture_pid
@@ -83,13 +73,10 @@ start_fixture() {
   export TEST_RUNNER_PIMATE_FIXTURE_PORT=$fixture_port
 }
 copy_link() {
-  # Only retry a transport timeout while seeding the disposable clipboard, never a UI tap.
-  local rc
-  xcrun simctl pbcopy "$id" <"$file" || {
-    rc=$?; [[ $rc == 60 ]] || return "$rc"
-    xcrun simctl pbcopy "$id" <"$file"
-  }
-  rm -f "$file"
+  # Do not sync fixture links to the Mac. Seed the real clipboard inside the simulator.
+  mv "$file" "$link-clipboard"
+  links+=("$link-clipboard")
+  TEST_RUNNER_PIMATE_FIXTURE_CLIPBOARD=seed "${xcb[@]}" -only-testing:PiMateTests/FoundationTests/testFixtureClipboard test-without-building
 }
 # Reuse the loopback management fixture for Host 1 only. Never contact an actual provider.
 if [[ $suite == all || $suite == machine ]]; then
@@ -98,7 +85,7 @@ if [[ $suite == all || $suite == machine ]]; then
   NODE_PATH="$lab/ws/node_modules" PIMATE_DEMO_SCREENS=list start_fixture 1
   start_fixture 2
   result="$build/Tests-$(date +%s).xcresult"
-  TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateTests -resultBundlePath "$result" test-without-building
+  TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateTests -skip-testing:PiMateTests/FoundationTests/testFixtureClipboard -resultBundlePath "$result" test-without-building
   [[ ! -e $link-1 && ! -e $link-2 ]]
   # One fresh link for the failure/retry and edit journey; do not reuse the screenshot fixture.
   PIMATE_DEMO_REJECT_FIRST_TREE=1 start_fixture 3
@@ -142,7 +129,8 @@ for variant in light dark large; do
   else ok=0; fi
   if (( ok )); then
     # The last copy is a table from the demo, not just its visible cells. Never log the clipboard.
-    xcrun simctl pbpaste "$id" >"$lab/copied"
+    TEST_RUNNER_PIMATE_FIXTURE_CLIPBOARD=read "${xcb[@]}" -only-testing:PiMateTests/FoundationTests/testFixtureClipboard test-without-building
+    mv "$link-clipboard" "$lab/copied"
     python3 - "$lab/copied" <<'TABLE' || failed=1
 import runpy, sys
 from pathlib import Path

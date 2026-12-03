@@ -41,7 +41,7 @@ jobs:
       - run: PIMATE_ARM64_ONLY=1 apps/ios/prepare.sh
       - run: |
           xcodebuild -project apps/ios/PiMate.xcodeproj -scheme PiMate -destination 'generic/platform=iOS Simulator' -derivedDataPath apps/ios/build ARCHS=arm64 build-for-testing
-          tar -C apps/ios/build/Build -czf "$RUNNER_TEMP/products.tgz" Products
+          tar -czf "$RUNNER_TEMP/products.tgz" apps/ios/build/Build/Products apps/ios/PiMate.xcodeproj target/mobile/ios/{PiMate.xcframework,pimate_ffi.swift}
       - run: cargo build --locked -p pimate-host
       - uses: actions/upload-artifact@v4
         with:
@@ -71,7 +71,7 @@ jobs:
         with:
           name: ios-test-products
           path: ${{ runner.temp }}
-      - run: mkdir -p apps/ios/build/Build && tar -C apps/ios/build/Build -xzf "$RUNNER_TEMP/products.tgz"
+      - run: tar -xzf "$RUNNER_TEMP/products.tgz"
       - name: Verify a test UDID is required
         run: |
           rc=0; apps/ios/test.sh || rc=$?; test "$rc" = 64

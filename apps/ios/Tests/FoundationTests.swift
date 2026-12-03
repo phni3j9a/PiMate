@@ -33,6 +33,20 @@ final class FoundationTests: XCTestCase {
         DispatchQueue.global().sync { for rev in 1...10 { listener.changed(revision: UInt64(rev), changes: []) } }
         await fulfillment(of: [done], timeout: 3)
     }
+    // simctl pbcopy/pbpaste may time out on headless iOS 26. Keep fixture data on this device.
+    @MainActor func testFixtureClipboard() throws {
+        let url = URL.cachesDirectory.appending(path: "pimate-test-link-clipboard")
+        switch ProcessInfo.processInfo.environment["PIMATE_FIXTURE_CLIPBOARD"] {
+        case "seed":
+            let text = try String(contentsOf: url, encoding: .utf8)
+            try FileManager.default.removeItem(at: url)
+            UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
+        case "read":
+            let text = try XCTUnwrap(UIPasteboard.general.string, "Missing copied table")
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        default: throw XCTSkip("Only used by the disposable simulator fixture")
+        }
+    }
     @MainActor func testDemo() async throws {
         let url = URL.cachesDirectory.appending(path: "pimate-test-link-1")
         guard FileManager.default.fileExists(atPath: url.path) else {
