@@ -44,7 +44,8 @@ extended-description = "Connect to PiMate hosts to read and write conversations 
 # $auto: dpkg-shlibdeps resolves ELF dependencies (including XCB and xkbcommon-x11).
 # libvulkan1: Blade loads libvulkan.so.1 at runtime through ash::Entry::load.
 # libwayland-client0: GPUI enables wayland-backend's client_system + dlopen features.
-depends = "$auto, libvulkan1, libwayland-client0"
+# libfontconfig1: GPUI's font-kit uses source-fontconfig-dlopen (libfontconfig.so.1).
+depends = "$auto, libvulkan1, libwayland-client0, libfontconfig1"
 recommends = "mesa-vulkan-drivers | vulkan-icd, gnome-keyring | keepassxc, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-gnome | xdg-desktop-portal-kde | xdg-desktop-portal-lxqt"
 assets = [
     ["target/release/pimate-desktop", "usr/bin/pimate-desktop", "755"],
