@@ -472,6 +472,10 @@ impl Colors {
         if !self.keyboard_focus {
             return el;
         }
+        self.focus_ring_always(el, own)
+    }
+    /// マウスで開いたときもフォーカスの枠を出す（確認ダイアログのボタン。Enter で押されるものを見せる）。
+    pub(super) fn focus_ring_always<E: InteractiveElement>(&self, el: E, own: Vec<BoxShadow>) -> E {
         let mut ring = own;
         ring.extend(self.shadow_focus());
         el.focus(move |s| s.shadow(ring))
@@ -620,6 +624,7 @@ pub(crate) struct Button {
     tooltip: Option<SharedString>,
     on_click: Option<Click>,
     tab_stop: bool,
+    show_focus: bool,
 }
 type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 #[allow(dead_code)] // 種類の一部は段階2以降の画面で使う（見本は --gallery）。
@@ -644,6 +649,7 @@ impl Button {
             tooltip: None,
             on_click: None,
             tab_stop: true,
+            show_focus: false,
         }
     }
     /// アイコンだけのボタン（28px）。意味が分かるよう `.tooltip()` を必ず付ける。
@@ -735,6 +741,12 @@ impl Button {
     /// false にすると Tab で止まらない（入力欄の横の送信など）。
     pub(super) fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
+        self
+    }
+    /// キーボードで動かしていなくても、フォーカスの枠を出す。確認ダイアログのボタンに付ける
+    /// （既定のフォーカス＝キャンセルが、Enter で押されるものだと分かるように）。
+    pub(super) fn show_focus(mut self) -> Self {
+        self.show_focus = true;
         self
     }
     pub(super) fn on_click(
@@ -931,31 +943,35 @@ impl RenderOnce for Button {
         };
         base.style().refine(&self.style);
         let clickable = !off && self.on_click.is_some();
-        p.focus_ring(base, shadow.clone())
-            .when(!shadow.is_empty(), |d| d.shadow(shadow))
-            .when(!off, |d| d.hover(|s| s.bg(over)).active(|s| s.bg(down)))
-            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                if off {
-                    // 無効のボタンの下にあるものを押させない。
-                    cx.stop_propagation();
-                    return;
+        if self.show_focus {
+            p.focus_ring_always(base, shadow.clone())
+        } else {
+            p.focus_ring(base, shadow.clone())
+        }
+        .when(!shadow.is_empty(), |d| d.shadow(shadow))
+        .when(!off, |d| d.hover(|s| s.bg(over)).active(|s| s.bg(down)))
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+            if off {
+                // 無効のボタンの下にあるものを押させない。
+                cx.stop_propagation();
+                return;
+            }
+            // 押してもフォーカスは移さない（入力欄の変換・選択を保つ）。
+            w.prevent_default();
+        })
+        .when_some(self.on_click, |d, on_click| {
+            d.on_click(move |e, w, cx| {
+                if clickable {
+                    on_click(e, w, cx)
+                } else {
+                    cx.stop_propagation()
                 }
-                // 押してもフォーカスは移さない（入力欄の変換・選択を保つ）。
-                w.prevent_default();
             })
-            .when_some(self.on_click, |d, on_click| {
-                d.on_click(move |e, w, cx| {
-                    if clickable {
-                        on_click(e, w, cx)
-                    } else {
-                        cx.stop_propagation()
-                    }
-                })
-            })
-            .when_some(self.tooltip, |d, text| d.tooltip(tooltip(text)))
-            .children(lead)
-            .children(label)
-            .children(self.children)
+        })
+        .when_some(self.tooltip, |d, text| d.tooltip(tooltip(text)))
+        .children(lead)
+        .children(label)
+        .children(self.children)
     }
 }
 

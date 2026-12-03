@@ -182,8 +182,10 @@ impl Desktop {
         }
         row.on_drag_move(
             cx.listener(move |app, e: &DragMoveEvent<DragInspector>, _, cx| {
-                app.inspector_width =
-                    f32::from(e.bounds.right() - e.event.position.x).clamp(min, max);
+                // 持ち手（8px のすき間）の中央をポインターに合わせる。
+                app.inspector_width = (f32::from(e.bounds.right() - e.event.position.x)
+                    - theme::GUTTER / 2.)
+                    .clamp(min, max);
                 cx.notify()
             }),
         )

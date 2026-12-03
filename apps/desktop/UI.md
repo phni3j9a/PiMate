@@ -63,7 +63,7 @@ div().label(p)                        // グループ名・欄の名前: 11px・
 | `.menu().lead("history").label("…")` | メニューの行 30px。右に `.child(p.kbd([..]))` |
 | `.bare()` | 見た目なしの押せる面（スイッチやタイルを包む）|
 
-共通: `.selected(bool)`（開いている・選択中。`.accent()` を足すと青みの面＝右ペインに表示中）、`.disabled(bool)`、`.on_base()`（サイドバーの上に置くとき）、`.lead(アイコン名)`、`.tooltip(..)`、`.tab_stop(false)`、`.on_click(..)`。`Styled` なので `.w_full()` `.max_w(..)` などで上書きできます。
+共通: `.selected(bool)`（開いている・選択中。`.accent()` を足すと青みの面＝右ペインに表示中）、`.disabled(bool)`、`.on_base()`（サイドバーの上に置くとき）、`.lead(アイコン名)`、`.tooltip(..)`、`.tab_stop(false)`、`.on_click(..)`、`.show_focus()`（確認ダイアログのボタン。マウスで開いても、既定のフォーカス＝キャンセルに枠を出す）。メニューを開くボタンは、開いている間 `.tooltip` を付けないでください（ツールチップがメニューに重なり、Enter・Esc を先に取ります）。`Styled` なので `.w_full()` `.max_w(..)` などで上書きできます。
 
 ### 状態と数
 
@@ -93,7 +93,7 @@ div().label(p)                        // グループ名・欄の名前: 11px・
 | `p.segment(id, ["このターン", "全体"], 選択, \|i, w, cx\| …)` | セグメント |
 | `p.switch(on)` / `p.radio(on)` | 見た目だけ。押す面は `Button::new(id).bare()` で包む |
 | `p.pi_row(id, state, 名前, 時間, 補足)` / `p.group_head(アイコン, 名前)` | サイドバーの行と見出し |
-| `p.focus_ring(el, 元の影)` | 自前の要素にフォーカスの枠を付ける（`track_focus` が要る）|
+| `p.focus_ring(el, 元の影)` / `p.focus_ring_always(..)` | 自前の要素にフォーカスの枠を付ける（`track_focus` が要る）。前者はキーボードで動かしたときだけ |
 | `ui::tooltip("…")` | `div().id(..).tooltip(ui::tooltip("…"))` |
 | `ui::column(中身)` | 会話の列（760px を中央）|
 

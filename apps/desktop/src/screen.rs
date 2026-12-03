@@ -727,8 +727,9 @@ impl Desktop {
         }
         let choices = (cancel.clone(), accept.clone());
         let confirm = accept.clone();
+        // 既定のフォーカス（キャンセル）が分かるよう、枠は常に出す。
         let ring = |focus: &FocusHandle| {
-            p.focus_ring(
+            p.focus_ring_always(
                 div().rounded(px(theme::R_CONTROL)).track_focus(focus),
                 vec![],
             )

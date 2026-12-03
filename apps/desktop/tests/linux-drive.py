@@ -102,10 +102,14 @@ image = snap('initial')
 ACCENT = (21, 111, 168)  # theme.rs の accent（ライト）
 
 
-def blob(image, color, box=(0, 0, 1280, 800)):
-    """Centre and left edge of the pixels painted in exactly this colour (a filled button)."""
+def blob(image, color, box=(0, 0, 1280, 800), solid=False):
+    """Centre and left edge of the pixels painted in exactly this colour (a filled button).
+    `solid` skips thin lines of the same colour: the focus ring around the dialog's Cancel."""
     pixels = image.load()
     found = [(px, py) for py in range(box[1], box[3]) for px in range(box[0], box[2]) if pixels[px, py] == color]
+    if solid:
+        found = [(px, py) for px, py in found
+                 if 4 <= px < 1276 and 4 <= py < 796 and pixels[px-4, py-4] == color and pixels[px+4, py+4] == color]
     assert found, f'no {color} in {box}'
     xs, ys = [f[0] for f in found], [f[1] for f in found]
     return (min(xs)+max(xs))//2, (min(ys)+max(ys))//2, min(xs)
@@ -128,7 +132,7 @@ def confirm():
     when it was drawn, and the name and address above them (small type: enlarge it for OCR)."""
     image = snap('confirm')
     drawn = time.monotonic()
-    cx, cy, left = blob(image, ACCENT)
+    cx, cy, left = blob(image, ACCENT, solid=True)
     image.crop((cx-330, cy-100, cx+90, cy-40)).resize((1260, 180)).save('target.png')
     target = subprocess.check_output(['tesseract', 'target.png', 'stdout', '--psm', '6'], text=True)
     return (cx, cy), (left-50, cy), drawn, target
