@@ -17,6 +17,7 @@ class ArchiveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch('subprocess.run') as run:
             root = Path(temp)
             (root / 'Applications').symlink_to('/Applications')
+            (root / '.DS_Store').touch()
             contents = root / 'PiMate Desktop.app/Contents'
             contents.mkdir(parents=True)
             for build, short in [('1', '1'), ('2', '1'), ('1', '2')]:
@@ -39,6 +40,19 @@ class ArchiveTest(unittest.TestCase):
             path.write_bytes(b'changed')
             with self.assertRaises(ValueError):
                 verify(path, '1', root)
+
+    def test_prepare_rejects_replaced_build_image_even_on_macos(self):
+        with tempfile.TemporaryDirectory() as temp, patch('sys.platform', 'darwin'), patch('subprocess.run') as run:
+            root = Path(temp)
+            dmg = root / 'PiMate-Desktop-1-macos-arm64.dmg'
+            dmg.write_bytes(b'replacement before signing')
+            receipt = root / (dmg.name + '.sha256')
+            original = hashlib.sha256(b'launch-tested').hexdigest()
+            receipt.write_text(original)
+            with self.assertRaisesRegex(ValueError, 'different image'):
+                verify(dmg, '1', root)
+            self.assertEqual(receipt.read_text(), original)
+            run.assert_not_called()
 
     def test_deb(self):
         with tempfile.TemporaryDirectory() as temp:

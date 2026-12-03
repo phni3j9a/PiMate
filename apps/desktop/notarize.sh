@@ -22,6 +22,7 @@ for dmg in "$@"; do
   app="$tmp/volume/PiMate Desktop.app"
   hdiutil attach -readonly -nobrowse -mountpoint "$tmp/mount" "$dmg"
   ditto "$tmp/mount/PiMate Desktop.app" "$app"
+  cp "$tmp/mount/.DS_Store" "$tmp/volume/.DS_Store"
   hdiutil detach "$tmp/mount"
   ln -s /Applications "$tmp/volume/Applications"
   codesign --force --options runtime --timestamp --keychain "$chain" --sign "$identity" "$app"

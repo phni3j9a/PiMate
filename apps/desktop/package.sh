@@ -15,7 +15,7 @@ cp LICENSE apps/ios/App/{Lucide,GrokBot}-LICENSE.txt "$stage/notices/"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$stage/notices/"
 case $(uname -s) in
 Darwin)
-  volume="$stage/volume"; app="$volume/PiMate Desktop.app"; contents="$app/Contents"; p="$contents/Info.plist"
+  app="$stage/PiMate Desktop.app"; contents="$app/Contents"; p="$contents/Info.plist"
   mkdir -p "$contents/MacOS" "$contents/Resources"
   install -m755 "$bin" "$contents/MacOS/pimate-desktop"
   cp "$icons/macos/pimate-light.icns" "$contents/Resources/PiMate.icns"
@@ -29,8 +29,7 @@ Darwin)
   lipo "$contents/MacOS/pimate-desktop" -verify_arch "$arch"
   codesign --force --sign - "$app"
   codesign --verify --strict "$app"
-  ln -s /Applications "$volume/Applications"
-  hdiutil create -fs HFS+ -format UDZO -volname 'PiMate Desktop' -srcfolder "$volume" -ov "dist/PiMate-Desktop-$version-macos-$arch.dmg" ;;
+  dmgbuild -s apps/desktop/dmg-settings.py -D app="$app" 'PiMate Desktop' "dist/PiMate-Desktop-$version-macos-$arch.dmg" ;;
 Linux)
   [[ $(cargo deb --version) == 'cargo-deb 3.8.0' ]] || { echo 'cargo-deb 3.8.0 required' >&2; exit 1; }
   mkdir -p target/pimate-deb

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Inspect packages without starting the application (including before publication)."""
+import argparse
 import hashlib
 import os
 import plistlib
 import subprocess
-import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -20,6 +20,8 @@ def digest(file):
 def check_volume(volume, version, arch):
     if os.readlink(volume / 'Applications') != '/Applications':
         raise ValueError('missing Applications link')
+    if not (volume / '.DS_Store').is_file():
+        raise ValueError('missing Finder layout')
     contents = volume / 'PiMate Desktop.app/Contents'
     with (contents / 'Info.plist').open('rb') as file:
         info = plistlib.load(file)
@@ -29,7 +31,7 @@ def check_volume(volume, version, arch):
     subprocess.run(['codesign', '--verify', '--strict', contents.parent], check=True)
 
 
-def verify(archive, version, receipts):
+def verify(archive, version, receipts, record_dmg=False):
     arch = archive.stem.rsplit('-', 1)[-1]
     if archive.suffix == '.dmg' and arch in ('arm64', 'x86_64'):
         if archive.name != f'PiMate-Desktop-{version}-macos-{arch}.dmg':
@@ -37,7 +39,7 @@ def verify(archive, version, receipts):
         with archive.open('rb') as file:
             checksum = digest(file)
         receipt = receipts / (archive.name + '.sha256')
-        if sys.platform == 'darwin':
+        if record_dmg:
             with tempfile.TemporaryDirectory() as mount:
                 subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', mount, archive], check=True)
                 try:
@@ -71,6 +73,11 @@ def verify(archive, version, receipts):
 
 
 if __name__ == '__main__':
-    version, receipts, *archives = sys.argv[1:]
-    for path in archives:
-        verify(Path(path), version, Path(receipts))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--record-dmg', action='store_true', help='mount on macOS and record receipt instead of comparing it')
+    parser.add_argument('version')
+    parser.add_argument('receipts', type=Path)
+    parser.add_argument('archives', type=Path, nargs='+')
+    args = parser.parse_args()
+    for path in args.archives:
+        verify(path, args.version, args.receipts, args.record_dmg)

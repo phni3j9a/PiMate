@@ -68,6 +68,10 @@ jobs:
         run: cargo install cargo-deb --version '=3.8.0' --locked -j 3
       - if: runner.os == 'macOS'
         run: xcrun -sdk macosx metal -v || xcodebuild -downloadComponent MetalToolchain
+      - if: runner.os == 'macOS'
+        run: |
+          pipx install dmgbuild==1.6.7
+          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
           name: crate-notices
@@ -84,10 +88,6 @@ jobs:
         with:
           name: version-${{ matrix.runner }}
           path: receipts/*.txt
-      - name: Verify the contents of the new archive
-        run: |
-          version=$(cargo metadata --no-deps --locked --format-version 1 | jq -er '.packages[] | select(.name == "pimate-desktop").version')
-          python3 apps/desktop/check-archive.py "$version" receipts dist/*
       - name: Open the installed app via LaunchServices on its native architecture
         if: runner.os == 'macOS'
         run: |
@@ -99,6 +99,16 @@ jobs:
           open -n -W --stdout "$RUNNER_TEMP/version.txt" "$app" --args --version
           version=$(cargo metadata --no-deps --locked --format-version 1 | jq -er '.packages[] | select(.name == "pimate-desktop").version')
           grep -Fx "pimate-desktop $version" "$RUNNER_TEMP/version.txt"
+      - name: Verify the contents of the new archive
+        run: |
+          version=$(cargo metadata --no-deps --locked --format-version 1 | jq -er '.packages[] | select(.name == "pimate-desktop").version')
+          python3 apps/desktop/check-archive.py --record-dmg "$version" receipts dist/*
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: launch-tested-${{ matrix.runner }}
+          path: receipts/*.sha256
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.runner }}
@@ -120,6 +130,18 @@ jobs:
           pattern: desktop-*
           path: archives
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: launch-tested-*
+          path: build-receipts
+          merge-multiple: true
+      - name: Check the launch-tested images before exposing Apple credentials
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          images=(archives/*.dmg)
+          test "${#images[@]}" = 2
+          python3 apps/desktop/check-archive.py "${TAG#desktop-v}" build-receipts "${images[@]}"
       - id: sign
         name: Optionally sign and notarize the macOS apps
         env:
@@ -131,7 +153,7 @@ jobs:
         run: bash apps/desktop/notarize.sh archives/*.dmg
       - env:
           TAG: ${{ inputs.release_tag }}
-        run: python3 apps/desktop/check-archive.py "${TAG#desktop-v}" receipts archives/*.dmg
+        run: python3 apps/desktop/check-archive.py --record-dmg "${TAG#desktop-v}" receipts archives/*.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: version-final-dmg

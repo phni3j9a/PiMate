@@ -41,8 +41,11 @@ maintainer = "phni3j9a <108939093+phni3j9a@users.noreply.github.com>"
 section = "devel"
 revision = ""
 extended-description = "Connect to PiMate hosts to read and write conversations with Pi coding agents."
-depends = "$auto, libfontconfig1, libvulkan1, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libxcb1"
-recommends = "mesa-vulkan-drivers | vulkan-icd, gnome-keyring | keepassxc"
+# $auto: dpkg-shlibdeps resolves ELF dependencies (including XCB and xkbcommon-x11).
+# libvulkan1: Blade loads libvulkan.so.1 at runtime through ash::Entry::load.
+# libwayland-client0: GPUI enables wayland-backend's client_system + dlopen features.
+depends = "$auto, libvulkan1, libwayland-client0"
+recommends = "mesa-vulkan-drivers | vulkan-icd, gnome-keyring | keepassxc, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-gnome | xdg-desktop-portal-kde | xdg-desktop-portal-lxqt"
 assets = [
     ["target/release/pimate-desktop", "usr/bin/pimate-desktop", "755"],
     ["pimate-desktop.desktop", "usr/share/applications/", "644"],
