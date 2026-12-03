@@ -34,7 +34,7 @@ picture = runpy.run_path('scripts/android-demo.py')['picture']
 for n in range(4):
     (Path(sys.argv[1]) / f'swatch-{n}.png').write_bytes(base64.b64decode(picture(n, True)['data']))
 PHOTOS
-xcrun simctl addmedia "$id" "$lab"/swatch-*.png
+if [[ $suite != machine ]]; then xcrun simctl addmedia "$id" "$lab"/swatch-*.png; fi
 build="$PWD/apps/ios/build"
 xcb=(xcodebuild -project apps/ios/PiMate.xcodeproj -scheme PiMate -destination "id=$id" -derivedDataPath "$build" -parallel-testing-enabled NO)
 if [[ ${PIMATE_IOS_PREBUILT:-0} != 1 ]]; then
@@ -42,7 +42,12 @@ if [[ ${PIMATE_IOS_PREBUILT:-0} != 1 ]]; then
   "${xcb[@]}" build-for-testing
 fi
 xcrun simctl install "$id" "$build/Build/Products/Debug-iphonesimulator/PiMate.app"
-link="$(xcrun simctl get_app_container "$id" dev.pimate.app.rs.debug data)/Library/Caches/pimate-test-link"
+fixture_path() {
+  local container
+  container=$(xcrun simctl get_app_container "$id" dev.pimate.app.rs.debug data) || return 1
+  printf '%s/Library/Caches/pimate-test-link\n' "$container"
+}
+link=$(fixture_path)
 mkdir -p "$(dirname "$link")"
 cargo build --locked -p pimate-host
 start_fixture() {
@@ -74,6 +79,7 @@ start_fixture() {
 }
 copy_link() {
   # Do not sync fixture links to the Mac. Seed the real clipboard inside the simulator.
+  link=$(fixture_path)
   mv "$file" "$link-clipboard"
   links+=("$link-clipboard")
   TEST_RUNNER_PIMATE_FIXTURE_CLIPBOARD=seed "${xcb[@]}" -only-testing:PiMateTests/FoundationTests/testFixtureClipboard test-without-building
@@ -86,6 +92,7 @@ if [[ $suite == all || $suite == machine ]]; then
   start_fixture 2
   result="$build/Tests-$(date +%s).xcresult"
   TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateTests -skip-testing:PiMateTests/FoundationTests/testFixtureClipboard -resultBundlePath "$result" test-without-building
+  link=$(fixture_path)
   [[ ! -e $link-1 && ! -e $link-2 ]]
   # One fresh link for the failure/retry and edit journey; do not reuse the screenshot fixture.
   PIMATE_DEMO_REJECT_FIRST_TREE=1 start_fixture 3
@@ -130,6 +137,7 @@ for variant in light dark large; do
   if (( ok )); then
     # The last copy is a table from the demo, not just its visible cells. Never log the clipboard.
     TEST_RUNNER_PIMATE_FIXTURE_CLIPBOARD=read "${xcb[@]}" -only-testing:PiMateTests/FoundationTests/testFixtureClipboard test-without-building
+    link=$(fixture_path)
     mv "$link-clipboard" "$lab/copied"
     python3 - "$lab/copied" <<'TABLE' || failed=1
 import runpy, sys
