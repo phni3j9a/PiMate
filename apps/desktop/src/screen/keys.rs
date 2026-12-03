@@ -335,7 +335,7 @@ impl Desktop {
             (
                 Sidebar,
                 self.sidebar_open
-                    && !self.hosts.is_empty()
+                    && self.has_sidebar(cx)
                     && Layout::of(w.viewport_size().width) == Layout::Narrow,
             ),
             (Palette, self.palette_open),
@@ -511,7 +511,7 @@ impl Desktop {
             NewPi => {
                 self.navigate(&nav, self.new_route(), cx);
             }
-            Sidebar => {
+            Sidebar if self.has_sidebar(cx) => {
                 if narrow {
                     self.sidebar_open = !self.sidebar_open;
                     if self.sidebar_open {
@@ -535,7 +535,7 @@ impl Desktop {
                         .is_some_and(|(_, i)| i.read(cx).tab.is_some())
                 {
                     w.focus(&self.inspector_focus)
-                } else if !self.hosts.is_empty() && !self.side_focus.contains_focused(w, cx) {
+                } else if self.has_sidebar(cx) && !self.side_focus.contains_focused(w, cx) {
                     if narrow {
                         self.push_overlay(Overlay::Sidebar);
                         self.sidebar_open = true
