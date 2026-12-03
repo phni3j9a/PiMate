@@ -111,6 +111,7 @@ impl Desktop {
                             .flex()
                             .flex_wrap()
                             .items_center()
+                            .gap(px(8.))
                             .child(p.caption("この PC の Pi とつなぐだけなら不要です。"))
                             .child(go("setup", "Tailscale の入れ方", Route::Tailscale)),
                     ),
@@ -144,7 +145,7 @@ impl Desktop {
                 div()
                     .flex()
                     .justify_end()
-                    .gap_1()
+                    .gap(px(16.))
                     // 読み出せないときは、上の知らせの中に同じボタンが出る。
                     .when(!warned, |row| {
                         row.child(self.reload_button("reload", "登録を読み直す", cx))
