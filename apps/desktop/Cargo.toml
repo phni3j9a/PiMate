@@ -47,6 +47,7 @@ assets = [
     ["target/release/pimate-desktop", "usr/bin/pimate-desktop", "755"],
     ["pimate-desktop.desktop", "usr/share/applications/", "644"],
     ["debian/copyright", "usr/share/doc/pimate-desktop/copyright", "644"],
+    ["debian/changelog", "usr/share/doc/pimate-desktop/changelog", "644"],
     ["../../target/pimate-deb/notices/*", "usr/share/doc/pimate-desktop/notices/", "644"],
     ["../../docs/design/icon-kit/desktop/png/pimate-light-16.png", "usr/share/icons/hicolor/16x16/apps/pimate-desktop.png", "644"],
     ["../../docs/design/icon-kit/desktop/png/pimate-light-24.png", "usr/share/icons/hicolor/24x24/apps/pimate-desktop.png", "644"],
