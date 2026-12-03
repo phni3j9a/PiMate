@@ -3,11 +3,12 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(realpath "$here/../../..")
 if [[ ${1:-} != inner ]]; then
-  [[ ${1:-} == check || ${1:-} == hotplug || ${1:-} == package || ${1:-} == shots ]] || { echo "usage: $0 check|hotplug OUTPUT_DIRECTORY, package OUTPUT_DIRECTORY EXTRACTED_BIN, or shots" >&2; exit 2; }
+  [[ ${1:-} == check || ${1:-} == hotplug || ${1:-} == package || ${1:-} == shots ]] || { echo "usage: $0 check|hotplug OUTPUT_DIRECTORY, package OUTPUT_DIRECTORY FILE.deb, or shots" >&2; exit 2; }
+  home=$(mktemp -d); trap 'rm -rf -- "$home"' EXIT
   debug=${CARGO_TARGET_DIR:-$root/target}/debug
   if [[ $1 == package ]]; then
-    desktop=$(realpath "${3:?pass the extracted bin/pimate-desktop}")
-    [[ $desktop == */bin/pimate-desktop ]] || { echo 'expected extracted bin/pimate-desktop' >&2; exit 2; }
+    dpkg-deb -x "${3:?pass the .deb package}" "$home/package"
+    desktop="$home/package/usr/bin/pimate-desktop"
   else
     desktop=$(realpath "$debug/pimate-desktop")
   fi
@@ -20,7 +21,6 @@ if [[ ${1:-} != inner ]]; then
   else
     mkdir -p "$2"; out=$(realpath "$2")
   fi
-  home=$(mktemp -d); trap 'rm -rf -- "$home"' EXIT
   mkdir -m700 "$home/run" "$home/Desktop" "$home/tmp"
   # shots は表示したディレクトリの cmd に linux-shots.py の命令を書いて操作する（SESSION_SECONDS で長さ）。
   limit=150; [[ $1 != shots ]] || limit=${SESSION_SECONDS:-1800}
