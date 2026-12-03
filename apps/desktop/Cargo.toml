@@ -41,7 +41,7 @@ maintainer = "phni3j9a <108939093+phni3j9a@users.noreply.github.com>"
 section = "devel"
 revision = ""
 extended-description = "Connect to PiMate hosts to read and write conversations with Pi coding agents."
-depends = "$auto, libvulkan1, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libxcb1"
+depends = "$auto, libfontconfig1, libvulkan1, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libxcb1"
 recommends = "mesa-vulkan-drivers | vulkan-icd, gnome-keyring | keepassxc"
 assets = [
     ["target/release/pimate-desktop", "usr/bin/pimate-desktop", "755"],

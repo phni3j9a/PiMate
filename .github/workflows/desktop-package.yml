@@ -88,6 +88,17 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --locked --format-version 1 | jq -er '.packages[] | select(.name == "pimate-desktop").version')
           python3 apps/desktop/check-archive.py "$version" receipts dist/*
+      - name: Open the installed app via LaunchServices on its native architecture
+        if: runner.os == 'macOS'
+        run: |
+          mount=$(mktemp -d); app="$HOME/Applications/PiMate Desktop.app"
+          mkdir -p "$HOME/Applications"; test ! -e "$app"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/*.dmg
+          ditto "$mount/PiMate Desktop.app" "$app"
+          hdiutil detach "$mount"
+          open -n -W --stdout "$RUNNER_TEMP/version.txt" "$app" --args --version
+          version=$(cargo metadata --no-deps --locked --format-version 1 | jq -er '.packages[] | select(.name == "pimate-desktop").version')
+          grep -Fx "pimate-desktop $version" "$RUNNER_TEMP/version.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.runner }}
