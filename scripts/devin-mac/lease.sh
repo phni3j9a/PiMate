@@ -20,6 +20,7 @@ conflicts() {
 		[[ -d $r ]] || continue
 		other=$(realpath "$r"); [[ $other != "$dir" ]] || continue
 		reserved "$other" || continue
+		if live_tunnel "$other" && [[ $(cat "$other/tunnel.session" 2>/dev/null) == "$id" ]]; then return 0; fi
 		slot_ports "$other"; other_id=''; old=''
 		if [[ -f $other/resources ]]; then read -r other_id ssh_port vnc_port old <"$other/resources"; fi
 		[[ $SSH_PORT != "$ssh_port" && $SSH_PORT != "$vnc_port" && $VNC_PORT != "$ssh_port" && $VNC_PORT != "$vnc_port" ]] || return 0
@@ -75,6 +76,15 @@ select_vm() {
 				[[ $old == - || $old == "$id" || $cmd == use || $cmd == create || $cmd == down ]] || die 'release the current session with down before changing it'
 			fi
 			if [[ $cmd != down ]] && conflicts; then [[ $pass != owned ]] || die 'session or port already reserved'; continue; fi
+			if [[ -n $owner && $owner != "$root" ]] && live_tunnel "$dir"; then
+				slot_ports "$dir"
+				if [[ -f $dir/resources ]]; then read -r _ ssh_port _ <"$dir/resources"; fi
+				timeout -k 1 2 ssh -S "$dir/cm-%C" -p "$ssh_port" -O exit devin@127.0.0.1 >/dev/null 2>&1 || :
+				kill -- "-$(cat "$dir/tunnel.pid")" 2>/dev/null || :
+				for _ in {1..20}; do live_tunnel "$dir" || break; sleep 0.1; done
+				live_tunnel "$dir" && die 'old forward still running; cannot take over its lease'
+				rm -f "$dir/tunnel.pid" "$dir/tunnel.session"
+			fi
 			if [[ $dir != "$base" && $dir != "$base-2" ]]; then ln -sfn "$dir" "$pool/$(printf %s "$dir" | sha256sum | cut -d' ' -f1)"; fi
 			printf '%s %s %s %s\n' "$id" "$SSH_PORT" "$VNC_PORT" "$old" >"$dir/resources"
 			printf '%s\n' "$root" >"$dir/owner"

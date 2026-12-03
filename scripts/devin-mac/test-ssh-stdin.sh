@@ -57,7 +57,7 @@ done
 
 # sync <path> belongs to the target checkout, even when invoked from elsewhere.
 # Different local parents with the same basename must not overwrite or clean it.
-for parent in a b; do git init -q "$d/$parent/same"; done
+git init -q "$d/a/same"; git init -q "$d/b/SAME"
 fake_tunnel() { echo "$pid" >"$d/tunnel.pid"; echo "$DEVIN_MAC_SESSION" >"$d/tunnel.session"; }
 # Seed an existing lease and fake a reachable tunnel.
 printf '#!/bin/sh\ntouch "$HOME/synced"\n' >"$d/rsync"; chmod +x "$d/rsync"
@@ -65,8 +65,11 @@ git -C "$d/a/same" rev-parse --show-toplevel >"$d/owner"; fake_tunnel
 (cd "$d/b" && "$D" sync "$d/a/same")
 [[ $(cat "$d/owner") == "$d/a/same" && -f $d/synced ]]; rm "$d/synced"
 (cd "$d/a/same" && "$D" down)
-cd "$d/b/same"; pwd -P >"$d/owner"; fake_tunnel
+cd "$d/b/SAME"; pwd -P >"$d/owner"; fake_tunnel
 if "$D" sync || "$D" ios clean; then exit 1; fi
+for dst in WORK WORK/Same dERivedData DerivedData/another .devin-mac Library/Developer; do
+  if "$D" sync . "$dst"; then exit 1; fi
+done
 [[ ! -e $d/synced ]]
 # A deleted origin cannot block use/down or send the old token to a new session.
 old=$DEVIN_MAC_SESSION; unset DEVIN_MAC_SESSION; echo "$old" >"$d/session"

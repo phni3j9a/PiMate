@@ -35,6 +35,22 @@ reject env DEVIN_MAC_STATE_DIR="$d/custom" DEVIN_MAC_SESSION="$bid" DEVIN_MAC_SS
 # Legacy tunnels have no owner record: only an explicit matching down may release them.
 setsid bash -c 'exec -a "devin forward (legacy test)" sleep 30' & legacy=$!
 echo "$legacy" >"$base-2/tunnel.pid"; echo "$bid" >"$base-2/tunnel.session"
+actual=$(printf 'devin-%032d' 3); echo "$actual" >"$base-2/tunnel.session"
+reject env DEVIN_MAC_STATE_DIR="$d/custom" DEVIN_MAC_SSH_PORT=2230 DEVIN_MAC_VNC_PORT=16090 "$D" use "$actual"
+echo "$bid" >"$base-2/tunnel.session"
 reject "$D" status
 reject env DEVIN_MAC_SESSION="$aid" "$D" down
 "$D" down; wait "$legacy" || :
+
+# Changing owners/ports must stop the old forward before publishing the new lease.
+DEVIN_MAC_SSH_PORT=2240 "$D" status >/dev/null
+setsid bash -c 'exec -a "devin forward (stale test)" sleep 30' & stale=$!
+echo "$stale" >"$base-2/tunnel.pid"; echo "$bid" >"$base-2/tunnel.session"
+touch -d '3 hours ago' "$base-2/owner"
+(cd "$d/c" && "$D" status >/dev/null)
+[[ ! -f $base-2/tunnel.pid ]] && ! kill -0 "$stale" 2>/dev/null || exit 1
+# A forward that ignores TERM must keep its reservation.
+setsid bash -c 'trap "" TERM; exec -a "devin forward (busy test)" sleep 30' & busy=$!
+echo "$busy" >"$base-2/tunnel.pid"; touch -d '3 hours ago' "$base-2/owner"
+reject "$D" status
+[[ $(cat "$base-2/owner") == "$d/c" ]]; kill -KILL "$busy"; wait "$busy" 2>/dev/null || :

@@ -165,13 +165,14 @@ RENEW
 	# The cloud client can start successfully while the previous request is still busy.
 	if ! timeout -k 2 60 ssh "${SSH_OPTS[@]}" devin@127.0.0.1 "bash -s -- $marker.tick" <<'TICKS'
 first=''
-while :; do
+while (( SECONDS < 60 )) && [[ -f ${1%.tick} ]]; do
 	if [[ -s $1 ]] && read -r tick <"$1"; then
 		[[ -n $first && $tick != "$first" ]] && exit 0
 		first=$tick
 	fi
 	sleep 1
 done
+exit 1
 TICKS
 	then
 		stop_wait
@@ -219,8 +220,8 @@ cmd_ssh() {
 
 # A permanent claim outside the rsync tree protects both files and per-name iOS state.
 claim_checkout() {
-	local key owner
-	key=$(printf '%s' "$2" | sha256sum | cut -d' ' -f1)
+	local key owner LC_ALL=C
+	key=$(printf '%s' "${2,,}" | sha256sum | cut -d' ' -f1)
 	owner=$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)
 	vm "bash -s -- $key $owner" <<'CLAIM'
 set -eu
@@ -233,15 +234,16 @@ CLAIM
 
 # Always syncs a whole git checkout, so every .gitignore from its root applies.
 cmd_sync() {
-	local src dst claim
+	local src dst claim LC_ALL=C
 	src=$(git -C "${1:-.}" rev-parse --show-toplevel) || die "sync: ${1:-.} is not inside a git checkout"
 	dst=${2:-work/$(basename "$src")}
 	[[ $dst =~ ^[A-Za-z0-9._/-]+$ && $dst != /* && $dst != *..* ]] ||
 		die "sync: destination '$dst' must be relative to the VM home and use only letters, digits, . _ - /"
-	[[ /$dst/ != */./* && /$dst/ != *//* && $dst != work && $dst != .* ]] || die 'invalid destination components'
+	[[ /$dst/ != */./* && /$dst/ != *//* && ${dst,,} != work && $dst != .* ]] || die 'invalid destination components'
+	claim=${dst,,}
+	case ${claim%%/*} in deriveddata|library) die "reserved VM directory: $dst" ;; esac
 	cmd_up
-	claim=${dst%%/*}
-	if [[ $claim == work ]]; then claim=${dst#work/}; claim=work/${claim%%/*}; fi
+	if [[ $claim == work/* ]]; then claim=${claim#work/}; claim=work/${claim%%/*}; else claim=${claim%%/*}; fi
 	claim_checkout "$src" "$claim"
 	vm "mkdir -p $dst"
 	# Ignored files (node_modules, target, .env, ...) are neither sent nor deleted on the VM. --delete-after makes
