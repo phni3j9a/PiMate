@@ -139,8 +139,10 @@ final class ProbeTests: XCTestCase {
 
         try openPi("images")
         let tile = app.buttons["画像 4 / 5"]
-        XCTAssertTrue(tile.waitForUI(30))
-        for _ in 0..<5 where !tile.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(app.navigationBars["スクリーンショットの確認"].waitForUI(12))
+        // The last image row is lazy: it may not exist until scrolled into the viewport.
+        for _ in 0..<6 where !tile.exists || !tile.isHittable { app.scrollViews["transcript"].swipeUp() }
+        XCTAssertTrue(actionable(tile))
         shot("Images"); tile.tap()
         let next = app.buttons["次の画像"]
         XCTAssertTrue(app.staticTexts["4 / 5"].waitForUI(20))
@@ -246,6 +248,17 @@ final class ProbeTests: XCTestCase {
         XCTAssertTrue(fourth.exists)
         app.buttons["画像 2 を取り消す"].tap(); XCTAssertFalse(fourth.exists); XCTAssertTrue(app.buttons["画像 3 を取り消す"].exists)
         XCTAssertTrue(app.buttons["画像を添付"].isEnabled)
+        // Paste into the real composer without sending; never print a clipboard value on failure.
+        let expected = try XCTUnwrap(ProcessInfo.processInfo.environment["PIMATE_TABLES"])
+        let tables = try JSONDecoder().decode([String].self, from: Data(expected.utf8))
+        field.tap(); field.press(forDuration: 1)
+        let pasteTable = app.buttons.matching(NSPredicate(format: "label IN %@", ["ペースト", "貼り付け", "Paste"])).firstMatch
+        XCTAssertTrue(actionable(pasteTable)); pasteTable.tap()
+        let pasted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let value = field.value as? String else { return false }
+            return tables.contains(value.trimmingCharacters(in: .newlines))
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: uiBudget(8)), .completed, "Expected a complete fixture Markdown table")
     }
 }
 

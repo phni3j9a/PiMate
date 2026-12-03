@@ -125,6 +125,13 @@ for variant in light dark large; do
   start_fixture 6
   copy_link
   result="$build/$variant-$(date +%s).xcresult"
+  export TEST_RUNNER_PIMATE_TABLES
+  TEST_RUNNER_PIMATE_TABLES=$(python3 - <<'TABLE'
+import json, runpy
+body = runpy.run_path('scripts/android-demo.py')['BODY']
+print(json.dumps([p for p in body.split('\n\n') if p.startswith('|')]))
+TABLE
+)
   journey() {
     TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 TEST_RUNNER_PIMATE_VARIANT="$variant" "${xcb[@]}" -only-testing:PiMateUITests/ProbeTests/testJourney -resultBundlePath "$result" test-without-building
   }
@@ -134,22 +141,7 @@ for variant in light dark large; do
     result="${result%.xcresult}-retry.xcresult"
     if journey; then ok=1; else ok=0; fi
   else ok=0; fi
-  if (( ok )); then
-    # The last copy is a table from the demo, not just its visible cells. Never log the clipboard.
-    TEST_RUNNER_PIMATE_FIXTURE_CLIPBOARD=read "${xcb[@]}" -only-testing:PiMateTests/FoundationTests/testFixtureClipboard test-without-building
-    link=$(fixture_path)
-    mv "$link-clipboard" "$lab/copied"
-    python3 - "$lab/copied" <<'TABLE' || failed=1
-import runpy, sys
-from pathlib import Path
-body = runpy.run_path('scripts/android-demo.py')['BODY']
-tables = [p for p in body.split('\n\n') if p.startswith('|')]
-if Path(sys.argv[1]).read_text().rstrip('\n') not in tables:
-    sys.exit('Copied text did not match a complete fixture Markdown table')
-TABLE
-  else
-    failed=1
-  fi
+  (( ok )) || failed=1
   mkdir -p "$build/attachments/$variant"
   xcrun xcresulttool export attachments --path "$result" --output-path "$build/attachments/$variant"
 done
