@@ -16,7 +16,7 @@ else
 fi
 case $action in
 clean) xcrun simctl delete "$id"; rm -rf "$state" "$build"; exit ;;
-shot) xcrun simctl io "$id" screenshot "$state/shot.png"; exit ;;
+shot) xcrun simctl bootstatus "$id" -b; xcrun simctl io "$id" screenshot "$state/shot.png"; exit ;;
 esac
 cd "$HOME/work/$name"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0

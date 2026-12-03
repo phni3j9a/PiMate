@@ -180,7 +180,7 @@ cmd_status() {
 	echo "session: $s  https://app.devin.ai/sessions/${s#devin-}"
 	if tunnel_alive; then echo "tunnel:  up (ssh 127.0.0.1:$SSH_PORT, vnc ws://127.0.0.1:$VNC_PORT/)"; else echo "tunnel:  down"; fi
 	if ssh_ok; then
-		vm 'echo "vm:      $(uptime)"; echo "keepalive (VM time): $(tail -1 ~/.devin-mac-keepalive.log 2>/dev/null || echo none)"'
+		vm 'echo "vm:      $(uptime)"; echo "disk:    $(df -h ~ | tail -1)"; echo "keepalive (VM time): $(tail -1 ~/.devin-mac-keepalive.log 2>/dev/null || echo none)"'
 	else
 		echo "vm:      not reachable (asleep, or tunnel down) — 'devin-mac up' wakes it"
 	fi

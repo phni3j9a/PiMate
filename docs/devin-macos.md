@@ -51,7 +51,7 @@ D=scripts/devin-mac/devin-mac
 $D sync                     # 自動で起こして待機を頼み、~/work/<checkout 名> に同期
 $D ssh 'cd ~/work/<checkout 名> && …'
 $D vnc "shot /tmp/s.png"     # デスクトップ全体
-$D status                   # VM 上で待機の記録が更新されているか確認
+$D status                   # VM のディスク容量と待機の最新記録
 $D down                     # この予約の待機とトンネルを止めて解放
 ```
 
