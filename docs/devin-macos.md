@@ -42,7 +42,7 @@ scripts/devin-mac/devin-mac setup    # ssh 鍵の登録・転送の開始・IME 
 
 ## セッションを選ぶ
 
-セットアップ済みの2台から空いている VM を自動で確保し、同じ worktree は `down` まで同じ VM を使います。両方使用中なら待たずに終了します。コマンドの実行中はロックし、放置された予約は2時間で失効します。必要な場合だけ状態ディレクトリとポートを明示します（VM 2: `DEVIN_MAC_STATE_DIR="$HOME/.cache/pimate-devin-mac-2" DEVIN_MAC_SSH_PORT=2223 DEVIN_MAC_VNC_PORT=16081`）。既存 VM の `create`・`use`・`setup` は不要です。
+セットアップ済みの2台から空いている VM を自動で確保し、同じ worktree は `down` まで同じ VM を使います。両方使用中なら待たずに終了します。コマンドの実行中はロックし、放置された予約は2時間で失効します。VM 2 を指定するには `DEVIN_MAC_STATE_DIR="$HOME/.cache/pimate-devin-mac-2"` だけで SSH 2223・VNC 16081 になります。別スロットであってもセッション ID やポートが使用中なら予約できません。既存 VM の `create`・`use`・`setup` は不要です。
 
 ## 毎回の流れ
 
@@ -56,7 +56,7 @@ $D down                     # この予約の待機とトンネルを止めて�
 ```
 
 - 接続時に ssh の鍵を登録し直します。起動・転送の接続待ちの上限はそれぞれ約90秒です。
-- 各操作で待機期限を60分先まで延ばします。単独で60分を超える処理の前には `$D keepalive 120` で延長できます。手元の `devin` を `pkill -f` で探して止める必要はありません。
+- 新しい待機は VM 上で専用の時刻が更新されるまで確認し、60秒で始まらなければ作業前に失敗します。前の依頼が終わってから再実行してください。各操作で待機期限を60分先まで延ばします。単独で60分を超える処理の前には `$D keepalive 120` で延長できます。手元の `devin` を `pkill -f` で探して止める必要はありません。
 - `sync` は `.gitignore` に従います。**無視されていない未追跡ファイルも送る**ので個人の鍵や実際のリンクを作業ディレクトリに置かないでください。
 - `vnc` の座標はスクリーンショットの画素（1600x1200）です。操作は `"click X Y"`、`"type TEXT"`（ASCII のみ）、`"key Return"`、`"sleep 0.5"` を並べて書けます。日本語の入力を試すときは、次の節の `devin-mac key` を使います。
 
@@ -79,7 +79,7 @@ $D ios clean                         # この作業の専用端末と DerivedDat
 $D down
 ```
 
-同期先名ごとにシミュレーターを作り、記録した UDID を使い回します。別 worktree のディレクトリ名は区別してください。DerivedData は同期先の外の `~/DerivedData/devin-mac/<名前>`。初回は Rust の3ターゲット・XcodeGen が必要です。UI 試験中に接続が切れたら、`ios clean` でその試験の模擬 Host も片付けてから再開します。全 fixture を使う最終試験は CI の `apps/ios/test-disposable.sh` に任せます。
+同期先名ごとにシミュレーターを作り、記録した UDID を使い回します。最初の同期時に手元の絶対パスを識別子として記録します。別の親ディレクトリにある同名の checkout からの同期・端末操作は拒否するので、異なる名前を使ってください。DerivedData は同期先の外の `~/DerivedData/devin-mac/<名前>`。初回は Rust の3ターゲット・XcodeGen が必要です。UI 試験中に接続が切れたら、`ios clean` でその試験の模擬 Host も片付けてから再開します。全 fixture を使う最終試験は CI の `apps/ios/test-disposable.sh` に任せます。
 
 ### iOS の作業の進め方（2026-11 の運用）
 

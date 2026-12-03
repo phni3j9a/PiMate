@@ -13,15 +13,6 @@ cmd=${1:-help}
 [ $# -gt 0 ] && shift
 
 die() { echo "devin-mac: $*" >&2; exit 1; }
-[[ $SSH_PORT =~ ^[0-9]+$ && $VNC_PORT =~ ^[0-9]+$ ]] || die "DEVIN_MAC_SSH_PORT / DEVIN_MAC_VNC_PORT must be numbers"
-
-case $cmd in
-help|-h|--help) ;;
-create|use|setup|up|keepalive|status|ssh|sync|ios|pull|vnc|key|input-source|down)
-	# shellcheck source=scripts/devin-mac/lease.sh
-	source "$HERE/lease.sh"
-	select_vm ;;
-esac
 
 # Accepts an id, "devin-<id>" or a session URL. Validated because it ends up in script(1)'s shell command.
 session() {
@@ -34,6 +25,14 @@ session() {
 	[[ $s =~ ^devin-[0-9a-f]{32}$ ]] || die "invalid session id: $s"
 	echo "$s"
 }
+
+case $cmd in
+help|-h|--help) ;;
+create|use|setup|up|keepalive|status|ssh|sync|ios|pull|vnc|key|input-source|down)
+	# shellcheck source=scripts/devin-mac/lease.sh
+	source "$HERE/lease.sh"
+	select_vm "$@" ;;
+esac
 
 # `devin ssh` refuses to run without a TTY, so give it one with script(1). The command travels base64-encoded
 # to avoid quoting through two shells. Slow (~5 s, ~30 s when it wakes the VM); use only before the tunnel exists.
@@ -53,11 +52,7 @@ SCP_OPTS=("${COMMON_OPTS[@]}" -P "$SSH_PORT")
 vm() { ssh "${SSH_OPTS[@]}" devin@127.0.0.1 "$@"; }
 tunnel_pid() { cat "$STATE_DIR/tunnel.pid" 2>/dev/null || true; }
 # The pid file can outlive the process; only trust it while that pid still runs our `devin forward`.
-tunnel_alive() {
-	local p
-	p=$(tunnel_pid)
-	[[ $p =~ ^[0-9]+$ ]] && grep -qa 'devin forward' "/proc/$p/cmdline" 2>/dev/null
-}
+tunnel_alive() { live_tunnel "$STATE_DIR"; }
 # A tunnel (and its ssh ControlMaster) opened for another session must never be reused.
 tunnel_ours() { tunnel_alive && [ "$(cat "$STATE_DIR/tunnel.session" 2>/dev/null)" = "$(session)" ]; }
 ssh_ok() { tunnel_ours && timeout -k 2 10 ssh "${SSH_OPTS[@]}" devin@127.0.0.1 true >/dev/null 2>&1; }
@@ -74,14 +69,24 @@ ensure_venv() {
 	"$STATE_DIR/venv/bin/pip" install -q websockets pillow
 }
 
+save_session() {
+	local id
+	id=$(DEVIN_MAC_SESSION=$1 session)
+	stop_wait
+	tunnel_stop
+	echo "$id" >"$STATE_DIR/session"
+	# The switch is complete: release the old ID, retaining the reserved ports.
+	printf '%s %s %s\n' "$id" "$SSH_PORT" "$VNC_PORT" >"$STATE_DIR/resources.new"
+	mv "$STATE_DIR/resources.new" "$STATE_DIR/resources"
+}
+
 cmd_create() {
 	local out id
 	out=$(devin cloud drs sandbox-create --repo "$REPO" \
 		--prompt "Sandbox VM for the repo owner's ssh-based development. Do not do any work, do not edit files, do not open PRs. Reply only 'ready' and wait.")
 	id=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])')
-	stop_wait
-	tunnel_stop
-	echo "$id" >"$STATE_DIR/session"
+	save_session "$id"
+	unset DEVIN_MAC_SESSION
 	echo "session: $(session)  https://app.devin.ai/sessions/$id"
 	local os
 	os=$(devin_ssh 'sw_vers -productVersion 2>/dev/null || uname -s' | tail -1)
@@ -91,12 +96,8 @@ cmd_create() {
 
 cmd_use() {
 	[ $# -eq 1 ] || die "usage: devin-mac use <session-id|url>"
-	local id
-	id=$(DEVIN_MAC_SESSION=$1 session)
-	stop_wait
-	tunnel_stop
-	echo "$id" >"$STATE_DIR/session"
-	echo "session: $id"
+	save_session "$1"
+	echo "session: $(cat "$STATE_DIR/session")"
 }
 
 open_tunnel() {
@@ -135,18 +136,21 @@ cmd_setup() {
 # A private deadline file is both a renewable lease and a cancellation token. A late
 # Devin reply cannot revive a stopped wait: only this client creates its token.
 cmd_up() {
+	# Migrate an older wait before replacing its only origin record (tunnel.session).
+	if [[ -f $STATE_DIR/wait ]] && ! grep -q ' devin-[0-9a-f]\{32\}$' "$STATE_DIR/wait"; then stop_wait; fi
 	open_tunnel </dev/null
 	ensure_wait "${1:-60}"
 }
 ensure_wait() {
-	local min=$1 token pid born marker prompt
+	local min=$1 token pid born origin marker prompt id
+	id=$(session)
 	[[ $min =~ ^[1-9][0-9]?$|^120$|^1[01][0-9]$ ]] || die 'keepalive: expected 1..120 minutes'
-	if [[ -f $STATE_DIR/wait ]] && read -r token pid born <"$STATE_DIR/wait" && wait_alive; then
+	if [[ -f $STATE_DIR/wait ]] && read -r token pid born origin <"$STATE_DIR/wait" && [[ $origin == "$id" ]] && wait_alive; then
 		[[ $token =~ ^[a-f0-9-]{36}$ ]] || die 'invalid wait token'
 		if vm "bash -s -- /tmp/devin-mac-$token $min" <<'RENEW'
 set -eu
 now=$(date +%s); next=$((now + $2 * 60))
-read -r end <"$1" && (( end > now )) || exit 1
+read -r end <"$1" && read -r tick <"$1.tick" && (( end > now && now - tick < 15 )) || exit 1
 if (( next > end )); then echo "$next" >"$1.new" && mv "$1.new" "$1"; fi
 RENEW
 		then return; fi
@@ -154,23 +158,44 @@ RENEW
 	stop_wait
 	token=$(cat /proc/sys/kernel/random/uuid); marker="/tmp/devin-mac-$token"
 	vm "umask 077; echo \$(( \$(date +%s) + $min * 60 )) > $marker"
-	prompt="Run exactly this foreground command, then reply done. Do nothing else: while [ -f $marker ] && [ \"\$(date +%s)\" -lt \"\$(cat $marker)\" ]; do date > ~/.devin-mac-keepalive.log; sleep 2; done"
+	prompt="Run exactly this foreground command, then reply done. Do nothing else: while [ -f $marker ] && [ \"\$(date +%s)\" -lt \"\$(cat $marker)\" ]; do date +%s > $marker.tick; date > ~/.devin-mac-keepalive.log; sleep 2; done"
 	setsid nohup timeout -k 5 3h devin --cloud -r "$(session)" -p -- "$prompt" </dev/null >"$STATE_DIR/keepalive.log" 2>&1 &
-	pid=$!; born=$(awk '{print $22}' "/proc/$pid/stat")
-	printf '%s %s %s\n' "$token" "$pid" "$born" >"$STATE_DIR/wait"
+	pid=$!; born=$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null || echo 0)
+	printf '%s %s %s %s\n' "$token" "$pid" "$born" "$id" >"$STATE_DIR/wait"
+	# The cloud client can start successfully while the previous request is still busy.
+	if ! timeout -k 2 60 ssh "${SSH_OPTS[@]}" devin@127.0.0.1 "bash -s -- $marker.tick" <<'TICKS'
+first=''
+while :; do
+	if [[ -s $1 ]] && read -r tick <"$1"; then
+		[[ -n $first && $tick != "$first" ]] && exit 0
+		first=$tick
+	fi
+	sleep 1
+done
+TICKS
+	then
+		stop_wait
+		die "new keepalive heartbeat not confirmed within 60s; retry after the previous request finishes (log: $STATE_DIR/keepalive.log)"
+	fi
 }
 wait_alive() {
 	[[ $pid =~ ^[0-9]+$ && -r /proc/$pid/stat ]] && [[ $(awk '{print $22}' "/proc/$pid/stat") == "$born" ]]
 }
 stop_wait() {
-	local token pid born
+	local token pid born origin cancel
 	[[ -f $STATE_DIR/wait ]] || return 0
-	read -r token pid born <"$STATE_DIR/wait"
+	read -r token pid born origin <"$STATE_DIR/wait"
 	[[ $token =~ ^[a-f0-9-]{36}$ ]] || die 'invalid wait token'
-	# Without a tunnel we cannot distinguish a sleeping VM from a broken forward.
 	if wait_alive; then kill -- "-$pid" 2>/dev/null || true; fi
-	open_tunnel </dev/null
-	vm "rm -f /tmp/devin-mac-$token"
+	# Old records had no origin: only trust the recorded tunnel session, not an override.
+	origin=${origin:-$(cat "$STATE_DIR/tunnel.session" 2>/dev/null || :)}
+	cancel="rm -f /tmp/devin-mac-$token /tmp/devin-mac-$token.tick"
+	if [[ $origin =~ ^devin-[0-9a-f]{32}$ ]] && (
+		export DEVIN_MAC_SESSION=$origin
+		if ssh_ok; then timeout -k 2 10 ssh "${SSH_OPTS[@]}" devin@127.0.0.1 "$cancel"; else devin_ssh "$cancel" </dev/null; fi
+	); then :; else
+		echo "devin-mac: warning: could not cancel wait on ${origin:-unknown session}; its deadline still applies" >&2
+	fi
 	rm -f "$STATE_DIR/wait"
 }
 
@@ -192,14 +217,32 @@ cmd_ssh() {
 	vm "$@"
 }
 
+# A permanent claim outside the rsync tree protects both files and per-name iOS state.
+claim_checkout() {
+	local key owner
+	key=$(printf '%s' "$2" | sha256sum | cut -d' ' -f1)
+	owner=$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)
+	vm "bash -s -- $key $owner" <<'CLAIM'
+set -eu
+mkdir -p ~/.devin-mac/checkouts
+file=$HOME/.devin-mac/checkouts/$1
+if [[ ! -f $file ]]; then (set -C; echo "$2" >"$file") 2>/dev/null || :; fi
+[[ $(cat "$file") == "$2" ]] || { echo 'devin-mac: destination belongs to another checkout; choose a different name' >&2; exit 1; }
+CLAIM
+}
+
 # Always syncs a whole git checkout, so every .gitignore from its root applies.
 cmd_sync() {
-	local src dst
+	local src dst claim
 	src=$(git -C "${1:-.}" rev-parse --show-toplevel) || die "sync: ${1:-.} is not inside a git checkout"
 	dst=${2:-work/$(basename "$src")}
 	[[ $dst =~ ^[A-Za-z0-9._/-]+$ && $dst != /* && $dst != *..* ]] ||
 		die "sync: destination '$dst' must be relative to the VM home and use only letters, digits, . _ - /"
+	[[ /$dst/ != */./* && /$dst/ != *//* && $dst != work && $dst != .* ]] || die 'invalid destination components'
 	cmd_up
+	claim=${dst%%/*}
+	if [[ $claim == work ]]; then claim=${dst#work/}; claim=work/${claim%%/*}; fi
+	claim_checkout "$src" "$claim"
 	vm "mkdir -p $dst"
 	# Ignored files (node_modules, target, .env, ...) are neither sent nor deleted on the VM. --delete-after makes
 	# the receiver judge deletions with the .gitignore files it has just received.
@@ -259,7 +302,7 @@ pull) cmd_pull "$@" ;;
 vnc) cmd_vnc "$@" ;;
 key) cmd_up; vm .devin-mac/keypost "$(printf '%q ' "$@")" ;; # remote commands start in the VM home
 input-source) cmd_up; vm .devin-mac/input-source "$@" ;;
-down) stop_wait; tunnel_stop; rm -f "$STATE_DIR/owner"; echo "VM released" ;;
+down) stop_wait; tunnel_stop; rm -f "$STATE_DIR/owner" "$STATE_DIR/resources"; echo "VM released" ;;
 help | -h | --help) usage ;;
 *) usage >&2 && exit 2 ;;
 esac

@@ -13,7 +13,7 @@ cmd_ios() {
 	root=$(git rev-parse --show-toplevel); name=$(basename "$root")
 	[[ $name =~ ^[[:alnum:]_][[:alnum:]_.-]*$ && $name != *..* ]] || die 'invalid worktree name'
 	case $action in
-	shot|clean) cmd_up ;;
+	shot|clean) cmd_up; claim_checkout "$root" "work/$name" ;;
 	*) cmd_sync "$root" ;;
 	esac
 	vm "bash -s -- $name $action $arg" <"$HERE/ios-vm.sh"
