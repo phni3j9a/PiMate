@@ -9,10 +9,19 @@ KEY=${DEVIN_MAC_KEY:-$HOME/.ssh/pimate_devin_mac_ed25519}
 SSH_PORT=${DEVIN_MAC_SSH_PORT:-2222}
 VNC_PORT=${DEVIN_MAC_VNC_PORT:-16080}
 REPO=${DEVIN_MAC_REPO:-phni3j9a/PiMate}
-mkdir -p "$STATE_DIR"
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
 
 die() { echo "devin-mac: $*" >&2; exit 1; }
 [[ $SSH_PORT =~ ^[0-9]+$ && $VNC_PORT =~ ^[0-9]+$ ]] || die "DEVIN_MAC_SSH_PORT / DEVIN_MAC_VNC_PORT must be numbers"
+
+case $cmd in
+help|-h|--help) ;;
+create|use|setup|up|keepalive|status|ssh|sync|ios|pull|vnc|key|input-source|down)
+	# shellcheck source=scripts/devin-mac/lease.sh
+	source "$HERE/lease.sh"
+	select_vm ;;
+esac
 
 # Accepts an id, "devin-<id>" or a session URL. Validated because it ends up in script(1)'s shell command.
 session() {
@@ -31,8 +40,8 @@ session() {
 devin_ssh() {
 	local b64
 	b64=$(printf '%s\n' "$1" | base64 -w0)
-	script -qec "devin ssh $(session) -o StrictHostKeyChecking=accept-new 'echo $b64 | base64 -D | zsh'" /dev/null |
-		tr -d '\r\000'
+	timeout -k 5 90 script -qec "devin ssh $(session) -o StrictHostKeyChecking=accept-new 'echo $b64 | base64 -D | zsh'" /dev/null |
+		tr -d '\r\000' || die 'Devin ssh failed or exceeded the 90s wake timeout (check the session)'
 }
 
 # The VM host key changes with every new session, and the tunnel only reaches the session the CLI authorized.
@@ -51,7 +60,7 @@ tunnel_alive() {
 }
 # A tunnel (and its ssh ControlMaster) opened for another session must never be reused.
 tunnel_ours() { tunnel_alive && [ "$(cat "$STATE_DIR/tunnel.session" 2>/dev/null)" = "$(session)" ]; }
-ssh_ok() { tunnel_ours && vm true >/dev/null 2>&1; }
+ssh_ok() { tunnel_ours && timeout -k 2 10 ssh "${SSH_OPTS[@]}" devin@127.0.0.1 true >/dev/null 2>&1; }
 tunnel_stop() {
 	ssh "${SSH_OPTS[@]}" -O exit devin@127.0.0.1 >/dev/null 2>&1 || true
 	if tunnel_alive; then kill -- "-$(tunnel_pid)" 2>/dev/null || true; fi
@@ -70,6 +79,7 @@ cmd_create() {
 	out=$(devin cloud drs sandbox-create --repo "$REPO" \
 		--prompt "Sandbox VM for the repo owner's ssh-based development. Do not do any work, do not edit files, do not open PRs. Reply only 'ready' and wait.")
 	id=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])')
+	stop_wait
 	tunnel_stop
 	echo "$id" >"$STATE_DIR/session"
 	echo "session: $(session)  https://app.devin.ai/sessions/$id"
@@ -83,12 +93,13 @@ cmd_use() {
 	[ $# -eq 1 ] || die "usage: devin-mac use <session-id|url>"
 	local id
 	id=$(DEVIN_MAC_SESSION=$1 session)
+	stop_wait
 	tunnel_stop
 	echo "$id" >"$STATE_DIR/session"
 	echo "session: $id"
 }
 
-cmd_up() {
+open_tunnel() {
 	ssh_ok && return 0
 	[ -f "$KEY" ] || die "no ssh key: run 'devin-mac setup'"
 	echo "devin-mac: waking the VM, installing the ssh key and opening the tunnel..." >&2
@@ -102,11 +113,13 @@ grep -qxF '$pub' ~/.ssh/authorized_keys || echo '$pub' >> ~/.ssh/authorized_keys
 		>"$STATE_DIR/tunnel.log" 2>&1 &
 	echo $! >"$STATE_DIR/tunnel.pid"
 	session >"$STATE_DIR/tunnel.session"
-	for _ in $(seq 1 45); do
+	local deadline=$((SECONDS + 90))
+	while (( SECONDS < deadline )); do
 		ssh_ok && return 0
 		sleep 2
 	done
-	die "ssh through the tunnel failed (log: $STATE_DIR/tunnel.log). If the VM fell asleep again, run 'devin-mac keepalive' first"
+	tunnel_stop
+	die "forward not ready within 90s (log: $STATE_DIR/tunnel.log)"
 }
 
 cmd_setup() {
@@ -119,13 +132,40 @@ cmd_setup() {
 	echo "setup done. For IME checks, grant Accessibility once (docs/devin-macos.md#日本語-ime-の確認)."
 }
 
-cmd_keepalive() {
-	local min=${1:-60}
-	[[ $min =~ ^[0-9]+$ ]] || die "usage: devin-mac keepalive [minutes]"
-	local prompt="Please run exactly this one shell command in your terminal in the foreground and wait for it to finish before replying (about $min minutes): for i in \$(seq 1 $((min * 2))); do date >> ~/.devin-mac-keepalive.log; sleep 30; done . Do not run anything else, do not edit files, do not open PRs. When it finishes, reply only \"done\"."
-	setsid nohup timeout $((min * 60 + 600)) devin --cloud -r "$(session)" -p -- "$prompt" \
-		>"$STATE_DIR/keepalive.log" 2>&1 &
-	echo "asked Devin to keep the VM awake for ~$min min (client log: $STATE_DIR/keepalive.log)"
+# A private deadline file is both a renewable lease and a cancellation token. A late
+# Devin reply cannot revive a stopped wait: only this client creates its token.
+cmd_up() {
+	open_tunnel </dev/null
+	ensure_wait "${1:-60}"
+}
+ensure_wait() {
+	local min=$1 token pid born marker prompt
+	[[ $min =~ ^[1-9][0-9]?$|^120$|^1[01][0-9]$ ]] || die 'keepalive: expected 1..120 minutes'
+	if [[ -f $STATE_DIR/wait ]] && read -r token pid born <"$STATE_DIR/wait" && wait_alive; then
+		marker="/tmp/devin-mac-$token"
+		if vm "test -f $marker && end=\$(cat $marker) && test \"\$end\" -gt \"\$(date +%s)\" && next=\$(( \$(date +%s) + $min * 60 )) && { test \"\$end\" -ge \"\$next\" || { echo \"\$next\" > $marker.new && mv $marker.new $marker; }; }"; then return; fi
+	fi
+	stop_wait
+	token=$(cat /proc/sys/kernel/random/uuid); marker="/tmp/devin-mac-$token"
+	vm "umask 077; echo \$(( \$(date +%s) + $min * 60 )) > $marker"
+	prompt="Run exactly this foreground command, then reply done. Do nothing else: while [ -f $marker ] && [ \"\$(date +%s)\" -lt \"\$(cat $marker)\" ]; do date > ~/.devin-mac-keepalive.log; sleep 2; done"
+	setsid nohup timeout -k 5 3h devin --cloud -r "$(session)" -p -- "$prompt" </dev/null >"$STATE_DIR/keepalive.log" 2>&1 &
+	pid=$!; born=$(awk '{print $22}' "/proc/$pid/stat")
+	printf '%s %s %s\n' "$token" "$pid" "$born" >"$STATE_DIR/wait"
+}
+wait_alive() {
+	[[ $pid =~ ^[0-9]+$ && -r /proc/$pid/stat ]] && [[ $(awk '{print $22}' "/proc/$pid/stat") == "$born" ]]
+}
+stop_wait() {
+	local token pid born
+	[[ -f $STATE_DIR/wait ]] || return 0
+	read -r token pid born <"$STATE_DIR/wait"
+	[[ $token =~ ^[a-f0-9-]{36}$ ]] || die 'invalid wait token'
+	# Without a tunnel we cannot distinguish a sleeping VM from a broken forward.
+	open_tunnel </dev/null
+	vm "rm -f /tmp/devin-mac-$token"
+	if wait_alive; then kill -- "-$pid" 2>/dev/null || true; fi
+	rm -f "$STATE_DIR/wait"
 }
 
 cmd_status() {
@@ -157,7 +197,7 @@ cmd_sync() {
 	vm "mkdir -p $dst"
 	# Ignored files (node_modules, target, .env, ...) are neither sent nor deleted on the VM. --delete-after makes
 	# the receiver judge deletions with the .gitignore files it has just received.
-	rsync -a --delete-after --filter=':- .gitignore' --exclude .git \
+	rsync -a --delete-after --filter=':- .gitignore' --exclude .git --exclude '.env' --exclude '.env.*' \
 		-e "ssh ${SSH_OPTS[*]}" "$src/" "devin@127.0.0.1:$dst/"
 	echo "synced $src -> ~/$dst"
 }
@@ -189,26 +229,30 @@ usage: devin-mac <command> [args]
   vnc <action...>        desktop actions: "shot FILE" "click X Y" "type TEXT" "key NAME" "sleep SEC"
   key <token...>         physical key input that goes through the IME, e.g. key nihongo :space :return
   input-source [id]      enable/select an input source (default: Japanese Romaji)
-  down                   close the tunnel
+  ios build|test|ui|shot|clean   build, test or inspect the worktree simulator
+  down                   cancel the wait, close the tunnel and release the VM
 EOF
 }
 
-cmd=${1:-help}
-[ $# -gt 0 ] && shift
+dispatch() {
 case $cmd in
 create) cmd_create "$@" ;;
 use) cmd_use "$@" ;;
 setup) cmd_setup ;;
 up) cmd_up ;;
-keepalive) cmd_keepalive "$@" ;;
+keepalive) cmd_up "${1:-60}" ;;
 status) cmd_status ;;
 ssh) cmd_ssh "$@" ;;
+ios) source "$HERE/ios.sh"; cmd_ios "$@" ;;
 sync) cmd_sync "$@" ;;
 pull) cmd_pull "$@" ;;
 vnc) cmd_vnc "$@" ;;
-key) cmd_up && vm .devin-mac/keypost "$(printf '%q ' "$@")" ;; # remote commands start in the VM home
-input-source) cmd_up && vm .devin-mac/input-source "$@" ;;
-down) tunnel_stop && echo "tunnel closed" ;;
+key) cmd_up; vm .devin-mac/keypost "$(printf '%q ' "$@")" ;; # remote commands start in the VM home
+input-source) cmd_up; vm .devin-mac/input-source "$@" ;;
+down) stop_wait; tunnel_stop; rm -f "$STATE_DIR/owner"; echo "VM released" ;;
 help | -h | --help) usage ;;
 *) usage >&2 && exit 2 ;;
 esac
+}
+# Detached ssh masters, tunnels and clients must not inherit the command lock.
+( dispatch "$@" ) 8>&-
