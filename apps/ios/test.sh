@@ -5,6 +5,8 @@ if [[ $# != 1 || ! $1 =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
   echo 'usage: apps/ios/test.sh <disposable-simulator-UDID>' >&2; exit 64
 fi
 id=$1
+suite=${PIMATE_IOS_SUITE:-all}
+case $suite in all|core|machine|light|dark|large) ;; *) echo 'Unknown iOS suite' >&2; exit 64;; esac
 umask 077
 cd "$(dirname "$0")/../.."
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$PWD/target"
@@ -56,7 +58,6 @@ start_fixture() {
   done
   if ! grep -q '^pimate://pair?' "$lab/fixture-$n"; then
     echo "Fixture $n did not produce a pairing link:" >&2
-    cat "$lab/fixture-$n" >&2
     return 1
   fi
   grep -m1 '^pimate://pair?' "$lab/fixture-$n" | tr -d '\r\n' >"$file"
@@ -70,36 +71,43 @@ start_fixture() {
   export TEST_RUNNER_PIMATE_FIXTURE_PORT=$fixture_port
 }
 # Reuse the loopback management fixture for Host 1 only. Never contact an actual provider.
-ws_version=$(node -p 'require("./packages/pimate/package-lock.json").packages["node_modules/ws"].version')
-npm install --prefix "$lab/ws" --ignore-scripts --no-audit --no-fund "ws@$ws_version"
-NODE_PATH="$lab/ws/node_modules" PIMATE_DEMO_SCREENS=list start_fixture 1
-start_fixture 2
-result="$build/Tests-$(date +%s).xcresult"
-TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateTests -resultBundlePath "$result" test-without-building
-[[ ! -e $link-1 && ! -e $link-2 ]]
-# One fresh link for the failure/retry and edit journey; do not reuse the screenshot fixture.
-PIMATE_DEMO_REJECT_FIRST_TREE=1 start_fixture "$((${#links[@]} + 1))"
-xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"
-TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateUITests/ProbeTests/testSheetOperations test-without-building
-# Exercise the two first-pairing routes separately; each uses a fresh link and test-store namespace.
-agent_start=$SECONDS
-PIMATE_DEMO_CHAT_FAILURE=1 start_fixture "$((${#links[@]} + 1))"
-xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"
-TEST_RUNNER_PIMATE_CHAT_FIXTURE=1 TEST_RUNNER_PIMATE_DEMO_CHAT_FAILURE=1 "${xcb[@]}" -only-testing:PiMateUITests/AgentReviewJourney/testChatPages test-without-building
-printf 'AgentReviewJourney (#52; fixture + UI): %d s\n' "$((SECONDS-agent_start))" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-NODE_PATH="$lab/ws/node_modules" PIMATE_DEMO_SCREENS=list PIMATE_DEMO_GITHUB_TABLES=1 PIMATE_DEMO_DRAWER_BOT=1 start_fixture "$((${#links[@]} + 1))"
-xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"
-machine_result="$build/Machine-$(date +%s).xcresult"
-TEST_RUNNER_PIMATE_SCREEN_FIXTURE=list TEST_RUNNER_PIMATE_DEMO_GITHUB_TABLES=1 TEST_RUNNER_PIMATE_DEMO_DRAWER_BOT=1 "${xcb[@]}" -only-testing:PiMateUITests/ProbeTests/testMachineScreens -resultBundlePath "$machine_result" test-without-building
-xcrun xcresulttool export attachments --path "$machine_result" --output-path "$build/attachments/machine"
+if [[ $suite == all || $suite == core || $suite == machine ]]; then
+  ws_version=$(node -p 'require("./packages/pimate/package-lock.json").packages["node_modules/ws"].version')
+  npm install --prefix "$lab/ws" --ignore-scripts --no-audit --no-fund "ws@$ws_version"
+fi
+if [[ $suite == all || $suite == core ]]; then
+  NODE_PATH="$lab/ws/node_modules" PIMATE_DEMO_SCREENS=list start_fixture 1
+  start_fixture 2
+  result="$build/Tests-$(date +%s).xcresult"
+  TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateTests -resultBundlePath "$result" test-without-building
+  [[ ! -e $link-1 && ! -e $link-2 ]]
+  # One fresh link for the failure/retry and edit journey; do not reuse the screenshot fixture.
+  PIMATE_DEMO_REJECT_FIRST_TREE=1 start_fixture 3
+  xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"
+  TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateUITests/ProbeTests/testSheetOperations test-without-building
+  # Exercise the two first-pairing routes separately; each uses a fresh link and test-store namespace.
+  agent_start=$SECONDS
+  PIMATE_DEMO_CHAT_FAILURE=1 start_fixture 4
+  xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"
+  TEST_RUNNER_PIMATE_CHAT_FIXTURE=1 TEST_RUNNER_PIMATE_DEMO_CHAT_FAILURE=1 "${xcb[@]}" -only-testing:PiMateUITests/AgentReviewJourney/testChatPages test-without-building
+  printf 'AgentReviewJourney (#52; fixture + UI): %d s\n' "$((SECONDS-agent_start))" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+fi
+if [[ $suite == all || $suite == machine ]]; then
+  NODE_PATH="$lab/ws/node_modules" PIMATE_DEMO_SCREENS=list PIMATE_DEMO_GITHUB_TABLES=1 PIMATE_DEMO_DRAWER_BOT=1 start_fixture 5
+  xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"
+  machine_result="$build/Machine-$(date +%s).xcresult"
+  TEST_RUNNER_PIMATE_SCREEN_FIXTURE=list TEST_RUNNER_PIMATE_DEMO_GITHUB_TABLES=1 TEST_RUNNER_PIMATE_DEMO_DRAWER_BOT=1 "${xcb[@]}" -only-testing:PiMateUITests/ProbeTests/testMachineScreens -resultBundlePath "$machine_result" test-without-building
+  xcrun xcresulttool export attachments --path "$machine_result" --output-path "$build/attachments/machine"
+fi
 failed=0
 for variant in light dark large; do
+  [[ $suite == all || $suite == "$variant" ]] || continue
   mode=light; size=large
   [[ $variant != dark ]] || mode=dark
   [[ $variant != large ]] || size=extra-extra-extra-large
   xcrun simctl ui "$id" appearance "$mode"
   xcrun simctl ui "$id" content_size "$size"
-  start_fixture "$((${#links[@]} + 1))"
+  start_fixture 6
   xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"
   result="$build/$variant-$(date +%s).xcresult"
   journey() {
