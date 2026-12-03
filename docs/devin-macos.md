@@ -79,7 +79,7 @@ $D ios clean                         # この作業の専用端末と DerivedDat
 $D down
 ```
 
-同期先名ごとにシミュレーターを作り、記録した UDID を使い回します。別 worktree のディレクトリ名は区別してください。DerivedData は同期先の外の `~/DerivedData/devin-mac/<名前>`。初回は Rust の3ターゲット・XcodeGen が必要です。全 fixture を使う最終試験は CI の `apps/ios/test-disposable.sh` に任せます。
+同期先名ごとにシミュレーターを作り、記録した UDID を使い回します。別 worktree のディレクトリ名は区別してください。DerivedData は同期先の外の `~/DerivedData/devin-mac/<名前>`。初回は Rust の3ターゲット・XcodeGen が必要です。UI 試験中に接続が切れたら、`ios clean` でその試験の模擬 Host も片付けてから再開します。全 fixture を使う最終試験は CI の `apps/ios/test-disposable.sh` に任せます。
 
 ### iOS の作業の進め方（2026-11 の運用）
 

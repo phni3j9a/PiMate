@@ -38,5 +38,12 @@ for port in 47800 12345; do
   [[ ! -s $d/clipboard ]]
   if [[ $port == 47800 ]]; then grep -q 'Invalid mock Host port' "$d/log"; else [[ -e $d/tested ]]; fi
 done
+# Recover a uniquely marked mock after a lost ssh session; never kill by name alone.
+lab=$(mktemp -d /tmp/pimate-ios.XXXXXX)
+printf 'import time; time.sleep(15)\n' >"$d/work/tree/scripts/android-demo.py"
+(cd "$d/work/tree" && exec python3 scripts/android-demo.py "$lab") & orphan=$!
+for _ in {1..50}; do [[ $(ps -ww -p "$orphan" -o command=) == *" scripts/android-demo.py $lab" ]] && break; sleep 0.05; done
+printf '%s %s\n' "$orphan" "$lab" >"$d/.devin-mac/ios/tree/mock"
 bash "$D" tree clean
+[[ ! -e $lab ]] && ! kill -0 "$orphan" 2>/dev/null || exit 1
 [[ ! -e $d/.devin-mac/ios/tree ]]

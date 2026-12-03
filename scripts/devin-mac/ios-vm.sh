@@ -15,7 +15,20 @@ else
 	echo "$id" >"$state/udid"
 fi
 case $action in
-clean) xcrun simctl delete "$id"; rm -rf "$state" "$build"; exit ;;
+clean)
+	# A gateway disconnect can kill the remote shell without running its EXIT trap.
+	if [[ -f $state/mock ]]; then
+		read -r pid lab <"$state/mock"
+		[[ $pid =~ ^[0-9]+$ && $lab =~ ^/tmp/pimate-ios\.[A-Za-z0-9]{6}$ ]] || exit 1
+		mock_running() { [[ $(ps -ww -p "$pid" -o command=) == *" scripts/android-demo.py $lab" ]]; }
+		if mock_running; then
+			kill -TERM "$pid"
+			for _ in {1..50}; do mock_running || break; sleep 0.1; done
+			if mock_running; then echo 'Mock Host did not stop; retry ios clean' >&2; exit 1; fi
+		fi
+		rm -rf "$lab"
+	fi
+	xcrun simctl delete "$id"; rm -rf "$state" "$build"; exit ;;
 shot) xcrun simctl bootstatus "$id" -b; xcrun simctl io "$id" screenshot "$state/shot.png"; exit ;;
 esac
 cd "$HOME/work/$name"
@@ -28,14 +41,16 @@ build) exec "${xcb[@]}" build ;;
 test) exec "${xcb[@]}" "${3:--only-testing:PiMateTests}" test ;;
 esac
 # Only the local mock Host produces links. Keep its output private, even on failure.
+[[ ! -f $state/mock ]] || { echo 'Previous mock Host not cleaned up; run ios clean first' >&2; exit 1; }
 lab=$(mktemp -d /tmp/pimate-ios.XXXXXX); fixture=''
 cleanup() {
 	if [[ -n $fixture ]]; then kill -TERM "$fixture" 2>/dev/null || :; wait "$fixture" || :; fi
 	xcrun simctl pbcopy "$id" </dev/null || :
 	rm -rf "$lab"
+	if [[ $(cat "$state/mock" 2>/dev/null) == "$fixture $lab" ]]; then rm -f "$state/mock"; fi
 }
 trap cleanup EXIT
-trap 'exit 130' INT HUP TERM
+trap 'exit 130' INT HUP TERM PIPE
 export PIMATE_DEMO_NAME='デモ PC' TEST_RUNNER_PIMATE_REQUIRE_DEMO=1
 case $3 in
 ProbeTests/testSheetOperations) export PIMATE_DEMO_REJECT_FIRST_TREE=1 ;;
@@ -58,7 +73,8 @@ ProbeTests/testMachineScreens)
 	export PIMATE_DEMO_GITHUB_TABLES=1 PIMATE_DEMO_DRAWER_BOT=1 TEST_RUNNER_PIMATE_DEMO_GITHUB_TABLES=1 TEST_RUNNER_PIMATE_DEMO_DRAWER_BOT=1 ;;
 esac
 cargo build --locked -p pimate-host
-scripts/android-demo.py >"$lab/fixture" 2>&1 & fixture=$!
+scripts/android-demo.py "$lab" >"$lab/fixture" 2>&1 & fixture=$!
+printf '%s %s\n' "$fixture" "$lab" >"$state/mock"
 for _ in {1..90}; do
 	grep -q '^pimate://pair?' "$lab/fixture" && break
 	kill -0 "$fixture" 2>/dev/null || break
