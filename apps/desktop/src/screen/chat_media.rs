@@ -577,12 +577,12 @@ impl Viewer {
                         div()
                             .id("full-table")
                             .size_full()
-                            .overflow_y_scroll()
                             .p(px(16.))
                             .child(markdown::table(
                                 "full",
                                 &t,
                                 None,
+                                super::chat_text::TableMode::Viewer,
                                 media.zip(g.as_ref()),
                                 w,
                                 cx,

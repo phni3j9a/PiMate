@@ -373,12 +373,9 @@ impl Desktop {
                         )
                         .child(list)
                         .when(n == 0, |d| {
-                            d.child(
-                            p.caption(
-                                "一致する項目はありません。別の名前やフォルダで検索してください。",
-                            )
-                            .p(px(16.)),
-                        )
+                            let hint =
+                                "一致する項目はありません。別の名前やフォルダで検索してください。";
+                            d.child(p.caption(hint).p(px(16.)))
                         })
                         .child(
                             p.dialog_foot()

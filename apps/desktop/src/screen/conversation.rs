@@ -1016,11 +1016,11 @@ impl Desktop {
     /// 何もない会話の案内（mock の Empty）: コマンド・ファイル・画像の 3 つの入口。
     fn empty_conversation(&self, key: &EditorKey, p: &Colors) -> AnyElement {
         let rows = &self.machines[&key.host].rows;
-        let cwd = tilde(
-            rows.get("instance", &key.instance)["cwd"]
-                .as_str()
-                .unwrap_or_default(),
-        );
+        let cwd = rows.get("instance", &key.instance)["cwd"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let shown = compact_path(&cwd);
         let card = |key: Div, title: &'static str, body: Div| {
             div()
                 .flex_1()
@@ -1090,12 +1090,31 @@ impl Desktop {
                             .text_color(p.ink2)
                             .child(
                                 div()
-                                    .mono()
-                                    .f(13., 22.)
-                                    .truncate()
-                                    .id("empty-folder")
-                                    .tooltip(ui::tooltip(cwd.clone()))
-                                    .child(cwd),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .mono()
+                                            .f(13., 22.)
+                                            .id("empty-folder")
+                                            .tooltip(ui::tooltip(cwd.clone()))
+                                            .child(shown),
+                                    )
+                                    .when(!cwd.is_empty(), |d| {
+                                        d.child(
+                                            Button::icon("copy-empty-folder", "copy")
+                                                .small()
+                                                .tooltip("フォルダのパスをコピー")
+                                                .on_click(move |_, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(cwd.clone()),
+                                                    )
+                                                }),
+                                        )
+                                    }),
                             )
                             .child("Pi が待機しています。PC のターミナルの Pi と同じ会話です。"),
                     )

@@ -155,6 +155,7 @@ impl Desktop {
             };
             if !background
                 && self.active_sheet().is_none()
+                && self.machines[&key.host].rows.get("view", "model")["id"].is_string()
                 && self.machines[&key.host].rows.group("model").is_empty()
             {
                 let pg = page.clone();
@@ -371,6 +372,7 @@ impl Desktop {
             main = main.child(header);
             div()
                 .id("chat-toolbar")
+                .debug_selector(|| "chat-toolbar".into())
                 .flex()
                 .items_center()
                 .h(px(38.))

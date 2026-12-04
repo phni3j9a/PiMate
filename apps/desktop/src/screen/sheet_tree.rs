@@ -51,6 +51,31 @@ fn rails(nodes: &[Value]) -> HashMap<&str, Vec<Rail>> {
     }
     result
 }
+// Never hide current, named, or branching nodes. Expand a run to select any individual entry.
+fn tool_runs(nodes: &[Value]) -> Vec<usize> {
+    let mut counts = HashMap::new();
+    for v in nodes {
+        *counts.entry(v["parentId"].as_str()).or_insert(0) += 1;
+    }
+    let mut lengths = vec![0; nodes.len()];
+    for (i, v) in nodes.iter().enumerate().rev() {
+        let tool = v["kind"] == "tool_result"
+            || (v["kind"] == "assistant" && v["preview"].as_str().unwrap_or("").trim().is_empty());
+        if tool
+            && v["isCurrent"] != true
+            && v["label"].as_str().unwrap_or("").is_empty()
+            && v["isLeaf"] != true
+            && counts.get(&v["id"].as_str()).copied().unwrap_or(0) <= 1
+            && counts[&v["parentId"].as_str()] <= 1
+        {
+            lengths[i] = 1 + nodes
+                .get(i + 1)
+                .filter(|n| n["parentId"] == v["id"])
+                .map_or(0, |_| lengths[i + 1]);
+        }
+    }
+    lengths
+}
 fn rail_cell(r: Rail, p: &Colors) -> Div {
     div()
         .w(px(22.))
@@ -318,7 +343,39 @@ impl Desktop {
             if list.is_empty() && !busy && sheet.error.is_none() {
                 card = card.child("まだ会話がありません")
             }
-            for v in &list {
+            let runs = tool_runs(&list);
+            let mut run_end = 0;
+            let mut hide = false;
+            for (i, v) in list.iter().enumerate() {
+                if i >= run_end {
+                    hide = false;
+                    if runs[i] > 0 {
+                        run_end = i + runs[i];
+                        let toggle = w.use_keyed_state(
+                            SharedString::from(format!("tools:{}", v["id"])),
+                            cx,
+                            |_, _| false,
+                        );
+                        hide = !*toggle.read(cx);
+                        nodes = nodes.child(
+                            Button::new(SharedString::from(format!("tree-tools:{}", v["id"])))
+                                .row()
+                                .h(px(32.))
+                                .px(px(12.))
+                                .lead(if hide { "chevRight" } else { "chevDown" })
+                                .label(format!("作業記録　{} 件", runs[i]))
+                                .on_click(move |_, _, cx| {
+                                    toggle.update(cx, |on, cx| {
+                                        *on = !*on;
+                                        cx.notify();
+                                    })
+                                }),
+                        );
+                    }
+                }
+                if hide {
+                    continue;
+                }
                 let Some(id) = v["id"].as_str() else { continue };
                 let path = &branches[id];
                 let id = id.to_owned();
@@ -356,7 +413,10 @@ impl Desktop {
                                 .truncate()
                                 .text_color(if branch { p.ink } else { p.ink3 })
                                 .child(super::sheet_chat::preview(
-                                    v["preview"].as_str().unwrap_or("本文なし"),
+                                    v["preview"]
+                                        .as_str()
+                                        .filter(|s| !s.trim().is_empty())
+                                        .unwrap_or("テキストのない記録"),
                                 )),
                         )
                         .when_some(v["label"].as_str(), |b, l| b.child(p.tag(l.to_owned())))
@@ -522,6 +582,16 @@ mod tests {
 
     use super::{Rail, rails};
     use serde_json::json;
+    #[test]
+    fn tool_groups_preserve_labels_current_position_and_forks() {
+        let mut nodes: Vec<_> = (0..7)
+            .map(|i| json!({"id":i.to_string(),"parentId":(i-1).to_string(),"kind":"tool_result"}))
+            .collect();
+        nodes[2]["label"] = json!("bookmark");
+        nodes[3]["isCurrent"] = json!(true);
+        nodes[6]["parentId"] = json!("4");
+        assert_eq!(super::tool_runs(&nodes), [2, 1, 0, 0, 0, 0, 0]);
+    }
     #[test]
     fn indent_only_at_forks() {
         let nodes = vec![

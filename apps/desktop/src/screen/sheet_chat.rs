@@ -208,7 +208,7 @@ impl Desktop {
                 Some((
                     pi_title(v, &k.instance).to_owned(),
                     m.registration.name.clone(),
-                    tilde(v["cwd"].as_str().unwrap_or("")),
+                    v["cwd"].as_str().unwrap_or("").to_owned(),
                     v["working"] == true,
                 ))
             })
@@ -297,7 +297,7 @@ impl Desktop {
                                                     .truncate()
                                                     .id("confirm-path")
                                                     .tooltip(ui::tooltip(path.clone()))
-                                                    .child(path.clone()),
+                                                    .child(compact_path(path)),
                                             ),
                                     ),
                             )

@@ -621,6 +621,7 @@ struct Highlighted {
     text: SharedString,
     key: (Lang, bool),
     marks: Marks,
+    lines: usize,
 }
 /// 色づけの結果を、同じ中身の間は覚えておく（描くたびに走査しない）。
 fn highlighted(
@@ -629,11 +630,12 @@ fn highlighted(
     lang: Lang,
     w: &mut Window,
     cx: &mut App,
-) -> (SharedString, Marks) {
+) -> (SharedString, Marks, usize) {
     let p = Colors::of(cx);
     let cache = w.use_keyed_state(SharedString::from(format!("syntax:{id}")), cx, |_, _| {
         Highlighted {
             text: SharedString::default(),
+            lines: 0,
             key: (Lang::None, false),
             marks: Rc::new([]),
         }
@@ -641,13 +643,14 @@ fn highlighted(
     if cache.read(cx).text.as_ref() != code || cache.read(cx).key != (lang, p.dark) {
         let next = Highlighted {
             text: code.to_owned().into(),
+            lines: code.lines().count(),
             key: (lang, p.dark),
             marks: highlight(&p, code, lang, 0).into(),
         };
         cache.update(cx, |c, _| *c = next);
     }
     let c = cache.read(cx);
-    (c.text.clone(), c.marks.clone())
+    (c.text.clone(), c.marks.clone(), c.lines)
 }
 
 // ── Markdown のブロック ─────────────────────────────────
@@ -669,9 +672,42 @@ fn code_block(
     cx: &mut App,
 ) -> AnyElement {
     let p = Colors::of(cx);
-    let (shown, marks) = highlighted(id, text, language.map_or(Lang::None, lang), w, cx);
+    let (shown, marks, lines) = highlighted(id, text, language.map_or(Lang::None, lang), w, cx);
     let copied = shown.clone();
     let menu = shown.clone();
+    let disclosure = control.and_then(|c| c.disclosure.clone()).or_else(|| {
+        (lines > markdown::CODE_PREVIEW_LIMIT).then(|| {
+            w.use_keyed_state(
+                SharedString::from(format!("long-code:{id}")),
+                cx,
+                |_, cx| {
+                    (
+                        cx.focus_handle().tab_stop(true),
+                        Rc::<std::cell::Cell<bool>>::default(),
+                    )
+                },
+            )
+            .read(cx)
+            .clone()
+        })
+    });
+    let expanded = disclosure.as_ref().is_some_and(|(_, v)| v.get());
+    let (shown, marks) = if lines > markdown::CODE_PREVIEW_LIMIT && !expanded {
+        let end = shown
+            .match_indices('\n')
+            .nth(5)
+            .map_or(shown.len(), |(end, _)| end);
+        let (excerpt, marks, _) = highlighted(
+            &format!("preview:{id}"),
+            &shown[..end],
+            language.map_or(Lang::None, lang),
+            w,
+            cx,
+        );
+        (excerpt, marks)
+    } else {
+        (shown, marks)
+    };
     context::on_right_click(
         out_frame(&p)
             .child(
@@ -688,6 +724,24 @@ fn code_block(
                     .f(11.5, 18.)
                     .text_color(p.ink3)
                     .children(language.map(str::to_owned))
+                    .when_some(disclosure, |d, (focus, toggle)| {
+                        d.child(format!("{lines} 行")).child(
+                            Button::new(SharedString::from(format!("code-open:{id}")))
+                                .persistent_focus(focus)
+                                .debug_selector(|| "code-disclosure".into())
+                                .small()
+                                .link()
+                                .label(if expanded {
+                                    "折り畳む"
+                                } else {
+                                    "すべて表示"
+                                })
+                                .on_click(move |_, w, _| {
+                                    toggle.set(!toggle.get());
+                                    w.refresh();
+                                }),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(
                         Button::new(SharedString::from(format!("copy-code:{id}")))
@@ -709,13 +763,27 @@ fn code_block(
                     .when_some(control, |d, c| d.track_scroll(&c.scroll))
                     .flex()
                     .overflow_x_scroll()
+                    .when(expanded && lines > markdown::CODE_PREVIEW_LIMIT, |d| {
+                        d.max_h(px(300.)).overflow_y_scroll()
+                    })
                     .px(px(11.))
                     .py(px(9.))
                     .mono()
                     .f(12., 20.)
                     .text_color(p.ink)
                     .child(div().flex_none().child(pre(id, shown, marks, false, w, cx))),
-            ),
+            )
+            .when(lines > markdown::CODE_PREVIEW_LIMIT, |d| {
+                d.child(
+                    p.caption(if expanded {
+                        "縦・横にスクロールして確認できます"
+                    } else {
+                        "先頭 6 行 · 長い行は横にスクロールできます"
+                    })
+                    .px(px(11.))
+                    .py(px(4.)),
+                )
+            }),
         move |m| m.item(context::copy("コードをコピー", menu.to_string())),
     )
     .into_any_element()
@@ -821,7 +889,6 @@ pub(crate) fn block(
             }
             let data = cached.read(cx).clone();
             col.gap(px(4.))
-                .child(table(&id, &data, control.map(|c| &c.scroll), media, w, cx))
                 .when_some(viewer, |c, viewer| {
                     let viewer = viewer.clone();
                     let t = data.clone();
@@ -832,7 +899,14 @@ pub(crate) fn block(
                             .link()
                             .muted()
                             .lead("expand")
-                            .label("表を開く")
+                            .label(if t.table.rows.len() > 12 {
+                                format!(
+                                    "表を開く · 全 {} 行（先頭 4 行を表示）",
+                                    t.table.rows.len()
+                                )
+                            } else {
+                                "表を開く".to_owned()
+                            })
                             .debug_selector(|| "open-markdown-table".into())
                             .on_click(move |_, _, cx| {
                                 viewer.update(cx, |v, cx| {
@@ -842,6 +916,19 @@ pub(crate) fn block(
                             }),
                     )
                 })
+                .child(table(
+                    &id,
+                    &data,
+                    control.map(|c| &c.scroll),
+                    if viewer.is_some() && data.table.rows.len() > 12 {
+                        TableMode::Preview
+                    } else {
+                        TableMode::All
+                    },
+                    media,
+                    w,
+                    cx,
+                ))
                 .into_any_element()
         }
     }
@@ -878,10 +965,17 @@ impl TableData {
         }
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableMode {
+    All,
+    Preview,
+    Viewer,
+}
 pub(crate) fn table(
     id: &str,
     data: &TableData,
     offset: Option<&ScrollHandle>,
+    mode: TableMode,
     media: Option<(&Media, &Gallery)>,
     w: &mut Window,
     cx: &mut App,
@@ -916,74 +1010,105 @@ pub(crate) fn table(
         }
         heights.clone()
     });
+    let row_count = if mode == TableMode::Preview {
+        5
+    } else {
+        data.table.rows.len() + 1
+    };
     let grid_width: f32 = widths.iter().map(|n| *n as f32 + EXTRA).sum();
-    let scroll =
+    let render_row = move |id: &str,
+                           t: &pimate_markdown::Table,
+                           r: usize,
+                           widths: &[f64],
+                           media: Option<(&Media, &Gallery)>,
+                           w: &mut Window,
+                           cx: &mut App| {
+        let row = if r == 0 { &t.header } else { &t.rows[r - 1] };
         div()
             .flex()
-            .flex_col()
-            .min_w_0()
-            .id(SharedString::from(format!("table:{id}")))
-            .when_some(offset, |d, offset| d.track_scroll(offset))
-            .overflow_x_scroll()
-            .border_1()
-            .border_color(p.line)
-            .rounded(px(theme::R_ROW))
-            .child(div().flex_none().min_w(px(grid_width)).children(
-                heights.iter().enumerate().map(|(i, h)| {
-                    let t = data.table.clone();
-                    let id = id.to_owned();
-                    let media = media.map(|(m, g)| (m.clone(), g.clone()));
-                    let widths = widths.clone();
-                    let render = move |w: &mut Window, cx: &mut App| {
-                        let media = media.as_ref().map(|(m, g)| (m, g));
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .children((i * GROUP..((i + 1) * GROUP).min(t.rows.len() + 1)).map(
-                                |r| {
-                                    let row = if r == 0 { &t.header } else { &t.rows[r - 1] };
-                                    div()
-                                        .flex()
-                                        .map(|v| {
-                                            if r == 0 {
-                                                v.bg(p.raised)
-                                                    .rounded_t(px(theme::R_ROW - 1.))
-                                                    .f(12., 18.)
-                                                    .w6()
-                                                    .text_color(p.ink2)
-                                            } else {
-                                                v.f13()
-                                                    .text_color(p.ink)
-                                                    .border_t_1()
-                                                    .border_color(p.line)
-                                            }
-                                        })
-                                        .children(row.iter().enumerate().map(|(k, s)| {
-                                            div()
-                                                .flex_none()
-                                                .w(px(widths[k] as f32 + EXTRA))
-                                                .px(px(12.))
-                                                .py(px(7.))
-                                                .child(rich_line(
-                                                    &format!("{id}/{r}/{k}"),
-                                                    s,
-                                                    media,
-                                                    w,
-                                                    cx,
-                                                ))
-                                        }))
-                                },
-                            ))
-                            .into_any_element()
-                    };
-                    h.render(heights.len() > 1 && !data.linked[i], render)
-                }),
-            ))
-            .w_full();
+            .map(|v| {
+                if r == 0 {
+                    v.bg(p.raised)
+                        .rounded_t(px(theme::R_ROW - 1.))
+                        .f(12., 18.)
+                        .w6()
+                        .text_color(p.ink2)
+                } else {
+                    v.f13().text_color(p.ink).border_t_1().border_color(p.line)
+                }
+            })
+            .children(row.iter().enumerate().map(|(k, s)| {
+                div()
+                    .flex_none()
+                    .w(px(widths[k] as f32 + EXTRA))
+                    .px(px(12.))
+                    .py(px(7.))
+                    .child(rich_line(&format!("{id}/{r}/{k}"), s, media, w, cx))
+            }))
+    };
+    let scroll = div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .id(SharedString::from(format!("table:{id}")))
+        .when_some(offset, |d, offset| d.track_scroll(offset))
+        .overflow_x_scroll()
+        .border_1()
+        .border_color(p.line)
+        .rounded(px(theme::R_ROW))
+        .when(mode == TableMode::Viewer, |d| {
+            d.flex_1()
+                .min_h_0()
+                .child(div().flex_none().min_w(px(grid_width)).child(render_row(
+                    id,
+                    &data.table,
+                    0,
+                    &widths,
+                    media,
+                    w,
+                    cx,
+                )))
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("body:{id}")))
+                .flex_none()
+                .min_w(px(grid_width))
+                .when(mode == TableMode::Viewer, |d| {
+                    d.flex_1().min_h_0().overflow_y_scroll()
+                })
+                .children(
+                    heights
+                        .iter()
+                        .take(row_count.div_ceil(GROUP))
+                        .enumerate()
+                        .map(|(i, h)| {
+                            let t = data.table.clone();
+                            let id = id.to_owned();
+                            let media = media.map(|(m, g)| (m.clone(), g.clone()));
+                            let widths = widths.clone();
+                            let render = move |w: &mut Window, cx: &mut App| {
+                                let media = media.as_ref().map(|(m, g)| (m, g));
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .children(
+                                        ((i * GROUP).max(usize::from(mode == TableMode::Viewer))
+                                            ..((i + 1) * GROUP).min(row_count))
+                                            .map(|r| render_row(&id, &t, r, &widths, media, w, cx)),
+                                    )
+                                    .into_any_element()
+                            };
+                            h.render(heights.len() > 1 && !data.linked[i], render)
+                        }),
+                ),
+        )
+        .w_full();
     div()
         .w_full()
         .min_w_0()
+        .when(mode == TableMode::Viewer, |d| d.h_full().flex().flex_col())
         .child(scroll)
         .on_children_prepainted(move |bounds, _, cx| {
             if let Some(b) = bounds.first()

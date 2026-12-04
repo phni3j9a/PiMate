@@ -243,7 +243,7 @@ impl Desktop {
                 .into_iter()
                 .flatten()
                 .find(|p| p["id"] == flow["provider"])
-                .and_then(|p| p["member"].as_str())
+                .and_then(|p| p["vendor"].as_str())
                 .or_else(|| flow["provider"].as_str())
                 .unwrap_or("プロバイダー");
             let mut form = section(provider.to_owned(), p).child(match flow["status"].as_str() {
@@ -287,7 +287,12 @@ impl Desktop {
                     .is_none_or(|(a, b, _)| a != &fid || b != &pid)
                 {
                     let i = cx.new(|cx| InputState::new(w, cx).placeholder(label).masked(true));
-                    cx.observe(&i, |_, _, cx| cx.notify()).detach();
+                    cx.subscribe(&i, |_, _, event: &gpui_component::input::InputEvent, cx| {
+                        if matches!(event, gpui_component::input::InputEvent::Change) {
+                            cx.notify();
+                        }
+                    })
+                    .detach();
                     n.update(cx, |s, _| {
                         s.providers.prompt = Some((fid.clone(), pid.clone(), i))
                     });

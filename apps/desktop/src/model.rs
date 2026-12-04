@@ -422,6 +422,34 @@ mod tests {
         })
     }
     #[test]
+    fn duplicate_names_are_identifiable_until_the_other_pi_leaves() {
+        let mut r = Rows::default();
+        let row = serde_json::json!({"cwd":"/repo","startedAt":1});
+        r.apply(
+            (
+                1,
+                vec![
+                    group("instance", "one", row.clone()),
+                    group("instance", "two", row),
+                ],
+            ),
+            || unreachable!(),
+        );
+        assert!(r.pi_identity("one").is_some_and(|s| s.ends_with("one")));
+        assert_ne!(r.pi_identity("one"), r.pi_identity("two"));
+        r.apply(
+            (
+                2,
+                vec![Change::Remove {
+                    collection: "instance".into(),
+                    id: "two".into(),
+                }],
+            ),
+            || unreachable!(),
+        );
+        assert_eq!(r.pi_identity("one"), None);
+    }
+    #[test]
     fn external_move_blocks_only_at_destination_and_confirmation_is_for_one_move() {
         use serde_json::json;
         let mut r = Rows::default();
