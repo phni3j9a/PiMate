@@ -159,7 +159,7 @@ impl Desktop {
                 && self.machines[&key.host].rows.group("model").is_empty()
             {
                 let pg = page.clone();
-                cx.spawn(async move |_, _| {
+                cx.background_spawn(async move {
                     let _ = pg.sheet(state::SheetAction::Models).await;
                 })
                 .detach();

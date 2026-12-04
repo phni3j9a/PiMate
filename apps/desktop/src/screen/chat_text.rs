@@ -767,8 +767,10 @@ fn code_block(
                     .when_some(control, |d, c| d.track_scroll(&c.scroll))
                     .flex()
                     .overflow_x_scroll()
-                    .when(expanded && lines > markdown::CODE_PREVIEW_LIMIT, |d| {
-                        d.max_h(px(300.)).overflow_y_scroll()
+                    .map(|mut d| {
+                        // GPUI otherwise converts vertical wheel motion to horizontal scrolling.
+                        d.style().restrict_scroll_to_axis = Some(true);
+                        d
                     })
                     .px(px(11.))
                     .py(px(9.))
@@ -780,7 +782,7 @@ fn code_block(
             .when(lines > markdown::CODE_PREVIEW_LIMIT, |d| {
                 d.child(
                     p.caption(if expanded {
-                        "縦・横にスクロールして確認できます".to_owned()
+                        "長い行は横にスクロールできます".to_owned()
                     } else {
                         format!("先頭 {CODE_PREVIEW_LINES} 行 · 長い行は横にスクロールできます")
                     })

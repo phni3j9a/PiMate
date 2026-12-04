@@ -325,6 +325,11 @@ impl Desktop {
         })
         .detach();
     }
+    fn clear_pair_success(&mut self) {
+        if self.state.registration.pair_message == PAIRED {
+            self.state.registration.pair_message.clear();
+        }
+    }
     fn paste(&mut self, cx: &mut Context<Self>) {
         self.confirmation = None;
         self.state.registration.pair_message.clear();
@@ -398,9 +403,7 @@ impl Desktop {
             self.selected = Some((h, i));
             self.sidebar_open = false;
             // 「登録しました」は次の操作まで。登録できなかった理由は、会話を開いても残す。
-            if self.state.registration.pair_message == PAIRED {
-                self.state.registration.pair_message.clear();
-            }
+            self.clear_pair_success();
             self.notice.clear();
             cx.notify()
         }
@@ -526,6 +529,12 @@ fn draws_own_titlebar(desktop: &str, wayland: bool) -> bool {
             .split(':')
             .any(|name| name.eq_ignore_ascii_case("gnome"))
 }
+fn restore_size(
+    initial: Size<Pixels>,
+    displays: impl Iterator<Item = Size<Pixels>>,
+) -> Size<Pixels> {
+    displays.fold(initial, |s, display| s.min(&display.map(|v| v * 0.78)))
+}
 fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("pimate-desktop {}", env!("CARGO_PKG_VERSION"));
@@ -552,15 +561,8 @@ fn main() {
             let initial = size(px(1440.), px(900.));
             // Mutter positions restored windows itself. Leave room for its borders, panel and offset.
             let bounds = if own_titlebar {
-                let display = cx
-                    .displays()
-                    .iter()
-                    .fold(initial, |s, d| s.min(&d.bounds().size));
-                WindowBounds::Maximized(Bounds::centered(
-                    None,
-                    initial.min(&display.map(|v| v * 0.78)),
-                    cx,
-                ))
+                let restore = restore_size(initial, cx.displays().iter().map(|d| d.bounds().size));
+                WindowBounds::Maximized(Bounds::centered(None, restore, cx))
             } else {
                 WindowBounds::Windowed(Bounds::centered(None, initial, cx))
             };
@@ -607,6 +609,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{committed_input_matches, sync_composition};
+    #[test]
+    fn restore_size_only_shrinks_for_displays_that_need_it() {
+        use gpui::{px, size};
+        let initial = size(px(1440.), px(900.));
+        let large = size(px(2560.), px(1440.));
+        let small = size(px(1280.), px(800.));
+        assert_eq!(super::restore_size(initial, [large].into_iter()), initial);
+        assert_eq!(
+            super::restore_size(initial, [large, small].into_iter()),
+            small.map(|v| v * 0.78)
+        );
+    }
     #[test]
     #[cfg(target_os = "linux")]
     fn only_gnome_on_wayland_draws_its_own_titlebar() {

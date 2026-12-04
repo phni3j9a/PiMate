@@ -502,6 +502,22 @@ fn virtual_code_and_table_keep_controls_and_offsets(cx: &mut gpui::TestAppContex
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     assert!(expanded.get());
+    w.run_until_parked();
+    assert!(controls[0].scroll.bounds().size.height > px(800.));
+    scroll.set_offset(Default::default());
+    reader.update(w, |_, cx| cx.notify());
+    w.run_until_parked();
+    w.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(px(50.), px(90.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-720.))),
+        ..Default::default()
+    });
+    w.run_until_parked();
+    assert!(scroll.offset().y <= px(-720.));
+    assert_eq!(controls[0].scroll.offset(), gpui::point(px(-24.), px(0.)));
+    scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().height));
+    reader.update(w, |_, cx| cx.notify());
+    w.run_until_parked();
     for c in &controls {
         w.update(|w, _| w.focus_next());
         w.run_until_parked();

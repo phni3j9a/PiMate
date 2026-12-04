@@ -699,7 +699,12 @@ impl Desktop {
     fn registration_notice(&self, p: &Colors, cx: &Context<Self>) -> Option<Div> {
         let r = &self.state.registration;
         let message = r.message();
-        if (message.is_empty() || message == PAIRED)
+        let pair_form = self.navigation.as_ref().is_some_and(|n| {
+            let n = n.read(cx);
+            n.route == Route::SetupPc
+                || (n.route == Route::Settings && n.section == settings::Section::Add)
+        });
+        if (message.is_empty() || (message == PAIRED && !pair_form))
             && !self.pairing
             && r.error.is_none()
             && !r.save_unknown

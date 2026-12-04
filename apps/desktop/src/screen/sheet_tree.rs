@@ -364,6 +364,7 @@ impl Desktop {
                                 .px(px(12.))
                                 .lead(if hide { "chevRight" } else { "chevDown" })
                                 .label(format!("作業記録　{} 件", runs[i]))
+                                .debug_selector(|| format!("tools-{i}"))
                                 .on_click(move |_, _, cx| {
                                     toggle.update(cx, |on, cx| {
                                         *on = !*on;
@@ -373,10 +374,13 @@ impl Desktop {
                         );
                     }
                 }
+                let Some(id) = v["id"].as_str() else { continue };
                 if hide {
+                    if selected.read(cx).as_deref() == Some(id) {
+                        selected.update(cx, |s, _| *s = None);
+                    }
                     continue;
                 }
-                let Some(id) = v["id"].as_str() else { continue };
                 let path = &branches[id];
                 let id = id.to_owned();
                 let sel = selected.clone();
@@ -390,6 +394,7 @@ impl Desktop {
                         .px(px(8.))
                         .gap(px(8.))
                         .selected(selected.read(cx).as_ref() == Some(&id))
+                        .debug_selector(|| format!("tree-node-{id}"))
                         .when(!path.is_empty(), |b| {
                             b.child(
                                 div()
@@ -561,6 +566,7 @@ impl Desktop {
                     move || A::Move(id.clone(), on),
                     cx,
                 )
+                .debug_selector(|| "tree-move".into())
                 .primary(),
             );
         (card, foot)
@@ -591,6 +597,55 @@ mod tests {
         nodes[3]["isCurrent"] = json!(true);
         nodes[6]["parentId"] = json!("4");
         assert_eq!(super::tool_runs(&nodes), [2, 1, 0, 0, 0, 0, 0]);
+    }
+    #[gpui::test]
+    fn closing_a_tool_run_only_clears_selection_inside_it(cx: &mut gpui::TestAppContext) {
+        use pimate_core::{Change, Item};
+        let (app, w, _socket) = super::super::tests::open_chat(cx);
+        app.update(w, |d, cx| {
+            let rows = &mut d.machines.values_mut().next().unwrap().rows;
+            let nodes = [
+                ("a", "user", ""),
+                ("b", "tool_result", "a"),
+                ("c", "assistant", "b"),
+            ];
+            let mut changes: Vec<_> = nodes
+                .into_iter()
+                .enumerate()
+                .map(|(i, (id, kind, parent))| {
+                    Change::Upsert(Item {
+                        collection: "node".into(),
+                        id: id.into(),
+                        position: i as u64,
+                        json: json!({"id":id, "kind":kind, "parentId":parent, "preview":id})
+                            .to_string(),
+                    })
+                })
+                .collect();
+            changes.push(Change::Upsert(Item {
+                collection: "view".into(),
+                id: "status".into(),
+                position: 0,
+                json: json!("idle").to_string(),
+            }));
+            rows.apply((2, changes), || panic!());
+            d.open_sheet(crate::state::SheetPage::Tree).unwrap();
+            cx.notify();
+        });
+        w.run_until_parked();
+        let click = |w: &mut gpui::VisualTestContext, id| {
+            let pos = w.debug_bounds(id).unwrap().center();
+            w.simulate_click(pos, Default::default());
+            w.run_until_parked();
+        };
+        for id in ["tools-1", "tree-node-b", "tools-1", "tree-move"] {
+            click(w, id);
+        }
+        assert!(!w.update(gpui_component::WindowExt::has_active_dialog));
+        for id in ["tree-node-a", "tools-1", "tools-1", "tree-move"] {
+            click(w, id);
+        }
+        assert!(w.update(gpui_component::WindowExt::has_active_dialog));
     }
     #[test]
     fn indent_only_at_forks() {
