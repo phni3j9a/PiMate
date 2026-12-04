@@ -73,7 +73,11 @@ fn attention_details(row: &mut Value, snapshot: &Value) {
     row.as_object_mut().unwrap().remove("failureSummary");
     row.as_object_mut().unwrap().remove("pcOnlyPrompt");
     if let Some(prompt) = snapshot.get("pcPrompt") {
-        row["pcOnlyPrompt"] = json!(prompt.is_object());
+        // An answerable question (even an untitled one) outranks a PC-only dialog.
+        let answerable = snapshot["pendingUI"]
+            .as_array()
+            .is_some_and(|q| !q.is_empty());
+        row["pcOnlyPrompt"] = json!(prompt.is_object() && !answerable);
     }
     if let Some(text) = snapshot["failureSummary"]
         .as_str()
@@ -221,6 +225,11 @@ mod tests {
         assert_eq!(row, json!({"pcOnlyPrompt":true}));
         attention_details(&mut row, &Value::Null);
         assert_eq!(row, json!({}));
+        attention_details(
+            &mut row,
+            &json!({"pcPrompt":{"title":"private"},"pendingUI":[{"requestId":"q","kind":"confirm","title":""}]}),
+        );
+        assert_eq!(row, json!({"pcOnlyPrompt":false}));
     }
     #[tokio::test]
     async fn cleanup_only_valid_stale_entries() -> Result<()> {
