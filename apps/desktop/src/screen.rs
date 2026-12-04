@@ -2645,8 +2645,6 @@ mod key_tests {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
         let (rt, mut wire, server) = attach_active(&app, w, "question-keys");
-        let pos = w.debug_bounds("choice-0-0-false").unwrap().center();
-        w.simulate_click(pos, Default::default());
         press(w, "3 up down 2");
         assert!(w.debug_bounds("choice-0-1-true").is_some());
         w.simulate_keystrokes("secondary-enter secondary-enter");

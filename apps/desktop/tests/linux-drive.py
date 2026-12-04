@@ -262,10 +262,11 @@ with new_clipboard_offer():
     seat.NotifyKeyboardKeysym(0xffe3, False)
 after = subprocess.check_output(['wl-paste','--no-newline'],text=True,timeout=2)
 assert after == copied, f'selection lost at interrupted message_end: {after!r}, not {copied!r}'
-empty_editor = snap('empty-editor')
 editor = (x+700, y+660)
 click(*editor)
 if mode == 'hotplug':
+    # Compare the same focused composer (its v2 border changes when clicked).
+    empty_editor = snap('empty-editor')
     # Really losing the keyboard must cancel the marked 'か', not carry it into the next draft.
     key(0xff26)
     for char in 'ka':

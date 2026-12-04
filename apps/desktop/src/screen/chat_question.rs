@@ -7,6 +7,7 @@ pub(super) struct Form {
     selected: Vec<Vec<String>>,
     cursor: Vec<Option<usize>>,
     busy: bool,
+    focused_once: bool,
     shown: Arc<Value>,
     life: std::sync::Weak<()>,
 }
@@ -35,6 +36,7 @@ impl Form {
             selected: vec![vec![]; count],
             cursor: vec![None; count],
             busy: false,
+            focused_once: false,
             life: Arc::downgrade(life),
             shown: Arc::new(q.clone()),
         }
@@ -160,6 +162,16 @@ impl Desktop {
                         })
                         .read(cx)
                         .clone();
+                    // Select a choice with the keyboard immediately, but never steal an overlay's focus.
+                    if i == 0
+                        && !form.read(cx).focused_once
+                        && !self.composing
+                        && !self.overlay_open(w, cx)
+                        && self.chat_keys.is_some()
+                    {
+                        form.update(cx, |f, _| f.focused_once = true);
+                        w.focus(&focus);
+                    }
                     let field = form.read(cx).values[i].clone();
                     let selected = &form.read(cx).selected[i];
                     let text = field.read(cx).value();
@@ -208,9 +220,9 @@ impl Desktop {
                     let by_key = choose_at.clone();
                     let f = form.clone();
                     let count = names.len();
-                    let mut options = div()
+                    let mut options = p
+                        .focus_ring(div().rounded(px(theme::R_ROW)).track_focus(&focus), vec![])
                         .debug_selector(move || format!("question-options-{i}"))
-                        .track_focus(&focus)
                         .capture_key_down(cx.listener(move |app, e: &KeyDownEvent, w, cx| {
                             if e.keystroke.modifiers != Modifiers::none() || app.overlay_open(w, cx)
                             {

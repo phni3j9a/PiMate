@@ -10,30 +10,98 @@ impl Desktop {
         ) {
             return None;
         }
-        let count = m
+        // Offline, there is no current session. Group only this Pi's unconfirmed sends and label
+        // their original destination; restoring or re-sending waits for a live Page.
+        let drafts = m
             .rows
             .group("draft")
             .iter()
-            .filter(|(_, d)| d["instanceId"] == *pi && d["status"] == "unconfirmed")
-            .count();
+            .filter(|(_, d)| d["instanceId"] == *pi && d["status"] == "unconfirmed");
+        let count = drafts.clone().count();
         let detail = if count == 0 {
             "接続が戻るまで送信できません。下書きは保持しています。".into()
         } else {
-            format!("{count} 件の送信が未確認です。履歴を確認してください。自動では再送しません。")
+            format!("{count} 件の送信が未確認です。自動では再送しません。")
         };
-        Some(ui::column(
-            conversation::slip(p, Some(State::Wait))
-                .mx_4()
-                .my_2()
-                .flex_wrap()
-                .child(p.pixel(State::Wait))
-                .child(
-                    div()
-                        .w6()
-                        .child(format!("{} に再接続中", m.registration.name)),
-                )
-                .child(detail),
-        ))
+        let conn = m.conn.clone();
+        let banner = div()
+            .w_full()
+            .min_h(px(36.))
+            .px(px(12.))
+            .py(px(4.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .bg(p.wait_soft)
+            .border_b_1()
+            .border_color(p.wait_line)
+            .f12()
+            .text_color(p.wait_ink)
+            .child(icon("offline", 14., p.wait_ink))
+            .child(
+                div()
+                    .w6()
+                    .child(format!("{} につなぎ直しています", m.registration.name)),
+            )
+            .child(detail)
+            .child(div().flex_1())
+            .child(
+                Button::new("retry-chat")
+                    .small()
+                    .label("今すぐつなぎ直す")
+                    .on_click(move |_, _, _| conn.retry_now()),
+            );
+        Some(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(banner)
+                .when(count > 0, |d| {
+                    d.child(
+                        div()
+                            .id("offline-sends")
+                            .overflow_y_scroll()
+                            .child(ui::column(
+                                div()
+                                    .mx_4()
+                                    .py_3()
+                                    .flex()
+                                    .flex_col()
+                                    .items_end()
+                                    .gap(px(8.))
+                                    .children(drafts.map(|(_, draft)| {
+                                        let text = draft["params"]["text"]
+                                            .as_str()
+                                            .filter(|s| !s.is_empty())
+                                            .unwrap_or("添付画像");
+                                        let dest =
+                                            draft["sessionId"].as_str().unwrap_or("新規セッション");
+                                        div()
+                                            .max_w(relative(0.76))
+                                            .child(
+                                                div()
+                                                    .rounded(px(theme::R_COMPOSER))
+                                                    .rounded_br(px(3.))
+                                                    .border_1()
+                                                    .border_color(p.wait_line)
+                                                    .px(px(12.))
+                                                    .py(px(7.))
+                                                    .prose()
+                                                    .text_color(p.ink2)
+                                                    .child(text.to_owned()),
+                                            )
+                                            .child(
+                                                p.caption(format!("届いたか未確認 · {dest}"))
+                                                    .text_color(p.wait_ink),
+                                            )
+                                    })),
+                            )),
+                    )
+                }),
+        )
     }
 
     pub(super) fn chat_area(
@@ -113,7 +181,12 @@ impl Desktop {
             if shutdown {
                 self.confirm_shutdown(&page, w, cx)
             } else {
-                if let Some((viewer, _)) = viewer.take() {
+                for viewer in self
+                    .media_keys
+                    .take()
+                    .into_iter()
+                    .chain(viewer.take().map(|(v, _)| v))
+                {
                     viewer.update(cx, |v, cx| {
                         *v = Default::default();
                         cx.notify();
@@ -139,11 +212,17 @@ impl Desktop {
         let info = rows.get("instance", &key.instance);
         let running = rows.get("view", "status") == "running";
         let can_stop = rows.can_stop();
-        let blocked = !rows.group("question").is_empty() || !rows.get("view", "pcPrompt").is_null();
-        let status = if blocked {
+        let pc = rows.get("view", "pcPrompt");
+        let blocked = !rows.group("question").is_empty() || !pc.is_null();
+        let failed = info["failureText"].as_str().is_some_and(|e| !e.is_empty());
+        let status = if !pc.is_null() {
+            "PC で操作待ち"
+        } else if blocked {
             "入力待ち"
         } else if running {
             "作業中"
+        } else if failed {
+            "失敗"
         } else {
             "待機"
         };
@@ -198,6 +277,8 @@ impl Desktop {
             State::Wait
         } else if running {
             State::Run
+        } else if failed {
+            State::Fail
         } else {
             State::Idle
         };
@@ -279,9 +360,20 @@ impl Desktop {
                 .children(ui::window_controls(p, w).filter(|_| shown.is_none())),
         );
         main = main.children(self.notices(p, cx));
+        main = main.child(self.conversation(&key, p, media, inspector.clone(), w, cx));
+        // 会話の下の部品も、会話と同じ列にそろえる。
+        let outer = main;
+        let mut main = div().flex().flex_col().min_w_0();
         if let Some(rev) = movement {
             let shown = key.clone();
-            main = main.child(ui::column(
+            let change = rows.get("notice", "sessionChanged");
+            let via = match change["reason"].as_str() {
+                Some("resume") => "/resume",
+                Some("new") => "/new",
+                Some("fork") => "/fork",
+                _ => "",
+            };
+            main = main.child(
                 div()
                     .mx_4()
                     .my(px(4.))
@@ -295,7 +387,13 @@ impl Desktop {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child("別のセッションに移りました。前の下書きは保持しています。")
+                    .child(p.pixel(State::Wait))
+                    .child(div().w6().child("送信先が変わりました"))
+                    .when(!via.is_empty(), |d| d.child(p.tag(via)))
+                    .child(div().min_w_0().flex_1().child(format!(
+                        "前の下書きは保持しています。送信先: {}",
+                        named.unwrap_or(&key.instance)
+                    )))
                     .child(
                         Button::new("confirm-move")
                             .small()
@@ -311,12 +409,8 @@ impl Desktop {
                                 }
                             })),
                     ),
-            ));
+            );
         }
-        main = main.child(self.conversation(&key, p, media, inspector.clone(), w, cx));
-        // 会話の下の部品も、会話と同じ列にそろえる。
-        let outer = main;
-        let mut main = div().flex().flex_col().min_w_0();
         let pending_scroll = w
             .use_keyed_state(
                 SharedString::from(format!("pending-scroll:{key:?}")),
@@ -360,6 +454,8 @@ impl Desktop {
                 if d["status"] == "unconfirmed"
                     && !self.composing
                     && !self.sending
+                    && !self.state.attachments.busy()
+                    && self.state.attachments.images(&key).is_empty()
                     && self.drafts.get(&key).is_none_or(String::is_empty)
                 {
                     let pg = page.clone();
@@ -391,40 +487,28 @@ impl Desktop {
             main = main.child(self.question_card(&page, &id, form, p, w, cx));
         }
         main = main.children(self.agent_summary(rows, &inspector));
-        let pc = rows.get("view", "pcPrompt");
         if !pc.is_null() {
-            main = main.child(
-                p.card()
-                    .mx_4()
-                    .my_2()
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(p.pixel(State::Wait))
-                            .child(
-                                div()
-                                    .f13()
-                                    .w6()
-                                    .text_color(p.wait_ink)
-                                    .child("PC のターミナルで操作が必要です"),
-                            ),
-                    )
-                    .child(
-                        p.caption(
-                            pc["title"]
-                                .as_str()
-                                .unwrap_or("Pi を起動した PC で続けてください。")
-                                .to_owned(),
-                        ),
-                    )
-                    .children(copy_attach(rows)),
-            );
+            let terminal = div()
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.wait_soft)
+                .rounded(px(theme::R_ROW))
+                .child(icon("terminal", 16., p.wait_ink));
+            let title = div()
+                .child(div().f14().w6().child("PC のターミナルで操作が必要です"))
+                .children(
+                    pc["title"]
+                        .as_str()
+                        .map(|t| p.caption(format!("Extension「{t}」の画面"))),
+                );
+            let command = copy_attach(rows).map(|copy| div().flex().flex_col().gap(px(6.))
+                .child(copy.mono()).child(p.caption("PC のターミナルで実行すると同じ Pi の画面が開きます。Ctrl+\\ で切り離しても Pi は動き続けます。")));
+            main = main.child(p.card().mx_4().my_2().p_4().flex().flex_col().gap(px(10.))
+                .child(div().flex().items_center().gap(px(10.)).child(terminal).child(title))
+                .child(div().f13().text_color(p.ink2).child("この画面はアプリからは操作できません。PC で操作が終わるまで、Pi はこのまま待ちます。"))
+                .children(command));
         }
         if let Some(r) = rows
             .receipts
@@ -501,7 +585,6 @@ impl Desktop {
                     div()
                         .id("chat-composer")
                         .relative()
-                        .group("chat-composer")
                         .children(suggestions.map(|s| {
                             div()
                                 .absolute()
@@ -729,15 +812,14 @@ impl Desktop {
                                         })),
                                 ),
                         )
-                        .when(!locked, |b| {
+                        .when(!locked && cx.has_active_drag(), |b| {
                             b.child(
                                 div()
                                     .absolute()
                                     .inset_0()
                                     .invisible()
-                                    .group_drag_over::<ExternalPaths>("chat-composer", |s| {
-                                        s.visible()
-                                    })
+                                    .cursor_default()
+                                    .drag_over::<ExternalPaths>(|s, _, _, _| s.visible())
                                     .flex()
                                     .flex_col()
                                     .items_center()

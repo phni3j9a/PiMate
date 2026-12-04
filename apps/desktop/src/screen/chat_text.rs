@@ -312,6 +312,7 @@ fn selectable(
     let drag = state.clone();
     let up = state.clone();
     let keyboard_links = links.clone();
+    let copy_chips = chips.clone();
     div()
         .id(SharedString::from(id.to_owned()))
         .track_focus(&focus.tab_stop(!links.is_empty()))
@@ -384,7 +385,17 @@ fn selectable(
                     let r = state.read(cx).range(&text);
                     if !r.is_empty() {
                         // 札の余白は表示のためのもので、元の文にはない。
-                        let copied = text[r].replace(PAD, "");
+                        let mut copied = String::new();
+                        let mut at = r.start;
+                        for pad in copy_chips
+                            .iter()
+                            .flat_map(|c| [c.start, c.end - PAD.len_utf8()])
+                            .filter(|i| r.contains(i))
+                        {
+                            copied.push_str(&text[at..pad]);
+                            at = pad + PAD.len_utf8();
+                        }
+                        copied.push_str(&text[at..r.end]);
                         cx.write_to_clipboard(ClipboardItem::new_string(copied));
                         cx.stop_propagation();
                     }
@@ -512,32 +523,41 @@ fn rich_line(
     if !spans.iter().any(|s| matches!(s, Inline::Image(_))) {
         return line(&format!("{id}:0"), spans, w, cx);
     }
-    let mut col = div().flex().flex_col().items_start().gap(px(8.));
-    let mut start = 0;
-    for (j, s) in spans.iter().enumerate() {
-        if let Inline::Image(i) = s {
-            if j > start {
-                col = col.child(line(&format!("{id}:{start}"), &spans[start..j], w, cx));
+    let mut col = div().w_full().flex().flex_col().gap(px(8.));
+    let mut i = 0;
+    while i < spans.len() {
+        let start = i;
+        if !matches!(spans[i], Inline::Image(_)) {
+            while i < spans.len() && !matches!(spans[i], Inline::Image(_)) {
+                i += 1;
             }
-            start = j + 1;
-            col = col.child(
-                if let Some(link) = g.http_link(i.index, format!("link:{id}:{j}")) {
+            col = col.child(line(&format!("{id}:{start}"), &spans[start..i], w, cx));
+            continue;
+        }
+        let mut tiles = div().flex().flex_wrap().items_end().gap(px(6.));
+        while let Some(Inline::Image(image)) = spans.get(i) {
+            tiles = tiles.child(
+                if let Some(link) = g.http_link(image.index, format!("link:{id}:{i}")) {
                     link.into_any_element()
                 } else {
                     m.tile(
-                        &format!("md:{id}:{j}:{:p}", i.src.as_ptr()),
+                        &format!("md:{id}:{i}:{:p}", image.src.as_ptr()),
                         g.clone(),
-                        i.index,
+                        image.index,
                         chat_media::TILE_ANSWER,
                         w,
                         cx,
                     )
                 },
             );
+            i += 1;
+            if matches!(spans.get(i),Some(Inline::Text{text,..}) if text.trim().is_empty())
+                && matches!(spans.get(i + 1), Some(Inline::Image(_)))
+            {
+                i += 1;
+            }
         }
-    }
-    if start < spans.len() {
-        col = col.child(line(&format!("{id}:{start}"), &spans[start..], w, cx))
+        col = col.child(tiles);
     }
     col.into_any_element()
 }
@@ -1179,7 +1199,6 @@ fn diff_view(p: &Colors, patch: &str, lang: Lang, limit: usize) -> DiffView {
     let mut emphasis: Vec<(Range<usize>, Hsla)> = Vec::new();
     // 削除の並びのあとに追加の並びが続くとき、同じ順番の行を組にして語を比べる。
     let mut removed: Vec<Range<usize>> = Vec::new();
-    let mut paired = 0;
     'hunks: for (n, hunk) in parsed.hunks.iter().enumerate() {
         if n > 0 {
             let start = text.len();
@@ -1195,6 +1214,7 @@ fn diff_view(p: &Colors, patch: &str, lang: Lang, limit: usize) -> DiffView {
             rows.push(DiffRow::Hunk);
         }
         removed.clear();
+        let mut paired = 0;
         for l in &hunk.lines {
             if rows.len() >= limit {
                 break 'hunks;
@@ -1538,7 +1558,7 @@ mod tests {
         struct Text;
         impl Render for Text {
             fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                let doc = pimate_markdown::parse("a `b` c", false);
+                let doc = pimate_markdown::parse("a `b` c\u{2004}d", false);
                 let Content::Paragraph(spans) = &doc.blocks[0].content else {
                     panic!()
                 };
@@ -1558,7 +1578,7 @@ mod tests {
         });
         assert_eq!(
             cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
-            Some("a b c")
+            Some("a b c\u{2004}d")
         );
     }
 }
