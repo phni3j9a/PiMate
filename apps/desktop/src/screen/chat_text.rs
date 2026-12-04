@@ -99,8 +99,8 @@ struct RichText {
     marks: Marks,
     chips: Vec<Range<usize>>,
     selected: Range<usize>,
-    /// 末尾の縦線。`Some(false)` は点滅の消えている間。
-    caret: Option<bool>,
+    /// 見えている間だけ点滅する出力末尾の縦線。
+    caret: Option<Entity<ui::SpinnerClock>>,
     inner: Option<StyledText>,
     p: Colors,
 }
@@ -112,7 +112,7 @@ impl IntoElement for RichText {
 }
 impl Element for RichText {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<Hitbox>;
     fn id(&self) -> Option<ElementId> {
         None
     }
@@ -193,10 +193,18 @@ impl Element for RichText {
         _: &mut (),
         w: &mut Window,
         cx: &mut App,
-    ) {
-        if let Some(inner) = &mut self.inner {
-            inner.prepaint(None, None, bounds, &mut (), w, cx)
-        }
+    ) -> Self::PrepaintState {
+        let inner = self.inner.as_mut()?;
+        inner.prepaint(None, None, bounds, &mut (), w, cx);
+        self.caret.as_ref()?;
+        let layout = inner.layout();
+        let end = layout.position_for_index(self.text.len())?;
+        let h = px(13.);
+        let rect = Bounds::new(
+            end + point(px(6.), (layout.line_height() - h) / 2.),
+            size(px(2.), h),
+        );
+        Some(w.insert_hitbox(rect, HitboxBehavior::Normal))
     }
     fn paint(
         &mut self,
@@ -204,7 +212,7 @@ impl Element for RichText {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
-        _: &mut (),
+        caret_hitbox: &mut Self::PrepaintState,
         w: &mut Window,
         cx: &mut App,
     ) {
@@ -232,20 +240,13 @@ impl Element for RichText {
             }
         }
         inner.paint(None, None, bounds, &mut (), &mut (), w, cx);
-        if self.caret == Some(true)
-            && let Some(end) = layout.position_for_index(self.text.len())
-        {
-            let height = px(13.);
-            w.paint_quad(
-                fill(
-                    Bounds::new(
-                        end + point(px(6.), (line - height) / 2.),
-                        size(px(2.), height),
-                    ),
-                    self.p.accent,
-                )
-                .corner_radii(px(1.)),
-            );
+        if let Some((clock, hit)) = self.caret.as_ref().zip(caret_hitbox.as_ref()) {
+            if hit.allows_animation(w) {
+                clock.update(cx, |c, cx| c.schedule(500, cx));
+            }
+            if clock.read(cx).phase.is_multiple_of(2) {
+                w.paint_quad(fill(hit.bounds, self.p.accent).corner_radii(px(1.)));
+            }
         }
     }
 }
@@ -283,7 +284,7 @@ fn selectable(
     marks: Marks,
     chips: Vec<Range<usize>>,
     links: Vec<(Range<usize>, String)>,
-    caret: Option<bool>,
+    live: bool,
     w: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -408,7 +409,11 @@ fn selectable(
             marks,
             chips,
             selected,
-            caret,
+            caret: live.then(|| {
+                w.use_keyed_state(SharedString::from(format!("caret:{id}")), cx, |_, _| {
+                    ui::SpinnerClock::default()
+                })
+            }),
             inner: Some(styled),
             p,
         })
@@ -420,19 +425,19 @@ pub(super) fn pre(
     id: &str,
     text: SharedString,
     marks: Marks,
-    caret: Option<bool>,
+    live: bool,
     w: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     div()
         .whitespace_nowrap()
-        .child(selectable(id, text, marks, vec![], vec![], caret, w, cx))
+        .child(selectable(id, text, marks, vec![], vec![], live, w, cx))
         .into_any_element()
 }
 
 /// 飾りのない文（考えた内容・失敗の理由）。折り返し、選択してコピーできる。
 pub(super) fn plain(id: &str, text: SharedString, w: &mut Window, cx: &mut App) -> AnyElement {
-    selectable(id, text, [].into(), vec![], vec![], None, w, cx)
+    selectable(id, text, [].into(), vec![], vec![], false, w, cx)
 }
 fn line(id: &str, spans: &[Inline], w: &mut Window, cx: &mut App) -> AnyElement {
     let p = Colors::of(cx);
@@ -511,7 +516,7 @@ fn line(id: &str, spans: &[Inline], w: &mut Window, cx: &mut App) -> AnyElement 
             links.push((start..text.len(), url.to_string()));
         }
     }
-    selectable(id, text.into(), marks.into(), chips, links, None, w, cx)
+    selectable(id, text.into(), marks.into(), chips, links, false, w, cx)
 }
 
 fn rich_line(
@@ -663,6 +668,7 @@ pub(super) fn out_frame(p: &Colors) -> Div {
 }
 fn code_block(
     id: &str,
+    control: Option<&markdown::BlockControl>,
     text: &str,
     language: Option<&str>,
     w: &mut Window,
@@ -691,6 +697,7 @@ fn code_block(
                     .child(div().flex_1())
                     .child(
                         Button::new(SharedString::from(format!("copy-code:{id}")))
+                            .when_some(control, |b, c| b.persistent_focus(c.focus.clone()))
                             .ghost()
                             .h(px(24.))
                             .px(px(6.))
@@ -705,6 +712,7 @@ fn code_block(
             .child(
                 div()
                     .id(SharedString::from(format!("code-scroll:{id}")))
+                    .when_some(control, |d, c| d.track_scroll(&c.scroll))
                     .flex()
                     .overflow_x_scroll()
                     .px(px(11.))
@@ -712,7 +720,7 @@ fn code_block(
                     .mono()
                     .f(12., 20.)
                     .text_color(p.ink)
-                    .child(div().flex_none().child(pre(id, shown, marks, None, w, cx))),
+                    .child(div().flex_none().child(pre(id, shown, marks, false, w, cx))),
             ),
         move |m| m.item(context::copy("コードをコピー", menu.to_string())),
     )
@@ -721,6 +729,7 @@ fn code_block(
 pub(crate) fn block(
     parent: &str,
     b: &Block,
+    control: Option<&markdown::BlockControl>,
     viewer: Option<&Entity<Viewer>>,
     media: Option<(&Media, &Gallery)>,
     w: &mut Window,
@@ -742,18 +751,28 @@ pub(crate) fn block(
             .child(rich_line(&id, spans, media, w, cx))
             .into_any_element(),
         Content::Rule => div().h(px(1.)).my(px(4.)).bg(p.line).into_any_element(),
-        Content::Code { text, language } => code_block(&id, text, language.as_deref(), w, cx),
+        Content::Code { text, language } => {
+            code_block(&id, control, text, language.as_deref(), w, cx)
+        }
         Content::Quote(children) => col
             .gap(px(6.))
             .pl(px(12.))
             .border_l_2()
             .border_color(p.line_strong)
             .text_color(p.ink2)
-            .children(children.iter().map(|c| block(&id, c, viewer, media, w, cx)))
+            .children(
+                children
+                    .iter()
+                    .map(|c| block(&id, c, None, viewer, media, w, cx)),
+            )
             .into_any_element(),
         Content::Item { children, .. } => col
             .gap(px(2.))
-            .children(children.iter().map(|c| block(&id, c, viewer, media, w, cx)))
+            .children(
+                children
+                    .iter()
+                    .map(|c| block(&id, c, None, viewer, media, w, cx)),
+            )
             .into_any_element(),
         Content::List { start, items } => col
             .gap(px(2.))
@@ -793,7 +812,7 @@ pub(crate) fn block(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(block(&id, c, viewer, media, w, cx)),
+                            .child(block(&id, c, None, viewer, media, w, cx)),
                     )
             }))
             .into_any_element(),
@@ -808,13 +827,14 @@ pub(crate) fn block(
             }
             let data = cached.read(cx).clone();
             col.gap(px(4.))
-                .child(table(&id, &data, media, w, cx))
+                .child(table(&id, &data, control.map(|c| &c.scroll), media, w, cx))
                 .when_some(viewer, |c, viewer| {
                     let viewer = viewer.clone();
                     let t = data.clone();
                     let g = media.map(|(_, g)| g.clone());
                     c.child(
                         Button::new(SharedString::from(format!("expand:{id}")))
+                            .when_some(control, |b, c| b.persistent_focus(c.focus.clone()))
                             .link()
                             .muted()
                             .lead("expand")
@@ -867,6 +887,7 @@ impl TableData {
 pub(crate) fn table(
     id: &str,
     data: &TableData,
+    offset: Option<&ScrollHandle>,
     media: Option<(&Media, &Gallery)>,
     w: &mut Window,
     cx: &mut App,
@@ -908,6 +929,7 @@ pub(crate) fn table(
             .flex_col()
             .min_w_0()
             .id(SharedString::from(format!("table:{id}")))
+            .when_some(offset, |d, offset| d.track_scroll(offset))
             .overflow_x_scroll()
             .border_1()
             .border_color(p.line)
@@ -1201,7 +1223,7 @@ pub(super) fn diff(
                     div()
                         .flex_none()
                         .pr(px(12.))
-                        .child(pre(id, text, marks, None, w, cx)),
+                        .child(pre(id, text, marks, false, w, cx)),
                 ),
         )
         .into_any_element();
@@ -1524,5 +1546,82 @@ mod tests {
             cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
             Some("a b c\u{2004}d")
         );
+    }
+    #[gpui::test]
+    fn output_caret_ticks_only_when_end_is_uncovered(cx: &mut gpui::TestAppContext) {
+        struct Output {
+            clock: Option<Entity<ui::SpinnerClock>>,
+            scroll: ScrollHandle,
+            cover: Option<Hsla>,
+        }
+        impl Render for Output {
+            fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.clock = Some(w.use_keyed_state(
+                    SharedString::from("caret:probe"),
+                    cx,
+                    |_, _| ui::SpinnerClock::default(),
+                ));
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("viewport")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(pre(
+                                "probe",
+                                ("line\n".repeat(50) + "tail").into(),
+                                [].into(),
+                                true,
+                                w,
+                                cx,
+                            )),
+                    )
+                    .when_some(self.cover, |d, color| {
+                        d.child(div().absolute().inset_0().occlude().bg(color))
+                    })
+            }
+        }
+        cx.update(gpui_component::init);
+        let (root, w) = cx.add_window_view(|_, _| Output {
+            clock: None,
+            scroll: ScrollHandle::new(),
+            cover: None,
+        });
+        w.simulate_resize(size(px(200.), px(100.)));
+        w.run_until_parked();
+        let tick = |w: &mut gpui::VisualTestContext| {
+            w.executor()
+                .advance_clock(std::time::Duration::from_millis(500));
+            w.run_until_parked();
+            root.read_with(w, |r, cx| r.clock.as_ref().unwrap().read(cx).phase)
+        };
+        let initial = tick(w);
+        assert_eq!(tick(w), initial);
+        root.update(w, |r, cx| {
+            r.scroll.scroll_to_bottom();
+            cx.notify();
+        });
+        w.run_until_parked();
+        assert_ne!(
+            tick(w),
+            initial,
+            "the heading is not needed to drive the caret"
+        );
+        root.update(w, |r, cx| {
+            r.cover = Some(gpui::white());
+            cx.notify();
+        });
+        w.run_until_parked();
+        let hidden = tick(w);
+        assert_eq!(tick(w), hidden);
+        root.update(w, |r, cx| {
+            r.cover = Some(gpui::transparent_black());
+            cx.notify();
+        });
+        w.run_until_parked();
+        assert_ne!(tick(w), hidden, "a transparent event blocker is not opaque");
     }
 }

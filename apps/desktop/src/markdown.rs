@@ -4,7 +4,9 @@ use crate::markdown_chunks::{GROUP, Measurement};
 use crate::screen::chat_media::{Gallery, Media, Viewer};
 use crate::screen::chat_text::block;
 pub(crate) use crate::screen::chat_text::table;
-use gpui::{AnyElement, App, Context, Entity, Task, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, ScrollHandle, Task, Window, div, prelude::*, px,
+};
 use pimate_markdown::{Block, Content, Inline};
 use std::rc::Rc;
 
@@ -20,14 +22,16 @@ pub(crate) fn linked(spans: &[Inline]) -> bool {
         Inline::Image(_) => true,
     })
 }
-fn has_link(block: &Block) -> bool {
+fn needs_full_mount(block: &Block) -> bool {
     match &block.content {
         Content::Paragraph(spans) | Content::Heading { spans, .. } => linked(spans),
         Content::List { items, .. }
         | Content::Item {
             children: items, ..
         }
-        | Content::Quote(items) => items.iter().any(has_link),
+        | Content::Quote(items) => items.iter().any(|b| {
+            matches!(b.content, Content::Code { .. } | Content::Table(_)) || needs_full_mount(b)
+        }),
         Content::Table(t) => std::iter::once(&t.header)
             .chain(&t.rows)
             .flatten()
@@ -35,25 +39,55 @@ fn has_link(block: &Block) -> bool {
         _ => false,
     }
 }
+/// Focus and horizontal position belong to the block, not to a mounted frame.
+#[derive(Clone)]
+pub(crate) struct BlockControl {
+    pub focus: FocusHandle,
+    pub scroll: ScrollHandle,
+}
 struct Group {
     blocks: Rc<[Block]>,
     measure: Measurement,
-    linked: bool,
+    pinned: bool,
 }
 #[derive(Default)]
 struct Cached {
+    consumer: Option<gpui::EntityId>,
     latest: Arc<str>,
     published: Arc<str>,
     groups: Vec<Group>,
+    controls: Rc<HashMap<u64, BlockControl>>,
     images: Arc<[pimate_markdown::Image]>,
     files: bool,
     pending: Option<Task<()>>,
 }
 impl Cached {
-    fn publish(&mut self, source: Arc<str>, doc: pimate_markdown::Document) {
+    fn publish(&mut self, source: Arc<str>, doc: pimate_markdown::Document, cx: &App) {
+        self.controls = Rc::new(
+            doc.blocks
+                .iter()
+                .filter(|b| matches!(b.content, Content::Code { .. } | Content::Table(_)))
+                .map(|b| {
+                    (
+                        b.id,
+                        self.controls
+                            .get(&b.id)
+                            .cloned()
+                            .unwrap_or_else(|| BlockControl {
+                                focus: cx.focus_handle().tab_stop(true),
+                                scroll: ScrollHandle::new(),
+                            }),
+                    )
+                })
+                .collect(),
+        );
         self.published = source;
         self.images = doc.images.into();
-        let mut blocks = doc.blocks.into_iter().map(|b| (has_link(&b), b)).peekable();
+        let mut blocks = doc
+            .blocks
+            .into_iter()
+            .map(|b| (needs_full_mount(&b), b))
+            .peekable();
         let mut i = 0;
         while let Some((linked, first)) = blocks.next() {
             // Linked paragraphs keep their tab stops even outside the viewport. Don't mount
@@ -65,7 +99,7 @@ impl Cached {
             let group = |blocks: Vec<Block>| Group {
                 blocks: blocks.into(),
                 measure: Measurement::default(),
-                linked,
+                pinned: linked,
             };
             if let Some(slot) = self.groups.get_mut(i) {
                 if *slot.blocks != next {
@@ -101,9 +135,11 @@ fn sample(cache: &mut Cached, cx: &mut Context<Cached>, streaming: bool) {
             })
             .await;
         let _ = this.update(cx, |c, cx| {
-            c.publish(source, doc);
+            c.publish(source, doc, cx);
             c.pending = None;
-            cx.notify();
+            if let Some(view) = c.consumer {
+                App::notify(cx, view);
+            }
         });
     }));
 }
@@ -172,12 +208,9 @@ impl Messages {
             *seen = true;
             doc.clone()
         } else {
-            let doc = self.take_offscreen(&id).unwrap_or_else(|| {
-                let doc = cx.new(|_| Cached::default());
-                let view = w.current_view();
-                cx.observe(&doc, move |_, cx| cx.notify(view)).detach();
-                doc
-            });
+            let doc = self
+                .take_offscreen(&id)
+                .unwrap_or_else(|| cx.new(|_| Cached::default()));
             self.mounted.insert(id, (true, doc.clone()));
             doc
         };
@@ -185,6 +218,8 @@ impl Messages {
         let col = div().flex().flex_col().gap(px(10.)).min_w_0();
         let namespace = cache.entity_id().as_u64().to_string();
         cache.update(cx, |c, cx| {
+            // A sheet may unmount the Transcript without discarding its document cache.
+            c.consumer = Some(w.current_view());
             let files = media.is_some_and(|(m, _)| m.files);
             if files != c.files {
                 c.files = files;
@@ -197,7 +232,7 @@ impl Messages {
             if !streaming && c.published.is_empty() && !text.is_empty() {
                 // The history list needs the real tail height on its very first layout.
                 c.pending = None;
-                c.publish(c.latest.clone(), pimate_markdown::parse(text, files));
+                c.publish(c.latest.clone(), pimate_markdown::parse(text, files), cx);
             } else {
                 sample(c, cx, streaming);
             }
@@ -208,6 +243,12 @@ impl Messages {
                 let viewer = viewer.cloned();
                 let media = gallery.as_ref().map(|(m, g)| ((*m).clone(), g.clone()));
                 let namespace = namespace.clone();
+                let controls = c.controls.clone();
+                let stops = blocks
+                    .iter()
+                    .filter(|b| matches!(b.content, Content::Code { .. }) || viewer.is_some())
+                    .filter_map(|b| controls.get(&b.id).map(|s| s.focus.clone()))
+                    .collect();
                 let render = move |w: &mut Window, cx: &mut App| {
                     div()
                         .w_full()
@@ -218,6 +259,7 @@ impl Messages {
                             block(
                                 &namespace,
                                 b,
+                                controls.get(&b.id),
                                 viewer.as_ref(),
                                 media.as_ref().map(|(m, g)| (m, g)),
                                 w,
@@ -228,7 +270,7 @@ impl Messages {
                 };
                 group
                     .measure
-                    .render(c.groups.len() > 1 && !group.linked, render)
+                    .with_stops(c.groups.len() > 1 && !group.pinned, stops, render)
             }))
             .into_any_element()
         })
@@ -357,4 +399,127 @@ fn offscreen_links_remain_in_tab_order_between_measured_chunks(cx: &mut gpui::Te
             Some(expected)
         );
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn virtual_code_and_table_keep_controls_and_offsets(cx: &mut gpui::TestAppContext) {
+    struct Reader {
+        docs: Messages,
+        source: String,
+        viewer: Entity<Viewer>,
+        scroll: gpui::ScrollHandle,
+    }
+    impl Render for Reader {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("viewport")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(self.docs.render(
+                    "doc".into(),
+                    &self.source,
+                    false,
+                    DocumentControls::TablesOnly(&self.viewer),
+                    w,
+                    cx,
+                ))
+        }
+    }
+    cx.update(gpui_component::init);
+    let (reader, w) = cx.add_window_view(|_, cx| Reader {
+        docs: Default::default(),
+        source: format!(
+            "```\n{}\n```\n\n| a | b | c | d |\n|---|---|---|---|\n| abc | abc | abc | abc |\n\n{}",
+            "abcdef".repeat(40),
+            "paragraph\n\n".repeat(120)
+        ),
+        viewer: cx.new(|_| Viewer::default()),
+        scroll: gpui::ScrollHandle::new(),
+    });
+    w.simulate_resize(gpui::size(px(120.), px(240.)));
+    w.run_until_parked();
+    let (controls, scroll) = reader.read_with(w, |r, cx| {
+        let c = r.docs.mounted["doc"].1.read(cx);
+        let mut pairs = c.controls.iter().collect::<Vec<_>>();
+        pairs.sort_by_key(|(id, _)| **id);
+        (
+            pairs
+                .into_iter()
+                .map(|(_, v)| v.clone())
+                .collect::<Vec<_>>(),
+            r.scroll.clone(),
+        )
+    });
+    assert_eq!(controls.len(), 2);
+    for c in &controls {
+        assert!(c.scroll.max_offset().width >= px(24.));
+        c.scroll.set_offset(gpui::point(px(-24.), px(0.)));
+    }
+    scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().height));
+    reader.update(w, |_, cx| cx.notify());
+    w.run_until_parked();
+    assert!(scroll.offset().y < px(-500.));
+    // The table was not laid out at its new, negative Y position.
+    assert!(controls[1].scroll.bounds().top() >= px(0.));
+    for c in &controls {
+        w.update(|w, _| w.focus_next());
+        w.run_until_parked();
+        assert!(w.update(|w, _| c.focus.is_focused(w)));
+        assert_eq!(c.scroll.offset().x, px(-24.));
+    }
+    assert!(controls[1].scroll.bounds().bottom() < px(0.));
+    w.simulate_keystrokes("enter");
+    w.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    reader.read_with(w, |r, cx| assert!(r.viewer.read(cx).table.is_some()));
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn published_stream_invalidates_remounted_reader(cx: &mut gpui::TestAppContext) {
+    struct Reader {
+        docs: Entity<Messages>,
+        source: &'static str,
+        painted: String,
+    }
+    impl Render for Reader {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.docs.update(cx, |docs, cx| {
+                let body = docs.view("stream".into(), self.source, true, None, w, cx);
+                self.painted = docs.mounted["stream"].1.read(cx).published.to_string();
+                body
+            })
+        }
+    }
+    struct Host(Entity<Reader>);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::AnyView::from(self.0.clone()).cached(gpui::StyleRefinement::default().size_full())
+        }
+    }
+    cx.update(gpui_component::init);
+    let (host, w) = cx.add_window_view(|_, cx| {
+        let docs = cx.new(|_| Messages::default());
+        Host(cx.new(|_| Reader {
+            docs,
+            source: "old",
+            painted: String::new(),
+        }))
+    });
+    host.update(w, |h, cx| {
+        let docs = h.0.read(cx).docs.clone();
+        h.0 = cx.new(|_| Reader {
+            docs,
+            source: "old + final",
+            painted: String::new(),
+        });
+        cx.notify();
+    });
+    w.run_until_parked();
+    w.executor().advance_clock(Duration::from_millis(125));
+    w.run_until_parked();
+    host.read_with(w, |h, cx| assert_eq!(h.0.read(cx).painted, "old + final"));
 }

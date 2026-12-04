@@ -533,9 +533,30 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
+    opaque: bool,
 }
 
 impl Hitbox {
+    /// During paint, should an animation inside this hitbox run? Respect clipping and
+    /// suspend motion under a later opaque blocking panel.
+    pub fn allows_animation(&self, window: &Window) -> bool {
+        let visible = self.bounds.intersect(&self.content_mask.bounds);
+        !visible.is_empty()
+            && !window
+                .next_frame
+                .hitboxes
+                .iter()
+                .rev()
+                .take_while(|b| b.id != self.id)
+                .any(|b| {
+                    b.opaque
+                        && b.bounds
+                            .intersect(&b.content_mask.bounds)
+                            .intersect(&visible)
+                            == visible
+                })
+    }
+
     /// Checks if the hitbox is currently hovered. Except when handling `ScrollWheelEvent`, this is
     /// typically what you want when determining whether to handle mouse events or paint hover
     /// styles.
@@ -2806,6 +2827,13 @@ impl Window {
         }
     }
 
+    /// Retain a virtualized control's place in keyboard navigation during paint.
+    /// Its owner must mount the actual control when the handle gains focus.
+    pub fn register_tab_stop(&mut self, handle: &FocusHandle) {
+        self.invalidator.debug_assert_paint();
+        self.next_frame.tab_stops.insert(handle);
+    }
+
     /// Executes the given closure within the context of a tab group.
     #[inline]
     pub fn with_tab_group<R>(&mut self, index: Option<isize>, f: impl FnOnce(&mut Self) -> R) -> R {
@@ -3374,6 +3402,15 @@ impl Window {
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
+        self.insert_panel_hitbox(bounds, behavior, false)
+    }
+
+    pub(crate) fn insert_panel_hitbox(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        behavior: HitboxBehavior,
+        opaque: bool,
+    ) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
         let content_mask = self.content_mask();
@@ -3384,6 +3421,7 @@ impl Window {
             bounds,
             content_mask,
             behavior,
+            opaque,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox

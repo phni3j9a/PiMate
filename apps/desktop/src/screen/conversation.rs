@@ -845,7 +845,7 @@ fn tool_row(
                             shown.to_owned().into(),
                             [].into(),
                             // 実行中の出力は、末尾に入力位置の縦線を出す（1 秒の半分ずつ点滅）。
-                            live.then(|| chrono::Utc::now().timestamp_millis() % 1000 < 500),
+                            live,
                             w,
                             cx,
                         ))),

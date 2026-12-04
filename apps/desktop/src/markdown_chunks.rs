@@ -21,10 +21,15 @@ struct Metrics {
 // Build the actual elements in the same element-ID namespace on both paths. Selection
 // and keyboard focus belong to those elements, not to a disposable layout pass.
 #[derive(IntoElement)]
-struct Chunk<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static>(Measurement, F, bool);
+struct Chunk<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static>(
+    Measurement,
+    F,
+    bool,
+    Vec<FocusHandle>,
+);
 impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Chunk<F> {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self(Measurement(measure), render, cull) = self;
+        let Self(Measurement(measure), render, cull, stops) = self;
         let font = w.text_style().font_size.to_pixels(w.rem_size());
         let prev = measure
             .size
@@ -40,9 +45,11 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
                 })
                 .into_any_element();
         };
+        let retained = stops.clone();
         canvas(
             move |bounds, w, cx| {
                 if !bounds.intersects(&w.content_mask().bounds)
+                    && !retained.iter().any(|f| f.is_focused(w))
                     && previous.width == bounds.size.width
                     && !measure
                         .focused
@@ -65,9 +72,13 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
                 *measure.focused.borrow_mut() = child.prepaint_at(bounds.origin, w, cx);
                 Some(child)
             },
-            |_, child, w, cx| {
+            move |_, child, w, cx| {
                 if let Some(mut child) = child {
                     child.paint(w, cx)
+                } else {
+                    for f in &stops {
+                        w.register_tab_stop(f);
+                    }
                 }
             },
         )
@@ -82,7 +93,15 @@ impl Measurement {
         cull: bool,
         render: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> AnyElement {
-        Chunk(self.clone(), render, cull).into_any_element()
+        self.with_stops(cull, Vec::new(), render)
+    }
+    pub(crate) fn with_stops(
+        &self,
+        cull: bool,
+        stops: Vec<FocusHandle>,
+        render: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> AnyElement {
+        Chunk(self.clone(), render, cull, stops).into_any_element()
     }
 }
 

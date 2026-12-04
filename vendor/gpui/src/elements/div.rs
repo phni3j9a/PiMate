@@ -1696,7 +1696,21 @@ impl Interactivity {
                         style.overflow_mask(bounds, window.rem_size()),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+                                let opaque = self.hitbox_behavior == HitboxBehavior::BlockMouse
+                                    && style.opacity.unwrap_or(1.) == 1.
+                                    && style
+                                        .background
+                                        .as_ref()
+                                        .and_then(|f| f.color())
+                                        .is_some_and(|b| {
+                                            b.tag == crate::color::BackgroundTag::Solid
+                                                && b.solid.is_opaque()
+                                        });
+                                Some(window.insert_panel_hitbox(
+                                    bounds,
+                                    self.hitbox_behavior,
+                                    opaque,
+                                ))
                             } else {
                                 None
                             };

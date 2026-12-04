@@ -39,9 +39,9 @@ pub(super) enum State {
 struct Spinner;
 
 #[derive(Default)]
-struct SpinnerClock {
+pub(super) struct SpinnerClock {
     tick: Option<Task<()>>,
-    phase: u8,
+    pub(super) phase: u8,
 }
 impl RenderOnce for Spinner {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -56,12 +56,11 @@ impl Render for SpinnerClock {
         let color = Colors::of(cx).run;
         let clock = cx.entity();
         canvas(
-            |_, _, _| (),
-            move |bounds, _, w, cx| {
-                if !bounds.intersects(&w.content_mask().bounds) {
-                    return;
+            |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, w, cx| {
+                if hitbox.allows_animation(w) {
+                    clock.update(cx, |clock, cx| clock.schedule(250, cx));
                 }
-                clock.update(cx, |clock, cx| clock.schedule(cx));
                 for (i, (x, y)) in [(0., 0.), (6., 0.), (6., 6.), (0., 6.)]
                     .into_iter()
                     .enumerate()
@@ -81,13 +80,13 @@ impl Render for SpinnerClock {
     }
 }
 impl SpinnerClock {
-    fn schedule(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule(&mut self, ms: u64, cx: &mut Context<Self>) {
         if self.tick.is_some() {
             return;
         }
-        self.tick = Some(cx.spawn(async |this, cx| {
+        self.tick = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(250))
+                .timer(std::time::Duration::from_millis(ms))
                 .await;
             let _ = this.update(cx, |clock, cx| {
                 clock.tick = None;
@@ -698,6 +697,7 @@ pub(crate) struct Button {
     on_click: Option<Click>,
     tab_stop: bool,
     show_focus: bool,
+    focus: Option<FocusHandle>,
 }
 type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 #[allow(dead_code)] // 種類の一部は段階2以降の画面で使う（見本は --gallery）。
@@ -723,6 +723,7 @@ impl Button {
             on_click: None,
             tab_stop: true,
             show_focus: false,
+            focus: None,
         }
     }
     /// アイコンだけのボタン（28px）。意味が分かるよう `.tooltip()` を必ず付ける。
@@ -811,6 +812,10 @@ impl Button {
         self.disabled = disabled;
         self
     }
+    pub(super) fn persistent_focus(mut self, f: FocusHandle) -> Self {
+        self.focus = Some(f);
+        self
+    }
     /// false にすると Tab で止まらない（入力欄の横の送信など）。
     pub(super) fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
@@ -848,10 +853,11 @@ impl InteractiveElement for Button {
 impl RenderOnce for Button {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = Colors::of(cx);
-        let focus = w
-            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let focus = self.focus.unwrap_or_else(|| {
+            w.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
         let (kind, on, off) = (self.kind, self.selected, self.disabled);
         let clear = gpui::transparent_black();
         let hover = p.hover(self.on_base);
@@ -1245,8 +1251,8 @@ mod clock_tests {
     fn spinner_schedules_only_one_tick_per_visible_paint(cx: &mut gpui::TestAppContext) {
         let clock = cx.new(|_| SpinnerClock::default());
         clock.update(cx, |clock, cx| {
-            clock.schedule(cx);
-            clock.schedule(cx);
+            clock.schedule(250, cx);
+            clock.schedule(250, cx);
         });
         cx.run_until_parked();
         cx.executor()

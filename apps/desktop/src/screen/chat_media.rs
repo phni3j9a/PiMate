@@ -575,7 +575,14 @@ impl Viewer {
                             .size_full()
                             .overflow_y_scroll()
                             .p(px(16.))
-                            .child(markdown::table("full", &t, media.zip(g.as_ref()), w, cx)),
+                            .child(markdown::table(
+                                "full",
+                                &t,
+                                None,
+                                media.zip(g.as_ref()),
+                                w,
+                                cx,
+                            )),
                     ),
                 )
                 .into_any_element(),
