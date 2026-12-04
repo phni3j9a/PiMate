@@ -52,10 +52,14 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
             move |bounds, w, cx| {
                 let clip = w.content_mask().bounds;
                 let width_changed = measure.clip_width.get() != clip.size.width;
-                if !width_changed
+                if width_changed {
+                    // Re-measure intrinsically next frame, not at the old bubble width.
+                    measure.size.set(None);
+                    w.defer(cx, |w, _| w.refresh());
+                }
+                if (width_changed || previous.width == bounds.size.width)
                     && !bounds.intersects(&clip)
                     && !retained.iter().any(|f| f.is_focused(w))
-                    && previous.width == bounds.size.width
                     && !measure
                         .focused
                         .borrow()
@@ -70,9 +74,8 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
                     w,
                     cx,
                 );
-                if width_changed || actual != previous {
-                    // Re-measure intrinsic content when the pane changes size, not at the old bubble width.
-                    measure.size.set((!width_changed).then_some(actual));
+                if !width_changed && actual != previous {
+                    measure.size.set(Some(actual));
                     w.defer(cx, |w, _| w.refresh());
                 }
                 *measure.focused.borrow_mut() = child.prepaint_at(bounds.origin, w, cx);
@@ -121,7 +124,7 @@ fn steady_frames_only_build_visible_chunks(cx: &mut gpui::TestAppContext) {
     use gpui::{Context, ScrollHandle, point, px};
     struct Document {
         chunks: Vec<Measurement>,
-        built: Rc<Cell<usize>>,
+        built: Rc<RefCell<Vec<usize>>>,
         scroll: ScrollHandle,
     }
     impl Render for Document {
@@ -131,10 +134,10 @@ fn steady_frames_only_build_visible_chunks(cx: &mut gpui::TestAppContext) {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
-                .children(self.chunks.iter().map(|chunk| {
+                .children(self.chunks.iter().enumerate().map(|(i, chunk)| {
                     let built = self.built.clone();
                     chunk.render(true, move |_, _| {
-                        built.set(built.get() + 1);
+                        built.borrow_mut().push(i);
                         div().h(px(80.)).w_full().into_any_element()
                     })
                 }))
@@ -152,16 +155,27 @@ fn steady_frames_only_build_visible_chunks(cx: &mut gpui::TestAppContext) {
     w.run_until_parked();
     doc.update(w, |doc, cx| {
         doc.scroll.set_offset(point(px(0.), px(-7600.)));
-        doc.built.set(0);
+        doc.built.borrow_mut().clear();
         cx.notify();
     });
     w.run_until_parked();
     doc.read_with(w, |doc, _| {
         assert!(doc.scroll.offset().y <= px(-7500.));
         assert!(
-            (5..=7).contains(&doc.built.get()),
+            (5..=7).contains(&doc.built.borrow().len()),
             "built {}",
-            doc.built.get()
+            doc.built.borrow().len()
         );
+    });
+    doc.read_with(w, |doc, _| doc.built.borrow_mut().clear());
+    w.simulate_resize(size(px(320.), px(400.)));
+    w.run_until_parked();
+    doc.read_with(w, |doc, _| {
+        assert_eq!(
+            doc.built.borrow().iter().filter(|&&i| i == 0).count(),
+            1,
+            "the offscreen first chunk should only be built at the new intrinsic measurement"
+        );
+        assert_eq!(doc.chunks[0].0.size.get().unwrap().width, px(320.));
     });
 }
