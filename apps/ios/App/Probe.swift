@@ -70,6 +70,11 @@ extension Dictionary where Key == String, Value == Any {
     func str(_ key: String) -> String { self[key] as? String ?? "" }
     func obj(_ key: String) -> Object { self[key] as? Object ?? [:] }
     func list(_ key: String) -> [Object] { self[key] as? [Object] ?? [] }
+    var piStateLabel: String {
+        if !str("failureText").isEmpty { return "失敗" }
+        if self["pcOnlyPrompt"] as? Bool == true { return "PC で操作待ち" }
+        return str("section") == "waiting" ? "入力待ち" : "待機"
+    }
     var piTitle: String {
         let name = obj("session").str("name")
         return name.isEmpty ? (str("cwd") as NSString).lastPathComponent : name

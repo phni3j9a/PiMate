@@ -6,6 +6,15 @@ import uniffi.pimate_ffi.*
 
 class RowsTest {
     @Test
+    fun idleParentWithPcPromptDoesNotAskForAChildOrPhoneAnswer() {
+        val pi = org.json.JSONObject("""{"section":"waiting","status":"idle","pcOnlyPrompt":true}""")
+        assertEquals("PC で操作待ち", pi.attentionLabel())
+        pi.remove("pcOnlyPrompt")
+        pi.put("subagents", org.json.JSONObject("""{"waiting":1}"""))
+        assertEquals("サブエージェントの確認が必要です", pi.attentionLabel())
+    }
+
+    @Test
     fun selectedSnapshotIsNewerThanQueuedNotifications() {
         val hosts = HostRows(mutableMapOf())
         val question = Item("question", "answered", 0u, "{}")

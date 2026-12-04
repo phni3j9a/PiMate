@@ -329,12 +329,7 @@ internal fun FirstPage(
                         InstanceRow(
                             o,
                             false,
-                            when {
-                                o.has("failureText") -> "失敗: ${o.str("failureText")}"
-                                o.str("status") == "waiting_input" -> "入力待ち: Pi が回答を待っています"
-                                o.str("section") == "waiting" -> "サブエージェントの確認が必要です"
-                                else -> null
-                            },
+                            o.attentionLabel(),
                             ago(o.optLong("updatedAt"), System.currentTimeMillis()),
                             inset = 0.dp,
                         ) {

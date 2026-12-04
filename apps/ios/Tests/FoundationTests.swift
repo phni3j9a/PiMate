@@ -3,6 +3,12 @@ import UIKit
 @testable import PiMate
 
 final class FoundationTests: XCTestCase {
+    func testPcOnlyPromptIsNotAnAnswerableQuestion() {
+        var row: Object = ["section": "waiting", "status": "idle", "pcOnlyPrompt": true]
+        XCTAssertEqual(row.piStateLabel, "PC で操作待ち")
+        row["pcOnlyPrompt"] = nil
+        XCTAssertEqual(row.piStateLabel, "入力待ち")
+    }
     func testAtomicStoreAndConditionalRevocation() throws {
         let service = "dev.pimate.tests.\(UUID())", store = KeychainStore(service: service)
         var h = Host(id: "h", name: "first", address: "a", deviceId: "old", needsPairing: false)
