@@ -7,6 +7,7 @@ mod chat_review;
 pub(crate) mod chat_text;
 pub(crate) mod context;
 mod conversation;
+mod diff_view;
 mod first_step;
 mod github;
 mod inspector;
@@ -2431,6 +2432,146 @@ mod key_tests {
             let n = github.read(cx);
             assert!(n.page.as_ref().unwrap().visible(d));
             assert!(n.github.viewer.as_ref().unwrap().read(cx).table.is_none());
+        });
+    }
+    #[gpui::test]
+    fn agents_reselect_only_when_the_run_or_child_disappears(cx: &mut gpui::TestAppContext) {
+        use pimate_core::{Change, Item};
+        let (app, w, _) = tests::open_chat(cx);
+        let ins = app.read_with(w, |d, _| d.chat_keys.as_ref().unwrap().1.clone());
+        ins.update(w, |s, cx| {
+            s.tab = Some(super::Tab::Agents);
+            cx.notify()
+        });
+        let run = |id: &str, child: &str, open: bool| {
+            Change::Upsert(Item {
+                collection: "run".into(),
+                id: id.into(),
+                position: 0,
+                json: serde_json::json!({"open":open,"children":[{"id":child}]}).to_string(),
+            })
+        };
+        let remove = Change::Remove {
+            collection: "run".into(),
+            id: "standalone".into(),
+        };
+        for (rev, batch, expected) in [
+            (2, vec![run("standalone", "a", true)], ("standalone", "a")),
+            (
+                3,
+                vec![run("standalone", "a", false), run("workflow", "b", true)],
+                ("standalone", "a"),
+            ),
+            (4, vec![remove], ("workflow", "b")),
+            (5, vec![run("workflow", "c", true)], ("workflow", "c")),
+        ] {
+            if rev == 4 {
+                ins.update(w, |s, _| s.run = Some("standalone".into()));
+            }
+            app.update(w, |d, cx| {
+                d.machines
+                    .get_mut("fixture")
+                    .unwrap()
+                    .rows
+                    .apply((rev, batch), || unreachable!());
+                cx.notify()
+            });
+            w.run_until_parked();
+            ins.read_with(w, |s, _| {
+                let selected = s.child.as_ref().unwrap();
+                assert_eq!((selected.run.as_str(), selected.child.as_str()), expected);
+                assert!(s.run.is_none());
+            });
+        }
+    }
+    #[gpui::test]
+    fn diff_menu_quotes_the_rendered_model_and_scope_switch_disarms_old_review(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::Focusable;
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
+        let (page, ins) = app.read_with(w, |d, _| d.chat_keys.as_ref().unwrap().clone());
+        let show = |w: &mut gpui::VisualTestContext, path: &str| {
+            let mut review = page.review(None).unwrap();
+            review.files = vec![state::review::ChangedFile {
+                path: path.into(),
+                pieces: vec![state::review::Piece {
+                    call: "write".into(),
+                    created: true,
+                    patch: Some(format!("@@ -0,0 +1 @@\n+{path}")),
+                    content: None,
+                    omitted: None,
+                }],
+            }];
+            ins.update(w, |i, cx| {
+                i.tab = Some(super::Tab::Review);
+                i.review = Some(std::sync::Arc::new(review));
+                cx.notify()
+            });
+        };
+        w.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        app.update(w, |d, cx| {
+            d.keyboard_focus = true;
+            cx.notify()
+        });
+        show(w, "old.rs");
+        wait(w, "review-files");
+        assert!(w.debug_bounds("review-key-hint").is_none());
+        let b = w.debug_bounds("review-files").unwrap();
+        let row = b.origin + gpui::point(gpui::px(120.), gpui::px(44.));
+        w.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+        assert!(app.read_with(w, |d, _| d.context_menu.is_some()));
+        show(w, "new.rs");
+        w.run_until_parked();
+        press(w, "down enter");
+        let draft = app.read_with(w, |d, cx| {
+            d.input.as_ref().unwrap().1.read(cx).value().to_string()
+        });
+        assert!(
+            draft.contains("old.rs:1\n> +old.rs") && !draft.contains("new.rs"),
+            "{draft}"
+        );
+        w.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+        show(w, "next.rs");
+        w.run_until_parked();
+        press(w, "up enter"); // コピーもメニューを開いた時の行から作る。
+        assert_eq!(
+            w.update(|_, cx| cx.read_from_clipboard().and_then(|i| i.text()))
+                .as_deref(),
+            Some("new.rs")
+        );
+        for _ in 0..60 {
+            if w.debug_bounds("review-key-hint").is_some() {
+                break;
+            }
+            w.update(|w, _| w.focus_next());
+            w.run_until_parked();
+        }
+        assert!(w.debug_bounds("review-key-hint").is_some());
+        press(w, "down enter");
+        assert!(w.update(|w, cx| {
+            app.read(cx)
+                .input
+                .as_ref()
+                .unwrap()
+                .1
+                .focus_handle(cx)
+                .is_focused(w)
+        }));
+        assert!(app.read_with(w, |d, cx| {
+            d.input
+                .as_ref()
+                .unwrap()
+                .1
+                .read(cx)
+                .value()
+                .contains("next.rs:1")
+        }));
+        ins.update(w, |s, cx| {
+            s.load(page.clone(), None, true, cx);
+            assert!(s.review.is_none(), "範囲切替直後の参照は使えない");
         });
     }
     #[gpui::test]

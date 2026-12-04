@@ -43,6 +43,30 @@ const issue = (kind) => ({
 // Additional iOS regressions; keep the existing Android fixture responses unchanged.
 const tablePR = (number) => ({ ...issue("pr"), number, title: number === 56 ? "チェック未提供" : "空のチェック一覧" });
 const tableCases = process.env.PIMATE_DEMO_GITHUB_TABLES === "1";
+// Opt-in desktop right pane (docs/design/desktop `GitHub`): three PRs, twelve issues and a detail.
+const inspector = process.env.PIMATE_DEMO_DESKTOP_INSPECTOR === "1";
+const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+const mockPRs = [
+	{ number: 128, title: "トークン更新の競合を直す", author: "mika", updatedAt: ago(120), reviewDecision: "REVIEW_REQUIRED", ci: { passed: 2, failed: 0, pending: 1 } },
+	{ number: 126, title: "API クライアントを fetch に移す", author: "sota", updatedAt: ago(26 * 60), reviewDecision: "APPROVED", ci: { passed: 3, failed: 0, pending: 0 } },
+	{ number: 121, title: "依存パッケージの更新", author: "mika", updatedAt: ago(3 * 24 * 60), reviewDecision: "CHANGES_REQUESTED", ci: { passed: 2, failed: 1, pending: 0 } },
+].map((pr) => ({ kind: "pr", state: "OPEN", labels: [], isDraft: false, url: `https://github.com/demo/api/pull/${pr.number}`, ...pr }));
+const mockIssues = [
+	"401 のあとに更新が二重に走る", "タイムアウトの既定値を設定で変えたい", "エラーメッセージを日本語にそろえる", "再試行の回数をログに出す",
+	"fetch への移行後に AbortSignal を渡す", "README の認証の節が古い", "CI のキャッシュが効いていない", "型定義の重複を整理する",
+	"レート制限のヘッダーを読む", "テストの時刻をモックにそろえる", "Node 22 でのビルド警告", "依存の脆弱性の通知",
+].map((title, i) => ({ kind: "issue", number: 119 - i * 3, title, state: "OPEN", author: i % 2 ? "sota" : "mika", updatedAt: ago(90 + i * 400), labels: i % 3 ? [] : ["bug"], url: `https://github.com/demo/api/issues/${119 - i * 3}` }));
+const mockDetail = (q) => {
+	const row = (q.kind === "pr" ? mockPRs : mockIssues).find((v) => v.number === q.number);
+	if (!row) return { ok: false, code: "not_found" };
+	const item = { ...row, createdAt: row.updatedAt, comments: [], commentsTruncated: false, bodyTruncated: false, body: "再現の手順と期待する動きを確認します。" };
+	if (q.kind === "pr")
+		Object.assign(item, { headRefName: { 128: "fix/refresh-race", 126: "refactor/fetch-client", 121: "chore/deps" }[q.number], baseRefName: "main", additions: 84, deletions: 31, changedFiles: 4, checksTruncated: false,
+			checks: [["build", "passed"], ["test", q.number === 128 ? "pending" : q.number === 121 ? "failed" : "passed"], ["lint", "passed"]].map(([name, state]) => ({ name, state })) });
+	if (q.number === 128)
+		Object.assign(item, { bodyTruncated: true, body: "複数のリクエストが同時に 401 を受けると、更新が重複して走っていました。`refreshPromise` を共有して、更新を 1 回にまとめます。\n\n- `client.ts` の再試行を 1 か所に集約\n- 同時実行のテストを追加" });
+	return { ok: true, data: { kind: "detail", item } };
+};
 // Opt-in connection-loss test: a second auth_list must come from a newly acquired hold.
 let dropLogin = process.argv[3] === "reconnect";
 new WS.Server({ server, path: "/ws" }).on("connection", (phone) => {
@@ -137,6 +161,10 @@ new WS.Server({ server, path: "/ws" }).on("connection", (phone) => {
 					status: { installed: true, loggedIn: true, login: "demo" },
 				});
 			case "github":
+				if (inspector)
+					return result(m.query.kind === "list"
+						? { ok: true, data: { kind: "list", repo: { name: "demo/api", url: "https://github.com/demo/api" }, issues: mockIssues, prs: mockPRs } }
+						: mockDetail(m.query));
 				if (tableCases && m.query.kind === "pr" && [56, 57].includes(m.query.number)) {
 					const n = m.query.number;
 					const table = "| 項目 | 内容 |\n| --- | --- |\n| 手順 | [ガイド](https://example.org/guide) |\n| 外部 | ![外部の画像](https://example.invalid/photo.png) |\n| PC | ![PC の画像](out/before.png) |";
