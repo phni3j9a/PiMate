@@ -81,6 +81,7 @@ impl Desktop {
         }
         // 各リクエストを独立した Nav に束縛し、古い応答が次の項目を上書きしないようにする。
         let list = query == GitHubQuery::List;
+        let issues = matches!(query, GitHubQuery::Issue { .. });
         let n = cx.new(|_| settings::Nav {
             page: Some(page.clone()),
             github: github::Github {
@@ -94,6 +95,8 @@ impl Desktop {
             // 一覧は、詳細を開いている間も上に出すので別に持つ（読み直したら入れ替える）。
             if list {
                 s.github_list = Some(n.clone());
+            } else {
+                s.github_issues = issues;
             }
             s.github = Some(n);
             cx.notify();

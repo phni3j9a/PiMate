@@ -138,7 +138,12 @@ impl Inspector {
                     old.files
                         .get(s.file)
                         .zip(model.files.get(s.file))
-                        .is_some_and(|(a, b)| a.path == b.path && a.rows.len() == b.rows.len())
+                        .is_some_and(|(a, b)| {
+                            a.path == b.path
+                                && a.rows
+                                    .get(s.rows())
+                                    .is_some_and(|selected| Some(selected) == b.rows.get(s.rows()))
+                        })
                 });
         if !kept {
             self.selection = None;
@@ -254,7 +259,7 @@ fn quote(file: &diff_view::File, lines: &[&diff_view::Line]) -> String {
             Kind::Del => "\n> -",
             Kind::Context => "\n>  ",
         });
-        text.push_str(&l.text);
+        text.push_str(l.source());
     }
     text
 }
@@ -380,7 +385,11 @@ impl Desktop {
         };
         match pg.append_reference(self, &text, w, cx) {
             Ok(()) => {
+                let overlay = Layout::of(w.viewport_size().width) != Layout::Wide;
                 ins.update(cx, |s, cx| {
+                    if overlay {
+                        s.tab = None;
+                    }
                     s.selection = None;
                     cx.notify()
                 });
@@ -554,7 +563,7 @@ impl Desktop {
                                         // 重ねて出しているときは下書きが隠れるので閉じる。並べているときは見比べられるよう残す。
                                         if !wide {
                                             ask.update(cx, |s, cx| {
-                                                *s = Inspector::default();
+                                                s.tab = None;
                                                 cx.notify()
                                             });
                                         }
@@ -930,7 +939,7 @@ impl Desktop {
                     if let Some((_, lines)) = s.target(model, Some((fi, ri))) {
                         let text = lines
                             .iter()
-                            .map(|l| l.text.as_ref())
+                            .map(|l| l.source())
                             .collect::<Vec<_>>()
                             .join("\n");
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -944,6 +953,25 @@ impl Desktop {
 mod tests {
     // `use super::*` は gpui の `test` マクロまで持ち込むので、使う名前だけを引く。
     use super::{Inspector, Model, diff_view, quote, state};
+    #[test]
+    fn quotes_original_code_even_if_the_screen_shortens_it() {
+        let raw = format!("\t{}", "あ".repeat(400));
+        let file = diff_view::File::build(&state::review::ChangedFile {
+            path: "code.rs".into(),
+            pieces: vec![state::review::Piece {
+                call: "1".into(),
+                created: true,
+                patch: None,
+                content: Some(raw.clone()),
+                omitted: None,
+            }],
+        });
+        let diff_view::Row::Line(line) = &file.rows[0] else {
+            panic!()
+        };
+        assert_ne!(line.text.as_ref(), raw);
+        assert_eq!(quote(&file, &[line]), format!("code.rs:1\n> +{raw}"));
+    }
     #[test]
     fn selection_toggles_extends_and_quotes_with_line_numbers() {
         let file = diff_view::File::build(&state::review::ChangedFile {

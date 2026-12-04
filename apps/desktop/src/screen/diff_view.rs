@@ -372,15 +372,36 @@ pub(super) enum Kind {
     Add,
     Del,
 }
+#[derive(PartialEq)]
 pub(super) struct Line {
     pub kind: Kind,
     pub old: Option<u64>,
     pub new: Option<u64>,
     /// タブを空白に直した表示用の文字。長すぎる行は切ってある。
     pub text: SharedString,
+    original: Option<SharedString>,
     /// 語単位の強調（`text` のバイトの範囲）。
     pub marks: Vec<Range<usize>>,
 }
+impl Line {
+    fn new(kind: Kind, old: Option<u64>, new: Option<u64>, raw: &str) -> Self {
+        let text = shown(raw);
+        // 表示のためにタブや長い行を縮めても、引用・コピーには元のコードを使う。
+        let original = (text.as_ref() != raw).then(|| raw.to_owned().into());
+        Self {
+            kind,
+            old,
+            new,
+            text,
+            original,
+            marks: Vec::new(),
+        }
+    }
+    pub(super) fn source(&self) -> &str {
+        self.original.as_deref().unwrap_or(&self.text)
+    }
+}
+#[derive(PartialEq)]
 pub(super) enum Row {
     /// hunk の見出し（`@@ -1,5 +1,9 @@ …`）。
     Hunk(SharedString),
@@ -454,16 +475,17 @@ impl File {
                     let mut lines: Vec<_> = hunk
                         .lines
                         .iter()
-                        .map(|l| Line {
-                            kind: match (l.old, l.new) {
-                                (Some(_), None) => Kind::Del,
-                                (None, Some(_)) => Kind::Add,
-                                _ => Kind::Context,
-                            },
-                            old: l.old,
-                            new: l.new,
-                            text: shown(l.text),
-                            marks: Vec::new(),
+                        .map(|l| {
+                            Line::new(
+                                match (l.old, l.new) {
+                                    (Some(_), None) => Kind::Del,
+                                    (None, Some(_)) => Kind::Add,
+                                    _ => Kind::Context,
+                                },
+                                l.old,
+                                l.new,
+                                l.text,
+                            )
                         })
                         .collect();
                     mark_words(&mut lines);
@@ -488,13 +510,7 @@ impl File {
             }
             for (i, text) in piece.content.iter().flat_map(|s| s.lines()).enumerate() {
                 f.added += 1;
-                f.line(Line {
-                    kind: Kind::Add,
-                    old: None,
-                    new: Some(i as u64 + 1),
-                    text: shown(text),
-                    marks: Vec::new(),
-                });
+                f.line(Line::new(Kind::Add, None, Some(i as u64 + 1), text));
             }
         }
         f

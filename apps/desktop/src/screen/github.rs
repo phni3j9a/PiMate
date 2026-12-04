@@ -324,8 +324,11 @@ impl Desktop {
                             )
                             .on_click(move |_, _, cx| {
                                 pick.update(cx, |s, cx| {
-                                    s.github_issues = value;
-                                    cx.notify()
+                                    if s.github_issues != value {
+                                        s.github_issues = value;
+                                        s.github = s.github_list.clone();
+                                        cx.notify()
+                                    }
                                 })
                             }),
                     ),
@@ -370,7 +373,7 @@ impl Desktop {
             match &n.github.data {
                 None if n.note.is_empty() => Err(message("PC から読み込み中…".into())),
                 None => Err(message(n.note.clone().into()).child(
-                    Button::new("github-retry")
+                    Button::new("github-list-retry")
                         .small()
                         .label("再読み込み")
                         .on_click(
