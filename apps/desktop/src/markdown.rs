@@ -315,3 +315,46 @@ fn tall_viewport_keeps_every_mounted_document(cx: &mut gpui::TestAppContext) {
     assert!(later.len() > 64 && initial.keys().all(|id| !later.contains_key(id)));
     docs.read_with(w, |d, _| assert_eq!(d.offscreen.len(), 64));
 }
+
+#[cfg(test)]
+#[gpui::test]
+fn offscreen_links_remain_in_tab_order_between_measured_chunks(cx: &mut gpui::TestAppContext) {
+    struct Reader(Messages, String);
+    impl Render for Reader {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.begin_frame();
+            div()
+                .id("scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .child(self.0.view("doc".into(), &self.1, false, None, w, cx))
+        }
+    }
+    cx.update(gpui_component::init);
+    let (reader, w) = cx.add_window_view(|_, _| {
+        Reader(
+            Messages::default(),
+            format!(
+                "[first](https://example.org/)\n\n{}[last](https://example.org/)",
+                "paragraph\n\n".repeat(100)
+            ),
+        )
+    });
+    w.simulate_resize(gpui::size(px(500.), px(200.)));
+    reader.update(w, |_, cx| cx.notify());
+    w.run_until_parked();
+    for expected in ["first", "last"] {
+        w.update(|w, _| w.focus_next());
+        w.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "right cmd-c"
+        } else {
+            "right ctrl-c"
+        });
+        assert_eq!(
+            w.update(|_, cx| cx.read_from_clipboard())
+                .and_then(|c| c.text())
+                .as_deref(),
+            Some(expected)
+        );
+    }
+}
