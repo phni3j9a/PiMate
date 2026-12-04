@@ -2,9 +2,9 @@
 
 [PiMate](https://github.com/phni3j9a/PiMate-ts)（PC で動く [Pi Coding Agent](https://github.com/earendil-works/pi) をスマホなどから使うツール）の Rust 版です。最終的に TS 版を置き換えます。
 
-**状態:** TS 版との機能差は Android・iOS・macOS・Linux でおおむね解消しました（[#74](https://github.com/phni3j9a/PiMate/issues/74)）。デスクトップは[画面設計の段階1〜5](docs/design/desktop/PLAN.md)を終え、会話を中心に作り直しました（[#73](https://github.com/phni3j9a/PiMate/issues/73)）。
+**状態:** TS 版との機能差は Android・iOS・macOS・Linux でおおむね解消しました（[#74](https://github.com/phni3j9a/PiMate/issues/74)）。デスクトップは [v2 の画面設計](docs/design/desktop/README.md)に合わせて作り直しました（[#114](https://github.com/phni3j9a/PiMate/issues/114)）。
 
-公開済みは [Host・npm 0.2.1](https://github.com/phni3j9a/PiMate/releases/tag/host-v0.2.1)、[Android 0.2.4](https://github.com/phni3j9a/PiMate/releases/tag/app-v0.2.4)、[Linux デスクトップ 0.3.1](https://github.com/phni3j9a/PiMate/releases/tag/desktop-v0.3.1) です（各版の内容は [docs/release-notes/](docs/release-notes/)）。macOS のデスクトップは VM で動作を確かめ済みで、配布は署名・公証のあとです。iOS の TestFlight と macOS の署名・公証は [#70](https://github.com/phni3j9a/PiMate/issues/70) で扱います。
+公開済みは [Host・npm 0.2.1](https://github.com/phni3j9a/PiMate/releases/tag/host-v0.2.1)、[Android 0.2.4](https://github.com/phni3j9a/PiMate/releases/tag/app-v0.2.4)、[デスクトップ 0.4.0（Linux の .deb・macOS の .dmg）](https://github.com/phni3j9a/PiMate/releases/tag/desktop-v0.4.0) です（各版の内容は [docs/release-notes/](docs/release-notes/)）。macOS 版は ad-hoc 署名で、公証はまだです。iOS の TestFlight と macOS の署名・公証は [#70](https://github.com/phni3j9a/PiMate/issues/70) で扱います。
 
 ## 目的
 
@@ -396,7 +396,7 @@ UI を変更したら [Devin VM](docs/devin-macos.md) で `devin-mac ios ui Clas
 
 [Desktop packages](.github/workflows/desktop-package.yml) は PR・main の対象変更で4種類の release archive を Actions artifact に残します。ローカルで組み立てるには同じ OS/CPU でリポジトリ直下から `cargo build --release --locked -p pimate-desktop && apps/desktop/package.sh`（要 `jq`・`cargo-about` 0.9.3・Rust の標準ライブラリのライセンス文書。Linux は `cargo install cargo-deb --version =3.8.0 --locked` と `dpkg-dev`・`desktop-file-utils`、macOS は Xcode・`hdiutil`・`pipx install dmgbuild==1.6.7`）。MIT LICENSE、依存 crate・標準ライブラリの notices も収録し `dist/` に出力します。
 
-**両 OS を配布する場合の署名・公開手順:** 下記の `publish=true` は macOS も添付するため、Linux のみの 0.3.0 には使いません。
+**署名・公開の手順:** `publish=true` は Linux の .deb と macOS の .dmg をそろえて添付します。
 
 1. GitHub Environment `desktop-release` の deployment branch policy を branch `main` のみ・tag なしに設定済みです。公開前にもこの制限を確認してください。可能なら承認者も設定します。Apple Developer Program で **Developer ID Application** 証明書と秘密鍵を用意し、パスワード付き PKCS#12 にエクスポート。公証用に App Store Connect のチーム API キー・Key ID・Issuer ID を用意します。
 2. `desktop-release` の **Environment secrets のみ**に `DEVELOPER_ID_P12_BASE64`（p12 の base64）、`DEVELOPER_ID_PASSWORD`、`ASC_PRIVATE_KEY_BASE64`（p8 の base64）、`ASC_KEY_ID`、`ASC_ISSUER_ID` を設定します。repository・organization secret や動作確認 VM には置きません。5個すべて未設定なら ad-hoc のまま、一部だけなら失敗。設定済みなら公開時に一時 keychain で hardened runtime・タイムスタンプ付きで app を署名 → 圧縮 dmg を再作成・署名 → `notarytool submit --wait` → dmg に staple して検証します。
