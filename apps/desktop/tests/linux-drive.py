@@ -146,13 +146,29 @@ RELOAD = (-52, 222)  # 「登録を読み直す」: 貼り付けボタンの中�
 def confirm():
     """The dialog's filled button (the paste button behind the scrim is dimmed), Cancel on its left,
     when it was drawn, and the name and address above them (small type: enlarge it for OCR)."""
-    image = snap('confirm')
-    drawn = time.monotonic()
-    cx, cy, left = blob(image, ACCENT, solid=True)
+    deadline = time.monotonic() + 4
+    # Wait for a painted dialog, not just for the injected click. Restrict the search
+    # to its centre so the Connect button on the underlying page cannot pass this check.
+    while True:
+        image = snap('confirm')
+        drawn = time.monotonic()
+        try:
+            cx, cy, left = blob(image, ACCENT, (480, 300, 880, 620), solid=True)
+            break
+        except AssertionError:
+            if drawn >= deadline: raise
+            time.sleep(.1)
     image.crop((cx-330, cy-100, cx+90, cy-40)).resize((1260, 180)).save('target.png')
     target = subprocess.check_output(['tesseract', 'target.png', 'stdout', '--psm', '6'], text=True)
     return (cx, cy), (left-50, cy), drawn, target
 
+
+# Put a real link in the masked field before starting the delayed-reload check. Select its
+# contents first: a window reactivation may already have filled it from the clipboard.
+click(paste_x - 120, paste_y)
+key(0xff50)  # Home
+seat.NotifyKeyboardKeysym(0xffe1, True); key(0xff57); seat.NotifyKeyboardKeysym(0xffe1, False)  # Shift+End
+seat.NotifyKeyboardKeysym(0xffe3, True); key(ord('v')); seat.NotifyKeyboardKeysym(0xffe3, False)
 
 if mode == 'check':
     # Stop only the daemon started by our namespace. Paste must still redraw while reload waits.
@@ -180,7 +196,8 @@ time.sleep(2)
 image = snap('list')
 # English OCR locates the demo in the (sorted, variable-length) list.
 words = csv.DictReader(io.StringIO(subprocess.check_output(['tesseract','list.png','stdout','--psm','11','tsv'], text=True)), delimiter='\t')
-word = next(w for w in words if 'android' in w['text'].lower())
+# First-Step repeats the Pi list in the page; select the stationary sidebar row.
+word = next(w for w in words if 'android' in w['text'].lower() and int(w['left']) < x+272)
 if mode == 'package':
     print('Package: paired with loopback Host, demo /android visible')
     sys.exit(0)

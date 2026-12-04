@@ -54,39 +54,106 @@ pub(super) fn connected_mark(p: &Colors, size: f32) -> Div {
 }
 fn example_qr(p: &Colors) -> Div {
     // ペアリング用の情報は含まない、PC の表示例（pages.mjs の模様）。
-    let cells = (0..21).map(|r| {
-        div().flex().children((0..21).map(|c| {
-            let (rr, cc) = (r % 14, c % 14);
-            let finder = (r < 7 && !(7..14).contains(&c)) || (r >= 14 && c < 7);
-            let on = if finder {
-                rr == 0
-                    || rr == 6
-                    || cc == 0
-                    || cc == 6
-                    || ((2..=4).contains(&rr) && (2..=4).contains(&cc))
-            } else {
-                (r * 7 + c * 13 + (r * c % 5) * 3 + (r ^ c)) % 3 == 0
-            };
-            div().size(px(5.)).when(on, |d| d.bg(p.ink))
-        }))
-    });
+    let ink = p.ink;
+    let qr = canvas(
+        |_, _, _| (),
+        move |bounds, _, w, _| {
+            for r in 0..21 {
+                for c in 0..21 {
+                    let (rr, cc) = (r % 14, c % 14);
+                    let finder = (r < 7 && !(7..14).contains(&c)) || (r >= 14 && c < 7);
+                    let on = if finder {
+                        rr == 0
+                            || rr == 6
+                            || cc == 0
+                            || cc == 6
+                            || ((2..=4).contains(&rr) && (2..=4).contains(&cc))
+                    } else {
+                        (r * 7 + c * 13 + (r * c % 5) * 3 + (r ^ c)) % 3 == 0
+                    };
+                    if on {
+                        w.paint_quad(fill(
+                            Bounds::new(
+                                bounds.origin + point(px((c * 5) as f32), px((r * 5) as f32)),
+                                size(px(5.), px(5.)),
+                            ),
+                            ink,
+                        ));
+                    }
+                }
+            }
+        },
+    )
+    .size(px(105.));
     div()
         .flex_none()
-        .flex()
-        .flex_col()
-        .rounded(px(theme::R_CONTROL))
         .p(px(10.))
         .bg(p.panel)
-        .children(cells)
+        .rounded(px(theme::R_CONTROL))
+        .child(qr)
 }
 pub(super) fn pair_intro(p: &Colors) -> Div {
     let term = Colors::new(true);
-    div().flex().flex_col().child(ui::mark(p,40.)).child(div().mt(px(26.)).f(30.,40.).w6().child("PC の Pi とつなぐ"))
-    .child(div().mt(px(10.)).f(15.,26.).text_color(p.ink2).child("PC で動いている Pi を、このアプリから見て、指示できます。Pi はいつもどおり PC のターミナルで動き続けます。"))
-    .child(div().mt(px(32.)).flex().flex_col().rounded(px(theme::R_DIALOG)).bg(term.panel).border_1().border_color(term.line).shadow(p.shadow_card()).child(div().px(px(12.)).py(px(6.)).border_b_1().border_color(term.line).mono().f11().text_color(term.ink3).child("pi — ~/code/demo"))
-    .child(div().flex().p(px(18.)).gap(px(16.)).items_start().child(example_qr(p)).child(div().flex_1().min_w_0().flex().flex_col().f12().text_color(term.ink2).child(div().w6().text_color(term.ink).child("PiMate とペアリング")).child("スマホは「QR コードを読み取る」、デスクトップはこのリンクを貼り付け:").child(div().mt(px(8.)).p(px(5.)).rounded(px(theme::R_CHIP)).mono().truncate().bg(term.accent_soft).text_color(term.accent_ink).child("pimate://pair?h=100.64.0.12…")).child(div().mt(px(8.)).f11().text_color(term.ink3).child("10 分間・1 回だけ使えます")))))
-    .child(p.caption("PC の Pi で /pimate setup を実行すると、この画面が出ます。").mt(px(12.)))
+    let link = div()
+        .mt(px(8.))
+        .p(px(5.))
+        .rounded(px(theme::R_CHIP))
+        .mono()
+        .truncate()
+        .bg(term.accent_soft)
+        .text_color(term.accent_ink)
+        .child("pimate://pair?h=100.64.0.12…");
+    let copy = div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .f12()
+        .text_color(term.ink2)
+        .child(div().w6().text_color(term.ink).child("PiMate とペアリング"))
+        .child("スマホは「QR コードを読み取る」、デスクトップはこのリンクを貼り付け:")
+        .child(link)
+        .child(
+            div()
+                .mt(px(8.))
+                .f11()
+                .text_color(term.ink3)
+                .child("10 分間・1 回だけ使えます"),
+        );
+    let terminal = div()
+        .mt(px(32.))
+        .rounded(px(theme::R_DIALOG))
+        .border_1()
+        .border_color(term.line)
+        .bg(term.panel)
+        .shadow(p.shadow_card())
+        .child(
+            div()
+                .px(px(12.))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(term.line)
+                .mono()
+                .f11()
+                .text_color(term.ink3)
+                .child("pi — ~/code/demo"),
+        )
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .p(px(18.))
+                .gap(px(16.))
+                .child(example_qr(p))
+                .child(copy),
+        );
+    div().flex().flex_col().child(ui::mark(p,40.))
+        .child(div().mt(px(26.)).f(30.,40.).w6().child("PC の Pi とつなぐ"))
+        .child(div().mt(px(10.)).f(15.,26.).text_color(p.ink2).child("PC で動いている Pi を、このアプリから見て、指示できます。Pi はいつもどおり PC のターミナルで動き続けます。"))
+        .child(terminal)
+        .child(p.caption("PC の Pi で /pimate setup を実行すると、この画面が出ます。").mt(px(12.)))
 }
+
 impl Desktop {
     /// マシンが1台もないときの最初の画面。案内を中央に1つだけ置く。
     pub(super) fn first_screen(
@@ -390,11 +457,11 @@ impl Desktop {
             );
         } else if let Some(rows) = rows {
             let mut list = p.group();
-            for (i, v) in rows.group("instance") {
+            for (index, (i, v)) in rows.group("instance").iter().enumerate() {
                 let id = id.to_string();
                 let i = i.clone();
                 let nav = n.clone();
-                list = list.child(
+                list = list.when(index > 0, |d| d.child(p.separator())).child(
                     Button::new(SharedString::from(format!("first-{i}")))
                         .row()
                         .min_h(px(54.))
@@ -417,7 +484,7 @@ impl Desktop {
                                 .flex_col()
                                 .child(div().w5().truncate().child(pi_title(v, &i).to_owned()))
                                 .child(
-                                    p.caption(v["cwd"].as_str().unwrap_or("").to_owned())
+                                    p.caption(tilde(v["cwd"].as_str().unwrap_or("")))
                                         .mono()
                                         .truncate(),
                                 ),

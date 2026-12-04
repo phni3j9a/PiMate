@@ -1851,7 +1851,7 @@ mod key_tests {
         });
     }
     #[gpui::test]
-    fn sidebar_menu_new_pi_tabs_only_in_dialog(cx: &mut gpui::TestAppContext) {
+    fn sidebar_menu_new_pi_moves_focus_into_the_page(cx: &mut gpui::TestAppContext) {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
         let (_rt, _, _server) = attach_active(&app, w, "key-menu");
@@ -2455,11 +2455,15 @@ mod key_tests {
             w.simulate_input("/tmp/project");
             w.run_until_parked();
             let button = w.debug_bounds("spawn").unwrap();
-            let dialog = w.debug_bounds("new-pi-page").unwrap();
-            assert!(dialog.bottom() <= px(height) && button.is_contained_within(&dialog));
+            let page = w.debug_bounds("new-pi-page").unwrap();
+            assert!(page.bottom() <= px(height) && button.is_contained_within(&page));
             let scroll = nav.read_with(w, |n, _| n.scroll.clone());
             assert!(scroll.bounds().bottom() <= button.top());
             if width == 480. {
+                press(w, "secondary-b");
+                assert!(app.read_with(w, |d, _| d.sidebar_open));
+                press(w, "escape");
+                assert!(w.debug_bounds("new-pi-page").is_some());
                 w.simulate_event(ScrollWheelEvent {
                     position: scroll.bounds().center(),
                     delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
@@ -2470,6 +2474,12 @@ mod key_tests {
                 assert_eq!(w.debug_bounds("spawn").unwrap(), button);
             }
             let tasks = nav.read_with(w, |n, _| n.tasks.len());
+            if width == 1120. {
+                let editor = w.debug_bounds("spawn-message").unwrap().center();
+                w.simulate_click(editor, Default::default());
+                press(w, "secondary-enter");
+                assert_eq!(nav.read_with(w, |n, _| n.tasks.len()), tasks + 1);
+            }
             w.simulate_click(button.center(), Default::default());
             assert_eq!(nav.read_with(w, |n, _| n.tasks.len()), tasks + 1);
         }

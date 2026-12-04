@@ -377,12 +377,17 @@ impl Desktop {
                 );
             }
         }
-        for (i, path) in f
+        for (i, (path, running)) in f
             .folders
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|v| v["path"].as_str())
+            .filter_map(|v| {
+                Some((
+                    v["path"].as_str()?,
+                    v["running"].as_u64().filter(|n| *n > 0),
+                ))
+            })
             .take(8)
             .enumerate()
         {
@@ -403,7 +408,10 @@ impl Desktop {
                     .gap(px(10.))
                     .mono()
                     .lead("folder")
-                    .label(path.clone())
+                    .label(tilde(&path))
+                    .when_some(running, |b, n| {
+                        b.child(p.caption(format!("Pi {n} 件実行中")))
+                    })
                     .when(known_trust(&f.folders, &f.home, &path), |b| {
                         b.child(p.caption("信頼済み"))
                     })
@@ -436,6 +444,7 @@ impl Desktop {
         );
         let mut model = div().flex().flex_col().gap(px(8.));
         if f.expanded {
+            model = block("モデル", p);
             let models = f.catalog["models"]
                 .as_array()
                 .map(Vec::as_slice)
@@ -461,7 +470,10 @@ impl Desktop {
                 }
             }
             let term = if models.len() > 6 {
-                choices = choices.child(context::field(&f.query, locked));
+                choices = choices.child(
+                    context::editor(div().w_full(), f.query.clone(), locked)
+                        .child(ui::Field::new(&f.query).lead("search").disabled(locked)),
+                );
                 f.query.read(cx).value().trim().to_lowercase()
             } else {
                 String::new()
