@@ -1,23 +1,72 @@
 use super::sheet_chat::action;
 use super::*;
 use state::{Page, SheetAction as A};
-fn depths(nodes: &[Value]) -> HashMap<&str, usize> {
-    let mut n = HashMap::new();
-    let mut d = HashMap::new();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rail {
+    Blank,
+    Through,
+    Tee,
+    End,
+}
+// Host の親→子順に、まだ次の兄弟がある列だけ縦線を残す。深い枝でも本文の幅を確保する。
+fn rails(nodes: &[Value]) -> HashMap<&str, Vec<Rail>> {
+    let mut children = HashMap::new();
     for v in nodes {
-        if let Some(p) = v["parentId"].as_str() {
-            *n.entry(p).or_insert(0) += 1;
+        if let (Some(p), Some(id)) = (v["parentId"].as_str(), v["id"].as_str()) {
+            let e = children.entry(p).or_insert((0, id));
+            e.0 += 1;
+            e.1 = id;
         }
     }
+    let mut result: HashMap<&str, Vec<Rail>> = HashMap::new();
     for v in nodes {
-        if let Some(id) = v["id"].as_str() {
-            let parent = v["parentId"].as_str().unwrap_or("");
-            let depth = d.get(parent).copied().unwrap_or(0)
-                + usize::from(n.get(parent).copied().unwrap_or(0) > 1);
-            d.insert(id, depth);
+        let Some(id) = v["id"].as_str() else { continue };
+        let parent = v["parentId"].as_str().unwrap_or("");
+        let mut path = result.get(parent).cloned().unwrap_or_default();
+        if let Some(last) = path.last_mut() {
+            *last = match *last {
+                Rail::Tee => Rail::Through,
+                Rail::End => Rail::Blank,
+                other => other,
+            };
         }
+        if let Some((count, last)) = children.get(parent)
+            && *count > 1
+            && path.len() < 6
+        {
+            path.push(if *last == id { Rail::End } else { Rail::Tee });
+        }
+        result.insert(id, path);
     }
-    d
+    result
+}
+fn rail_cell(r: Rail, p: &Colors) -> Div {
+    div()
+        .w(px(22.))
+        .h_full()
+        .relative()
+        .when(r != Rail::Blank, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(10.))
+                    .top_0()
+                    .w(px(1.))
+                    .h(relative(if r == Rail::End { 0.5 } else { 1. }))
+                    .bg(p.line_strong),
+            )
+        })
+        .when(matches!(r, Rail::End | Rail::Tee), |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(10.))
+                    .top(relative(0.5))
+                    .w(px(11.))
+                    .h(px(1.))
+                    .bg(p.line_strong),
+            )
+        })
 }
 impl Desktop {
     pub(super) fn history_picker(
@@ -250,7 +299,7 @@ impl Desktop {
             let list = raw
                 .cloned()
                 .unwrap_or_else(|| rows.group("node").iter().map(|(_, v)| v.clone()).collect());
-            let depth = depths(&list);
+            let branches = rails(&list);
             card = card.child(p.caption("移動先のメッセージを選択"));
             if sheet.reply.as_ref().is_some_and(|r| r["truncated"] == true) {
                 card = card.child("大きなツリーのため一部を省略しています")
@@ -260,7 +309,7 @@ impl Desktop {
             }
             for v in &list {
                 let Some(id) = v["id"].as_str() else { continue };
-                let d = depth.get(id).copied().unwrap_or(0);
+                let path = &branches[id];
                 let id = id.to_owned();
                 let sel = selected.clone();
                 let here = v["isCurrent"] == true;
@@ -272,12 +321,15 @@ impl Desktop {
                         .px(px(8.))
                         .gap(px(8.))
                         .selected(selected.read(cx).as_ref() == Some(&id))
-                        .child(div().w(px(22. * d.min(6) as f32)).when(d > 0, |r| {
-                            r.border_l_1()
-                                .border_b_1()
-                                .border_color(p.line_strong)
-                                .h(px(14.))
-                        }))
+                        .when(!path.is_empty(), |b| {
+                            b.child(
+                                div()
+                                    .flex()
+                                    .h_full()
+                                    .flex_none()
+                                    .children(path.iter().map(|r| rail_cell(*r, p))),
+                            )
+                        })
                         .child(p.pixel(if here {
                             State::Done
                         } else if branch {
@@ -450,7 +502,7 @@ impl Desktop {
 }
 #[cfg(test)]
 mod tests {
-    use super::depths;
+    use super::{Rail, rails};
     use serde_json::json;
     #[test]
     fn indent_only_at_forks() {
@@ -460,7 +512,10 @@ mod tests {
             json!({"id":"c","parentId":"b"}),
             json!({"id":"d","parentId":"a"}),
         ];
-        let d = depths(&nodes);
-        assert_eq!((d["a"], d["b"], d["c"], d["d"]), (0, 1, 1, 1));
+        let d = rails(&nodes);
+        assert!(d["a"].is_empty());
+        assert_eq!(d["b"], [Rail::Tee]);
+        assert_eq!(d["c"], [Rail::Through]);
+        assert_eq!(d["d"], [Rail::End]);
     }
 }
