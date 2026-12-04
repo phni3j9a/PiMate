@@ -191,41 +191,34 @@ impl Desktop {
             .as_u64()
             .unwrap_or(0)
             .saturating_sub(pending);
-        // 補足の 1 行: 失敗と入力待ちは文字で、ほかは等幅のフォルダに起動元と子の数を添える。
-        let sub = if let Some(text) = failure {
+        let note = |text: String, color: Hsla| {
+            div()
+                .flex()
+                .flex_none()
+                .child(div().text_color(p.ink4).child("\u{a0}·\u{a0}"))
+                .child(div().text_color(color).child(text))
+        };
+        let status = if let Some(text) = failure {
             div().text_color(p.fail_ink).child(format!("失敗 · {text}"))
         } else if waiting {
             div().text_color(p.wait_ink).child("入力待ち")
         } else {
-            let note = |text: String, color: Hsla| {
-                div()
-                    .flex()
-                    .flex_none()
-                    .child(div().text_color(p.ink4).child("\u{a0}·\u{a0}"))
-                    .child(div().text_color(color).child(text))
-            };
-            div()
-                .flex()
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .mono()
-                        .f(11., 16.)
-                        .child(tilde(cwd)),
-                )
-                .children(match v["origin"].as_str() {
-                    Some("mobile") => Some(note("スマホで起動".into(), p.ink3)),
-                    Some("grok-bot") => Some(note("Grok Bot".into(), p.ink3)),
-                    _ => None,
-                })
-                .when(running > 0, |d| {
-                    d.child(note(format!("子 {running} 実行中"), p.ink3))
-                })
-                .when(pending > 0, |d| {
-                    d.child(note(format!("子 {pending} 入力待ち"), p.wait_ink))
-                })
+            div().mono().f(11., 16.).child(tilde(cwd))
         };
+        let sub = div()
+            .flex()
+            .child(status.min_w_0().truncate())
+            .children(match v["origin"].as_str() {
+                Some("mobile") => Some(note("スマホで起動".into(), p.ink3)),
+                Some("grok-bot") => Some(note("Grok Bot".into(), p.ink3)),
+                _ => None,
+            })
+            .when(running > 0, |d| {
+                d.child(note(format!("子 {running} 実行中"), p.ink3))
+            })
+            .when(pending > 0, |d| {
+                d.child(note(format!("子 {pending} 入力待ち"), p.wait_ink))
+            });
         let selected = self
             .selected
             .as_ref()
@@ -249,9 +242,13 @@ impl Desktop {
                 SharedString::from(format!("pi-{}-{id}", h.id)),
                 state,
                 pi_title(v, id).to_owned(),
-                v["updatedAt"]
-                    .as_u64()
-                    .map_or_else(String::new, |t| ago(now, t)),
+                if state == State::Run {
+                    "作業中".into()
+                } else {
+                    v["updatedAt"]
+                        .as_u64()
+                        .map_or_else(String::new, |t| ago(now, t))
+                },
                 sub,
             )
             .selected(selected)
@@ -1445,6 +1442,12 @@ mod tests {
             // 設定からは、サイドバーの「← 設定」で会話へ戻る。GitHub は右ペインなので戻る操作がない。
             if dest == "nav-settings" {
                 click(w, "nav-back");
+            } else {
+                desktop.read_with(w, |d, cx| {
+                    assert!(
+                        d.chat_keys.as_ref().unwrap().1.read(cx).tab == Some(super::Tab::Github)
+                    )
+                });
             }
             click(w, "question-card");
             w.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into())));
@@ -1684,6 +1687,21 @@ mod key_tests {
             d.active_sheet()
                 .is_some_and(|s| s.kind == state::SheetPage::Model)
         }));
+    }
+    #[gpui::test]
+    fn empty_machine_settings_sidebar_opens_with_f6(cx: &mut gpui::TestAppContext) {
+        let (_socket, _, core) = tests::test_host();
+        cx.update(gpui_component::init);
+        let (app, w) = cx.add_window_view(|w, cx| super::Desktop::new(core, w, cx));
+        w.update(|_, cx| keys::init(cx));
+        w.simulate_resize(gpui::size(gpui::px(640.), gpui::px(800.)));
+        press(w, "f6");
+        assert!(w.debug_bounds("sidebar").is_none());
+        press(w, "secondary-, f6");
+        wait(w, "nav-back");
+        assert!(w.update(|w, cx| app.read(cx).side_focus.contains_focused(w, cx)));
+        press(w, "f6");
+        assert!(!app.read_with(w, |d, _| d.sidebar_open));
     }
     #[gpui::test]
     fn palette_preferences_over_narrow_sidebar(cx: &mut gpui::TestAppContext) {

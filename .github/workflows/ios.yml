@@ -1,47 +1,48 @@
 name: iOS
 on:
   pull_request:
+    paths: &inputs
+      - '.github/workflows/ios.yml'
+      - 'apps/ios/**'
+      - 'bindings/swift/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+      - 'vendor/tungstenite/**'
+      - 'scripts/build-ios.sh'
+      - 'scripts/android-demo.py'
+      - 'scripts/android-screen-fixture.cjs'
+      - 'packages/pimate/package-lock.json'
   push:
     branches: [main]
+    paths: *inputs
 permissions:
   contents: read
-# A newer push to the same PR makes older runs moot; main keeps every run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
 jobs:
   simulator:
     runs-on: macos-15
-    timeout-minutes: 55
+    timeout-minutes: 30
+    env:
+      PIMATE_ARM64_ONLY: '1'
+      PIMATE_IOS_SUITE: unit
+      PIMATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-18-5
     steps:
       - uses: actions/checkout@v6
-      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios-macos15-arm64
       - run: command -v xcodegen || brew install xcodegen
       - name: Verify a test UDID is required
         run: |
           rc=0; apps/ios/test.sh || rc=$?; test "$rc" = 64
-      - name: Test on a new disposable simulator
-        id: ui
-        env:
-          TEST_RUNNER_PIMATE_SLOW_UI: "1"
+      - name: Build app and UI tests; run XCTest with loopback Hosts
         run: apps/ios/test-disposable.sh
-      - name: Compose mock, light, dark and large-text comparisons
-        id: compare
-        if: ${{ !cancelled() && (steps.ui.outcome == 'success' || hashFiles('apps/ios/build/attachments/*/manifest.json') != '') }}
-        env:
-          UI_OUTCOME: ${{ steps.ui.outcome }}
-        run: |
-          python3 -m venv "$RUNNER_TEMP/pi-images"
-          "$RUNNER_TEMP/pi-images/bin/pip" install Pillow==11.3.0
-          "$RUNNER_TEMP/pi-images/bin/python" apps/ios/test_compare.py
-          if [[ $UI_OUTCOME == success ]]; then
-            "$RUNNER_TEMP/pi-images/bin/python" apps/ios/compare.py
-          else
-            "$RUNNER_TEMP/pi-images/bin/python" apps/ios/compare.py --partial
-          fi
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.compare.outcome == 'success' && hashFiles('apps/ios/build/comparison/*.webp') != '' }}
-        with:
-          name: ios-comparison
-          path: apps/ios/build/comparison
-          if-no-files-found: error

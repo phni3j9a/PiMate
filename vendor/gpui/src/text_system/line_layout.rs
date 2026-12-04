@@ -46,6 +46,9 @@ pub struct ShapedGlyph {
     /// The position of this glyph in its containing line.
     pub position: Point<Pixels>,
 
+    /// Placement relative to the logical position, used only when painting the glyph.
+    pub paint_offset: Point<Pixels>,
+
     /// The index of this glyph in the original text.
     pub index: usize,
 

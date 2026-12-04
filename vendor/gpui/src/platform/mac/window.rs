@@ -1334,6 +1334,16 @@ impl PlatformWindow for MacWindow {
             .detach();
     }
 
+    fn start_window_move(&self) {
+        let window = self.0.lock().native_window;
+        unsafe {
+            let event: id = msg_send![window, currentEvent];
+            if event != nil {
+                let _: () = msg_send![window, performWindowDragWithEvent: event];
+            }
+        }
+    }
+
     fn minimize(&self) {
         let window = self.0.lock().native_window;
         unsafe {

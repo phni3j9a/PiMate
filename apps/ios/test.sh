@@ -5,10 +5,11 @@ if [[ $# != 1 || ! $1 =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
   echo 'usage: apps/ios/test.sh <disposable-simulator-UDID>' >&2; exit 64
 fi
 id=$1
+suite=${PIMATE_IOS_SUITE:-all}
+case $suite in all|unit) ;; *) echo 'expected PIMATE_IOS_SUITE=all or unit' >&2; exit 64;; esac
 umask 077
 cd "$(dirname "$0")/../.."
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$PWD/target"
-apps/ios/prepare.sh
 lab=$(mktemp -d /tmp/pimate-ios.XXXXXX)
 export PIMATE_RUN_DIR="$lab/run" PIMATE_CONFIG_DIR="$lab/config" PI_CODING_AGENT_DIR="$lab/agent" XDG_CONFIG_HOME="$lab/xdg"
 fixtures=(); links=(); booted=
@@ -24,16 +25,8 @@ cleanup() {
 }
 trap cleanup EXIT
 xcrun simctl boot "$id"; booted=yes
+apps/ios/prepare.sh
 xcrun simctl bootstatus "$id" -b
-# Only generated swatches enter this disposable photo library.
-python3 - "$lab" <<'PHOTOS'
-import base64, runpy, sys
-from pathlib import Path
-picture = runpy.run_path('scripts/android-demo.py')['picture']
-for n in range(4):
-    (Path(sys.argv[1]) / f'swatch-{n}.png').write_bytes(base64.b64decode(picture(n, True)['data']))
-PHOTOS
-xcrun simctl addmedia "$id" "$lab"/swatch-*.png
 build="$PWD/apps/ios/build"
 xcb=(xcodebuild -project apps/ios/PiMate.xcodeproj -scheme PiMate -destination "id=$id" -derivedDataPath "$build" -parallel-testing-enabled NO)
 "${xcb[@]}" build-for-testing
@@ -56,7 +49,6 @@ start_fixture() {
   done
   if ! grep -q '^pimate://pair?' "$lab/fixture-$n"; then
     echo "Fixture $n did not produce a pairing link:" >&2
-    cat "$lab/fixture-$n" >&2
     return 1
   fi
   grep -m1 '^pimate://pair?' "$lab/fixture-$n" | tr -d '\r\n' >"$file"
@@ -77,6 +69,16 @@ start_fixture 2
 result="$build/Tests-$(date +%s).xcresult"
 TEST_RUNNER_PIMATE_REQUIRE_DEMO=1 "${xcb[@]}" -only-testing:PiMateTests -resultBundlePath "$result" test-without-building
 [[ ! -e $link-1 && ! -e $link-2 ]]
+[[ $suite != unit ]] || exit 0
+# Only generated swatches enter this disposable photo library.
+python3 - "$lab" <<'PHOTOS'
+import base64, runpy, sys
+from pathlib import Path
+picture = runpy.run_path('scripts/android-demo.py')['picture']
+for n in range(4):
+    (Path(sys.argv[1]) / f'swatch-{n}.png').write_bytes(base64.b64decode(picture(n, True)['data']))
+PHOTOS
+xcrun simctl addmedia "$id" "$lab"/swatch-*.png
 # One fresh link for the failure/retry and edit journey; do not reuse the screenshot fixture.
 PIMATE_DEMO_REJECT_FIRST_TREE=1 start_fixture "$((${#links[@]} + 1))"
 xcrun simctl pbcopy "$id" <"$file"; rm -f "$file"

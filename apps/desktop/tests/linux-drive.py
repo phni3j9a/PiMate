@@ -1,4 +1,5 @@
 """Drive the isolated 1280x800 Mutter monitor and inspect only the mock RC."""
+from contextlib import contextmanager
 import csv
 import io
 import json
@@ -58,6 +59,21 @@ def move(x, y):
     time.sleep(.15)
     pointer.NotifyPointerMotionRelative(float(x-1279), float(y-799))
     time.sleep(.15)
+
+
+@contextmanager
+def new_clipboard_offer():
+    # wl-copy/wl-paste temporarily take keyboard focus on Mutter. Wait for the
+    # compositor's offer to PiMate before injecting a key or opening wl-paste.
+    with open('app.log', 'rb') as trace:
+        trace.seek(0, os.SEEK_END)
+        yield
+        deadline = time.monotonic() + 5
+        seen = b''
+        while b'.selection(wl_data_offer@' not in seen:
+            assert time.monotonic() < deadline, 'no new Wayland clipboard offer to PiMate'
+            time.sleep(.02)
+            seen += trace.read()
 
 
 def click(x, y):
@@ -194,10 +210,10 @@ a = snap('stream-start')
 time.sleep(2)
 b = snap('stream-later')
 assert ImageChops.difference(a,b).crop((x+400,y+55,x+1140,y+570)).getbbox(), 'no visible stream update'
-seat.NotifyKeyboardKeysym(0xffe3, True)
-key(ord('c'))
-seat.NotifyKeyboardKeysym(0xffe3, False)
-time.sleep(.3)  # let the compositor see the new selection before reading it back
+with new_clipboard_offer():
+    seat.NotifyKeyboardKeysym(0xffe3, True)
+    key(ord('c'))
+    seat.NotifyKeyboardKeysym(0xffe3, False)
 copied = subprocess.check_output(['wl-paste','--no-newline'],text=True,timeout=2)
 assert copied.strip() and copied in '開発用の会話' and copied != '開発用の会話', 'partial selection or copy focus lost during streaming'
 # On the mock PC, a second RC client steers the running answer. The mock appends this
@@ -238,11 +254,12 @@ else:
     raise AssertionError('settled header and committed answer not painted')
 assert prompts() == external
 # Discard the old clipboard contents so losing focus can't give a false positive.
-subprocess.run(['wl-copy', 'sentinel'],check=True)
-seat.NotifyKeyboardKeysym(0xffe3, True)
-key(ord('c'))
-seat.NotifyKeyboardKeysym(0xffe3, False)
-time.sleep(.3)
+with new_clipboard_offer():
+    subprocess.run(['wl-copy', 'sentinel'],check=True)
+with new_clipboard_offer():
+    seat.NotifyKeyboardKeysym(0xffe3, True)
+    key(ord('c'))
+    seat.NotifyKeyboardKeysym(0xffe3, False)
 after = subprocess.check_output(['wl-paste','--no-newline'],text=True,timeout=2)
 assert after == copied, f'selection lost at interrupted message_end: {after!r}, not {copied!r}'
 empty_editor = snap('empty-editor')
@@ -337,10 +354,13 @@ if mode == 'check':
     def ctrl(char):
         seat.NotifyKeyboardKeysym(0xffe3, True); key(ord(char)); seat.NotifyKeyboardKeysym(0xffe3, False)
     text = 'PiMate clipboard text'
-    subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'], input=text.encode(), check=True)
+    with new_clipboard_offer():
+        subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'], input=text.encode(), check=True)
     ctrl('v'); ctrl('a')
-    subprocess.run(['wl-copy', 'sentinel'], check=True)
-    ctrl('c'); time.sleep(.3)
+    with new_clipboard_offer():
+        subprocess.run(['wl-copy', 'sentinel'], check=True)
+    with new_clipboard_offer():
+        ctrl('c')
     assert subprocess.check_output(['wl-paste', '--no-newline'], text=True, timeout=2) == text, 'text paste did not reach composer'
     print('check: external Wayland text pasted')
 seat.Stop()

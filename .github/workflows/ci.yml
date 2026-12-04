@@ -12,6 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: bash scripts/devin-mac/test-ssh-stdin.sh
+      - run: bash scripts/devin-mac/test-lease.sh
+      - run: bash scripts/devin-mac/test-ios.sh
       - run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
