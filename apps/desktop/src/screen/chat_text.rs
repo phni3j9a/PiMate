@@ -601,6 +601,8 @@ pub(super) enum Lang {
     Slash,
     /// Slash と同じコメント。単引用符ではライフタイムと文字リテラルを区別する。
     Rust,
+    /// C++ と C23: 数値内で単引用符を桁区切りに使える。
+    Cpp,
     /// `#`（Python・シェル・YAML・TOML など）。
     Hash,
     /// `--`（SQL・Lua）。
@@ -622,10 +624,11 @@ pub(super) fn lang(name: &str) -> Lang {
     let name = name.rsplit(['.', '/']).next().unwrap_or(name);
     match name.to_ascii_lowercase().as_str() {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "typescript" | "javascript" | "json"
-        | "jsonc" | "json5" | "go" | "java" | "kt" | "kts" | "kotlin" | "swift" | "c" | "h"
-        | "cc" | "cpp" | "hpp" | "cs" | "css" | "scss" | "less" | "php" | "dart" | "zig"
-        | "scala" | "groovy" | "gradle" | "proto" | "m" | "mm" => Lang::Slash,
+        | "jsonc" | "json5" | "go" | "java" | "kt" | "kts" | "kotlin" | "swift" | "cs" | "css"
+        | "scss" | "less" | "php" | "dart" | "zig" | "scala" | "groovy" | "gradle" | "proto"
+        | "m" | "mm" => Lang::Slash,
         "rs" | "rust" => Lang::Rust,
+        "c" | "h" | "cc" | "cpp" | "c++" | "cxx" | "hh" | "hpp" | "hxx" => Lang::Cpp,
         "py" | "python" | "sh" | "bash" | "zsh" | "fish" | "shell" | "rb" | "ruby" | "yaml"
         | "yml" | "toml" | "pl" | "r" | "ps1" | "dockerfile" | "makefile" | "mk" | "conf"
         | "ini" | "nix" | "ex" | "exs" | "tf" | "hcl" => Lang::Hash,
@@ -760,8 +763,8 @@ fn tokenize(code: &str, lang: Lang) -> Vec<(Range<usize>, Token)> {
         let c = b[i];
         let rest = &code[i..];
         let comment = match lang {
-            Lang::Slash | Lang::Rust if rest.starts_with("//") => Some(line_end(i)),
-            Lang::Slash | Lang::Rust if rest.starts_with("/*") => {
+            Lang::Slash | Lang::Rust | Lang::Cpp if rest.starts_with("//") => Some(line_end(i)),
+            Lang::Slash | Lang::Rust | Lang::Cpp if rest.starts_with("/*") => {
                 Some(rest[2..].find("*/").map_or(b.len(), |n| i + n + 4))
             }
             Lang::Hash if c == b'#' => Some(line_end(i)),
@@ -797,10 +800,19 @@ fn tokenize(code: &str, lang: Lang) -> Vec<(Range<usize>, Token)> {
                 }
             }
         } else if c.is_ascii_digit() {
+            let digit = if rest.starts_with("0x") || rest.starts_with("0X") {
+                u8::is_ascii_hexdigit
+            } else {
+                u8::is_ascii_digit
+            };
             let mut j = i + 1;
             while j < b.len()
                 && (b[j].is_ascii_alphanumeric()
                     || matches!(b[j], b'_' | b'%')
+                    || (lang == Lang::Cpp
+                        && b[j] == b'\''
+                        && digit(&b[j - 1])
+                        && b.get(j + 1).is_some_and(digit))
                     || (b[j] == b'.' && b.get(j + 1).is_some_and(u8::is_ascii_digit)))
             {
                 j += 1;
@@ -1486,6 +1498,25 @@ mod tests {
         );
         assert_eq!(of("'界'", "rs"), [("'界'", Token::Text)]);
         assert!(tokenize("let x = 1;", lang("unknown")).is_empty());
+    }
+    #[test]
+    fn cpp_digit_separators_do_not_hide_the_following_comment() {
+        let code = "auto n = 1'000 + 0xFA'CE; char c = 'A'; // 件数";
+        for name in ["c++", "src/count.cpp"] {
+            let tokens: Vec<_> = tokenize(code, lang(name))
+                .into_iter()
+                .map(|(r, t)| (&code[r], t))
+                .collect();
+            assert_eq!(
+                tokens,
+                [
+                    ("1'000", Token::Number),
+                    ("0xFA'CE", Token::Number),
+                    ("'A'", Token::Text),
+                    ("// 件数", Token::Comment)
+                ]
+            );
+        }
     }
     #[test]
     fn quotes_are_local_to_their_line_except_backticks() {

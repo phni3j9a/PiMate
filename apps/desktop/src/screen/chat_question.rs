@@ -382,9 +382,7 @@ impl Desktop {
                     .into_any_element();
             }
         }
-        if self.front(w, cx).is_none() {
-            card = preedit_escape(card, form.read(cx).values.clone());
-        }
+        card = preedit_escape(card, form.read(cx).values.clone());
         let mut actions = div()
             .mt_2()
             .px(px(6.))
@@ -589,43 +587,42 @@ mod tests {
         );
     }
     #[gpui::test]
-    fn marked_escape_only_unmarks_and_next_escape_reaches_the_card(cx: &mut gpui::TestAppContext) {
-        use super::{Input, InputState, keys, preedit_escape};
-        use gpui::{prelude::*, *};
-        struct Card(Entity<InputState>, usize);
-        impl Render for Card {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .key_context("PiMate")
-                    .on_action(cx.listener(|this, _: &keys::EscapeTop, _, _| this.1 += 1))
-                    .child(preedit_escape(
-                        div().id("card").child(Input::new(&self.0)),
-                        vec![self.0.clone()],
-                    ))
-            }
-        }
-        cx.update(gpui_component::init);
-        cx.update(keys::init);
-        let mut card = None;
-        let (_, w) = cx.add_window_view(|w, cx| {
-            let input = cx.new(|cx| InputState::new(w, cx));
-            let view = cx.new(|_| Card(input, 0));
-            card = Some(view.clone());
-            gpui_component::Root::new(view, w, cx)
+    fn marked_escape_in_the_question_precedes_the_docked_inspector(cx: &mut gpui::TestAppContext) {
+        use super::Form;
+        use gpui::{EntityInputHandler, KeyUpEvent, Keystroke, px, size};
+        let field = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let observed = field.clone();
+        let _sub = cx.update(|cx| {
+            cx.observe_new(move |f: &mut Form, _, _| {
+                *observed.borrow_mut() = Some(f.values[0].clone())
+            })
         });
-        let card = card.unwrap();
-        let input = card.read_with(w, |c, _| c.0.clone());
+        let (app, w, _socket) = super::super::tests::open_chat(cx);
+        w.update(|_, cx| super::keys::init(cx));
+        w.simulate_resize(size(px(1440.), px(900.)));
+        w.simulate_keystrokes("secondary-shift-s");
+        let input = field.borrow_mut().take().unwrap();
         w.update(|w, cx| {
             input.update(cx, |s, cx| {
                 s.focus(w, cx);
                 s.replace_and_mark_text_in_range(None, "にほんご", None, w, cx);
             })
         });
+        w.run_until_parked();
+        assert!(
+            w.update(|w, cx| app.read(cx).front(w, cx) == Some(super::keys::Overlay::Inspector))
+        );
         w.simulate_keystrokes("escape");
         assert!(w.update(|w, cx| input.update(cx, |s, cx| s.marked_text_range(w, cx).is_none())));
-        assert_eq!(card.read_with(w, |c, _| c.1), 0);
+        assert!(
+            w.update(|w, cx| app.read(cx).front(w, cx) == Some(super::keys::Overlay::Inspector))
+        );
+        w.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("escape").unwrap(),
+        });
         w.simulate_keystrokes("escape");
-        assert_eq!(card.read_with(w, |c, _| c.1), 1);
+        assert!(w.update(|w, cx| app.read(cx).front(w, cx).is_none()));
+        assert!(w.debug_bounds("question-card").is_some());
     }
     #[gpui::test]
     fn panel_roundtrip_retains_only_the_same_pending_answer(cx: &mut gpui::TestAppContext) {
