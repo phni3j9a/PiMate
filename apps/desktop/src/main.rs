@@ -53,7 +53,7 @@ struct Desktop {
     keyboard_focus: bool,
     navigation: Option<screen::Navigation>,
     chat_keys: Option<(state::Page, Entity<screen::Inspector>)>,
-    row_action: Option<(String, String, u64, bool)>,
+    row_action: Option<(String, String, u64, screen::RowAction)>,
     slash_hidden: bool,
     slash_visible: bool,
     context_menu: Option<screen::context::OpenMenu>,

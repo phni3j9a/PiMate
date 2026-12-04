@@ -173,12 +173,12 @@ impl Desktop {
                 let panel = chat_media::Viewer::panel(&viewer, None, p, w, cx)?;
                 Some((viewer, panel))
             });
-        if let Some((host, pi, start, shutdown)) = self.row_action.take()
+        if let Some((host, pi, start, action)) = self.row_action.take()
             && key.host == host
             && key.instance == pi
             && rows.get("view", "startedAt").as_u64() == Some(start)
         {
-            if shutdown {
+            if action == RowAction::Shutdown {
                 self.confirm_shutdown(&page, w, cx)
             } else {
                 for viewer in self
@@ -192,7 +192,24 @@ impl Desktop {
                         cx.notify();
                     });
                 }
-                inspector.update(cx, |s, cx| s.load(page.clone(), None, true, cx));
+                match action {
+                    RowAction::Review => {
+                        inspector.update(cx, |s, cx| s.load(page.clone(), None, true, cx))
+                    }
+                    RowAction::Agents => inspector.update(cx, |s, cx| {
+                        s.tab = Some(Tab::Agents);
+                        cx.notify();
+                    }),
+                    RowAction::Github if github_available(rows, &host, &pi) => {
+                        Self::open_github_query(
+                            &page,
+                            &inspector,
+                            pimate_protocol::GitHubQuery::List,
+                            cx,
+                        )
+                    }
+                    _ => (),
+                }
             }
         }
         if let Some((viewer, panel)) = viewer {
@@ -574,9 +591,7 @@ impl Desktop {
                 })
                 .collect::<Vec<_>>()
                 .join(" · ");
-            let model = rows.get("view", "model")["name"]
-                .as_str()
-                .or_else(|| rows.get("view", "model")["id"].as_str())
+            let model = sheet_chat::model_display_name(rows, rows.get("view", "model"))
                 .unwrap_or("モデル")
                 .to_owned();
             let pg = page.clone();
@@ -589,7 +604,7 @@ impl Desktop {
             let focused = input.focus_handle(cx).is_focused(w) && !locked;
             main = main
                 .child(
-                    div()
+                    p.composer(focused)
                         .id("chat-composer")
                         .relative()
                         .children(suggestions.map(|s| {
@@ -632,19 +647,6 @@ impl Desktop {
                         .mx_4()
                         .mt(px(5.))
                         .pb(px(6.))
-                        .rounded(px(theme::R_COMPOSER))
-                        .bg(p.panel)
-                        .shadow(if focused {
-                            {
-                                let mut edges = p.shadow_field_focus();
-                                edges.push(theme::edge(1., p.accent));
-                                edges
-                            }
-                        } else {
-                            p.shadow_card()
-                        })
-                        .flex()
-                        .flex_col()
                         .children(self.attachments(&key, &page, p, w, cx))
                         .child(
                             super::context::editor(

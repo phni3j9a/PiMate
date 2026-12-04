@@ -20,6 +20,7 @@ mod providers;
 mod settings;
 mod sheet_chat;
 mod sheet_tree;
+mod syntax;
 mod theme;
 mod ui;
 use super::*;
@@ -68,6 +69,13 @@ fn pi_title<'a>(v: &'a Value, id: &'a str) -> &'a str {
         .filter(|s| !s.is_empty())
         .or_else(|| v["cwd"].as_str()?.rsplit('/').find(|s| !s.is_empty()))
         .unwrap_or(id)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowAction {
+    Review,
+    Agents,
+    Github,
+    Shutdown,
 }
 fn github_available(rows: &Rows, host: &str, pi: &str) -> bool {
     rows.get("host", "info")["github"] == true && rows.editor(host, pi).is_some()
@@ -220,6 +228,10 @@ impl Desktop {
             .selected
             .as_ref()
             .is_some_and(|(a, b)| a == &host && b == &pi);
+        let github = self
+            .machines
+            .get(&host)
+            .is_some_and(|m| github_available(&m.rows, &host, &pi));
         let row_host = host.clone();
         let row_pi = pi.clone();
         let start = v["startedAt"].as_u64();
@@ -265,17 +277,17 @@ impl Desktop {
                 let owner = app.clone();
                 let host = row_host.clone();
                 let n = new_nav.clone();
-                let on_row = |label, shutdown| {
+                let on_row = |label, icon, action| {
                     let owner = app.clone();
                     let host = row_host.clone();
                     let pi = row_pi.clone();
-                    context::menu_item(label, if shutdown { "power" } else { "diff" }, "")
+                    context::menu_item(label, icon, "")
                         .disabled(start.is_none())
                         .on_click(move |_, w, cx| {
                             let _ = owner.update(cx, |app, cx| {
                                 app.prepare_dialog(w, cx);
                                 if let Some(start) = start {
-                                    app.queue_row_action(&host, &pi, start, shutdown, cx);
+                                    app.queue_row_action(&host, &pi, start, action, cx);
                                 }
                             });
                         })
@@ -304,9 +316,13 @@ impl Desktop {
                         ),
                     )
                 })
-                .item(on_row("変更をレビュー", false))
+                .item(on_row("変更をレビュー", "diff", RowAction::Review))
+                .item(on_row("サブエージェント", "agents", RowAction::Agents))
+                .when(github, |m| {
+                    m.item(on_row("Issue と PR", "pr", RowAction::Github))
+                })
                 .separator()
-                .item(on_row("この Pi を終了…", true))
+                .item(on_row("この Pi を終了…", "power", RowAction::Shutdown))
             },
         )
     }
@@ -316,7 +332,7 @@ impl Desktop {
         host: &str,
         pi: &str,
         start: u64,
-        shutdown: bool,
+        action: RowAction,
         cx: &mut Context<Self>,
     ) {
         if self
@@ -339,7 +355,7 @@ impl Desktop {
         if self.selected.as_ref() == Some(&target) {
             self.state.sheet = None;
             self.sidebar_open = false;
-            self.row_action = Some((target.0, target.1, start, shutdown));
+            self.row_action = Some((target.0, target.1, start, action));
             cx.notify();
         }
     }
@@ -1921,7 +1937,13 @@ mod key_tests {
         w.simulate_input("other");
         press(w, "secondary-enter");
         assert!(app.read_with(w, |d, _| !d.palette_open
-            && d.row_action == Some(("fixture".into(), "other".into(), 2, false))
+            && d.row_action
+                == Some((
+                    "fixture".into(),
+                    "other".into(),
+                    2,
+                    super::RowAction::Review
+                ))
             && d.editor().is_none()));
         app.update(w, |d, cx| {
             d.machines.get_mut("fixture").unwrap().rows.apply(
@@ -2526,7 +2548,7 @@ mod key_tests {
         wait(w, "close-media");
         let row = wait(w, "context-pi-pi");
         w.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
-        press(w, "up up enter"); // The review entry precedes shutdown.
+        press(w, "down down down down enter"); // Open, copy path, new Pi, review.
         assert!(w.update(|w, cx| {
             let d = app.read(cx);
             d.front(w, cx) == Some(keys::Overlay::Inspector)
@@ -2539,6 +2561,41 @@ mod key_tests {
             assert!(n.page.as_ref().unwrap().visible(d));
             assert!(n.github.viewer.as_ref().unwrap().read(cx).table.is_none());
         });
+    }
+    #[gpui::test]
+    fn row_menu_opens_children_and_available_issues(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
+        fixture_pi_row(&app, w);
+        app.update(w, |d, cx| {
+            let m = d.machines.get_mut("key-menu").unwrap();
+            m.rows.apply(
+                (
+                    m.conn.snapshot().revision + 2,
+                    vec![pimate_core::Change::Upsert(pimate_core::Item {
+                        collection: "host".into(),
+                        id: "info".into(),
+                        position: 0,
+                        json: r#"{"github":true}"#.into(),
+                    })],
+                ),
+                || panic!(),
+            );
+            cx.notify();
+        });
+        for (keys, tab) in [
+            ("up up up enter", super::Tab::Agents),
+            ("up up enter", super::Tab::Github),
+        ] {
+            let row = wait(w, "context-pi-pi");
+            w.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+            press(w, keys);
+            assert!(
+                app.read_with(w, |d, cx| d.chat_keys.as_ref().unwrap().1.read(cx).tab
+                    == Some(tab))
+            );
+        }
     }
     #[gpui::test]
     fn agents_reselect_only_when_the_run_or_child_disappears(cx: &mut gpui::TestAppContext) {
@@ -2648,6 +2705,19 @@ mod key_tests {
                 .as_deref(),
             Some("new.rs")
         );
+        w.simulate_click(row, Default::default());
+        assert!(w.debug_bounds("review-key-hint").is_some());
+        press(w, "down enter");
+        assert!(app.read_with(w, |d, cx| {
+            d.input
+                .as_ref()
+                .unwrap()
+                .1
+                .read(cx)
+                .value()
+                .contains("next.rs:1\n> +next.rs")
+                && !d.sending
+        }));
         for _ in 0..60 {
             if w.debug_bounds("review-key-hint").is_some() {
                 break;

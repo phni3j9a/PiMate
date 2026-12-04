@@ -882,6 +882,19 @@ impl Desktop {
         if self.overlay_open(w, cx) || !page.visible(self) {
             return;
         }
+        if let Ok(key) = page.editor()
+            && let Some(room) = self.image_room(key)
+        {
+            let count = match &source {
+                ImageInput::Files(paths) => paths.len(),
+                ImageInput::Clipboard(_) => 1,
+            };
+            if count > room {
+                self.notice = format!("画像は {} 枚までです。", self.image_limit(key));
+                cx.notify();
+                return;
+            }
+        }
         let ticket = match self.start_picker(page) {
             Ok(t) => t,
             Err(e) => {

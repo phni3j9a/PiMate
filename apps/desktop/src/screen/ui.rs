@@ -38,6 +38,21 @@ pub(super) enum State {
 // ── 印・メーター ────────────────────────────────────────
 #[allow(dead_code)] // メーター・スイッチなどは段階2以降の画面で使う（見本は --gallery）。
 impl Colors {
+    pub(super) fn composer(&self, focused: bool) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(R_COMPOSER))
+            .bg(self.panel)
+            .shadow(if focused {
+                let mut edges = self.shadow_field_focus();
+                edges.push(theme::edge(1., self.accent));
+                edges
+            } else {
+                self.shadow_card()
+            })
+    }
+
     /// 状態の印。14px の枠の中央に四角を置く（丸は使わない）。
     pub(super) fn pixel(&self, state: State) -> Div {
         let frame = div()

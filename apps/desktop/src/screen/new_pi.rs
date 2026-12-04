@@ -526,7 +526,9 @@ impl Desktop {
                         .disabled(locked)
                         .label(
                             m.as_ref()
-                                .map(|m| format!("{} · {}", m.id, m.provider))
+                                .map(|m| {
+                                    format!("{} · {}", catalog_name(&f.catalog, m), m.provider)
+                                })
                                 .unwrap_or_else(|| default_label(&f.catalog)),
                         )
                         .on_click(cx.listener(move |_, _, _, cx| {
@@ -687,23 +689,13 @@ impl Desktop {
         let model = f
             .model
             .as_ref()
-            .map(|m| format!("{} · {}", m.id, m.provider))
+            .map(|m| format!("{} · {}", catalog_name(&f.catalog, m), m.provider))
             .unwrap_or_else(|| default_label(&f.catalog));
         let nav = n.clone();
         let msg = &f.message;
-        let composer = div()
+        let composer = p
+            .composer(msg.focus_handle(cx).is_focused(w))
             .w_full()
-            .flex()
-            .flex_col()
-            .rounded(px(theme::R_COMPOSER))
-            .bg(p.panel)
-            .shadow(if msg.focus_handle(cx).is_focused(w) {
-                let mut edges = p.shadow_field_focus();
-                edges.push(theme::edge(1., p.accent));
-                edges
-            } else {
-                p.shadow_card()
-            })
             .child(
                 context::editor(
                     div()
@@ -777,6 +769,7 @@ impl Desktop {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                .when(!n.read(cx).note.is_empty(), |v| v.child(p.caption(n.read(cx).note.clone())))
                 .child(composer)
                 .child(div().f11().text_center().text_color(p.ink3).child("起動後は、PC のターミナルで pimate attach を実行すると、同じ Pi の画面につなげます。")),
         )
@@ -788,6 +781,16 @@ fn block(title: &'static str, p: &Colors) -> Div {
         .flex_col()
         .gap(px(8.))
         .child(div().label(p).child(title))
+}
+fn catalog_name<'a>(catalog: &'a Value, model: &'a ModelRef) -> &'a str {
+    catalog["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|v| v["provider"] == model.provider && v["id"] == model.id)
+        .and_then(|v| v["name"].as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&model.id)
 }
 fn default_label(c: &Value) -> String {
     let saved = &c["default"];
@@ -844,6 +847,12 @@ mod tests {
     fn default_model_and_scoped_path_completion() {
         use super::*;
         let mut c = serde_json::json!({"default":{"model":{"provider":"a","id":"m"},"thinking":"high"},"models":[{"id":"m","provider":"b","name":"other"},{"id":"m","provider":"a","name":"選択","thinkingLevels":["off","high"]}]});
+        let model = ModelRef {
+            provider: "a".into(),
+            id: "m".into(),
+        };
+        assert_eq!(catalog_name(&Value::Null, &model), "m");
+        assert_eq!(catalog_name(&c, &model), "選択");
         assert_eq!(default_label(&c), "Pi の既定（選択 · high）");
         c["models"][1]["thinkingLevels"] = serde_json::json!(["off"]);
         assert_eq!(default_label(&c), "Pi の既定（選択）");

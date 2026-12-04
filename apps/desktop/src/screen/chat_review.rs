@@ -764,6 +764,7 @@ impl Desktop {
                                 (fi, ri),
                                 (f.path.clone(), pan_max),
                                 pg,
+                                focus.clone(),
                                 ins,
                                 p,
                                 cx,
@@ -989,6 +990,7 @@ impl Desktop {
         (fi, ri): (usize, usize),
         (path, pan_max): (SharedString, f32),
         pg: &Page,
+        focus: FocusHandle,
         ins: &Entity<Inspector>,
         p: &Colors,
         cx: &mut Context<Self>,
@@ -1005,8 +1007,9 @@ impl Desktop {
         let line = line
             .when(!selected, |d| d.hover(|s| s.bg(p.hover_panel)))
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                // 押しても入力欄のフォーカス（変換中の文字）は動かさない。
+                // 選択直後の Enter は送信ではなく引用にする。
                 w.prevent_default();
+                focus.focus(w);
                 press.update(cx, |s, cx| {
                     s.press(fi, ri, e.modifiers.shift);
                     cx.notify()
