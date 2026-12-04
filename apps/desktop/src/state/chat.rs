@@ -327,7 +327,7 @@ fn image_limit(r: &Rows) -> usize {
         .unwrap_or(1)
         .min(4) as usize
 }
-enum SubmitKind {
+pub(crate) enum SubmitKind {
     Open(String),
     Sheet(SheetAction),
     Send,
@@ -336,7 +336,7 @@ pub struct Submission {
     page: Page,
     text: String,
     images: Vec<p::PromptImage>,
-    kind: SubmitKind,
+    pub(crate) kind: SubmitKind,
     _lock: Arc<()>,
 }
 pub struct Accepted {

@@ -207,7 +207,7 @@ impl State {
                         params: params.clone(),
                         known: self.known(),
                     });
-                    self.put("draft",id,json!({"instanceId":target.instance,"sessionId":target.session,"params":params,"status":"sending"}));
+                    self.put("draft",id,json!({"instanceId":target.instance,"sessionId":target.session,"startedAt":self.get("view","startedAt"),"params":params,"status":"sending"}));
                 }
                 return Ok(rc(id, target, "prompt", params));
             }

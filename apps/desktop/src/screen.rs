@@ -2649,10 +2649,25 @@ mod key_tests {
         w.update(|_, cx| keys::init(cx));
         let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
         let page = app.read_with(w, |d, _| d.background_chat().unwrap());
+        let rev = app.read_with(w, |d, _| d.machines["key-menu"].conn.snapshot().revision) + 1;
+        let draft = |id, start| {
+            row_item(
+                "draft",
+                id,
+                serde_json::json!({"startedAt":start,"instanceId":"pi","sessionId":"same","status":"unconfirmed"}),
+            )
+        };
         press(w, "secondary-n");
         app.update(w, |d, cx| {
-            d.submission_failed(&page, crate::Error::OutcomeUnknown);
-            cx.notify()
+            d.machines.get_mut("key-menu").unwrap().rows.apply(
+                (
+                    rev,
+                    vec![draft("first", 1), draft("second", 1), draft("old", 0)],
+                ),
+                || panic!(),
+            );
+            d.submission_failed(&page, crate::Error::OutcomeUnknown, true);
+            cx.notify();
         });
         w.run_until_parked();
         assert!(w.debug_bounds("unknown-send").is_none());
@@ -2662,12 +2677,41 @@ mod key_tests {
         assert!(w.debug_bounds("unknown-send").is_none());
         app.update(w, |d, cx| d.select("key-menu".into(), "pi".into(), cx));
         wait(w, "unknown-send");
+        for (offset, id, remaining) in [(1, "first", true), (2, "second", false)] {
+            app.update(w, |d, cx| {
+                d.machines.get_mut("key-menu").unwrap().rows.apply(
+                    (
+                        rev + offset,
+                        vec![pimate_core::Change::Remove {
+                            collection: "draft".into(),
+                            id: id.into(),
+                        }],
+                    ),
+                    || panic!(),
+                );
+                cx.notify();
+            });
+            assert_eq!(app.read_with(w, |d, _| d.unknown_send()), remaining);
+        }
+    }
+    #[gpui::test]
+    fn palette_model_without_a_host_write_keeps_unknown_command(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
         app.update(w, |d, cx| {
-            d.start_send_notice(&page);
+            let page = d.background_chat().unwrap();
+            d.submission_failed(&page, crate::Error::OutcomeUnknown, false);
             cx.notify()
         });
-        w.run_until_parked();
-        assert!(w.debug_bounds("unknown-send").is_none());
+        wait(w, "unknown-send");
+        press(w, "secondary-k");
+        w.simulate_input("/model");
+        press(w, "enter");
+        assert!(app.read_with(w, |d, _| d.active_sheet().map(|s| s.kind)
+            == Some(state::SheetPage::Model)));
+        press(w, "escape");
+        assert!(app.read_with(w, |d, _| d.active_sheet().is_none() && d.unknown_send()));
     }
     #[gpui::test]
     fn agents_reselect_only_when_the_run_or_child_disappears(cx: &mut gpui::TestAppContext) {
@@ -2833,7 +2877,7 @@ mod key_tests {
         });
         let question = serde_json::json!({"kind":"questionnaire","title":"Q","questions":[{"question":"Q","options":[{"label":"A"}]}]});
         app.update(w, |d, cx| {
-            d.submission_failed(&page, crate::Error::OutcomeUnknown);
+            d.submission_failed(&page, crate::Error::OutcomeUnknown, false);
             let m = d.machines.get_mut("key-menu").unwrap();
             m.rows.apply(
                 (

@@ -24,7 +24,7 @@ pub(crate) struct DesktopState {
     pub sheet: Option<Sheet>,
     pub attachments: Attachments,
     pub settings: Settings,
-    unknown_sends: std::collections::HashMap<EditorKey, Value>,
+    unknown_commands: std::collections::HashMap<EditorKey, Value>,
     pub instructions: Instructions,
 }
 #[derive(Clone)]
@@ -40,12 +40,16 @@ pub(crate) struct Page {
 impl Desktop {
     pub(crate) fn start_send_notice(&mut self, page: &Page) {
         if let Ok(key) = page.editor() {
-            self.state.unknown_sends.remove(key);
+            self.state.unknown_commands.remove(key);
         }
         self.notice.clear();
     }
-    pub(crate) fn submission_failed(&mut self, page: &Page, error: Error) {
+    pub(crate) fn submission_failed(&mut self, page: &Page, error: Error, uses_draft: bool) {
         if Self::known_send_error(error).is_none() {
+            // 通常送信は中核の draft が唯一の判定元。照合済みの警告を再生成しない。
+            if uses_draft {
+                return;
+            }
             // 配信後に選択や接続が変わっても、同じ登録の元の会話だけに知らせる。
             if let Ok(key) = page.editor()
                 && self
@@ -54,7 +58,7 @@ impl Desktop {
                     .is_some_and(|m| page.conn.ptr_eq(&Arc::downgrade(&m.conn)))
             {
                 self.state
-                    .unknown_sends
+                    .unknown_commands
                     .insert(key.clone(), page.start.clone());
             }
         } else if page.visible(self) {
@@ -62,11 +66,17 @@ impl Desktop {
         }
     }
     pub(crate) fn unknown_send(&self) -> bool {
-        !self.state.unknown_sends.is_empty()
-            && self.editor().is_some_and(|key| {
-                self.state.unknown_sends.get(&key)
-                    == Some(self.machines[&key.host].rows.get("view", "startedAt"))
-            })
+        self.editor().is_some_and(|key| {
+            let rows = &self.machines[&key.host].rows;
+            let start = rows.get("view", "startedAt");
+            self.state.unknown_commands.get(&key) == Some(start)
+                || rows.group("draft").iter().any(|(_, d)| {
+                    d["status"] == "unconfirmed"
+                        && d["instanceId"] == key.instance
+                        && d["sessionId"].as_str() == key.session.as_deref()
+                        && &d["startedAt"] == start
+                })
+        })
     }
     pub(crate) fn open_machine(&mut self, id: &str) -> Result<Page, Error> {
         let machine = self.machines.get(id).ok_or(Error::StaleTarget)?;
@@ -207,7 +217,7 @@ impl DesktopState {
         host: &str,
         drafts: &mut std::collections::HashMap<EditorKey, String>,
     ) {
-        self.unknown_sends.retain(|k, _| k.host != host);
+        self.unknown_commands.retain(|k, _| k.host != host);
         self.registration.connection_errors.remove(host);
         self.attachments.forget(host);
         self.instructions.forget(host);

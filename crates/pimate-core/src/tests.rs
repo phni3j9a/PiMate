@@ -34,6 +34,19 @@ fn rc(m: pimate_protocol::RcMethod, v: Value) -> Operation {
     }
 }
 #[test]
+fn draft_keeps_its_original_start_without_changing_the_request() {
+    let mut s = view();
+    s.put("view", "startedAt", json!(10));
+    let frame = s.prepare("p", send("hello", vec![]), true).unwrap();
+    assert_eq!(
+        frame,
+        json!({"type":"rc","instanceId":"i","request":{"id":"p","method":"prompt","params":{"text":"hello","deliverAs":"steer"},"expectInstanceId":"i","expectSessionId":"s"}})
+    );
+    s.put("view", "startedAt", json!(20));
+    s.draft_status("p", "unconfirmed");
+    assert_eq!(s.get("draft", "p")["startedAt"], 10);
+}
+#[test]
 fn stream_updates_only_the_target_and_history_uses_first_position_last_content() {
     let mut s = view();
     sync(

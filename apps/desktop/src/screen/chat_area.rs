@@ -894,7 +894,10 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.sending = true;
-        self.start_send_notice(page);
+        let uses_draft = matches!(t.kind, state::SubmitKind::Send);
+        if !matches!(t.kind, state::SubmitKind::Open(_)) {
+            self.start_send_notice(page);
+        }
         let page = page.clone();
         cx.spawn_in(w, async move |this, cx| {
             let result = t.submit().await;
@@ -925,7 +928,7 @@ impl Desktop {
                             this.finish_send_notice(Ok(String::new()));
                         }
                     }
-                    Err(e) => this.submission_failed(&page, e),
+                    Err(e) => this.submission_failed(&page, e, uses_draft),
                 };
                 cx.notify();
             });
