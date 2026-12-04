@@ -398,27 +398,27 @@ impl WaylandWindowStatePtr {
                         state.resize_throttle = true;
                     }
                     if !configure.fullscreen && !configure.maximized {
-                        configure.size =
-                            compute_outer_size(state.inset(), configure.size, state.tiling);
                         if got_unmaximized && configure.size.is_none() {
                             // A 0×0 configure lets the client choose. The saved size may
                             // predate the first output event or belong to a larger monitor.
-                            let saved = state.window_bounds.size;
+                            // configure_bounds and min_size describe geometry without shadows.
+                            let saved =
+                                inset_by_tiling(state.window_bounds, state.inset(), state.tiling)
+                                    .size;
                             let limit = state.recommended_bounds.unwrap_or(state.bounds.size);
-                            let restore = if saved.width > limit.width
-                                || saved.height > limit.height
-                            {
-                                let minimum =
-                                    compute_outer_size(state.inset(), state.min_size, state.tiling)
-                                        .unwrap_or_default();
-                                saved
-                                    .min(&limit.map(|v| v * 0.78).max(&minimum))
-                                    .min(&limit)
-                            } else {
-                                saved
-                            };
-                            configure.size = Some(restore);
+                            configure.size = Some(
+                                if saved.width > limit.width || saved.height > limit.height {
+                                    let minimum = state.min_size.unwrap_or_default();
+                                    saved
+                                        .min(&limit.map(|v| v * 0.78).max(&minimum))
+                                        .min(&limit)
+                                } else {
+                                    saved
+                                },
+                            );
                         }
+                        configure.size =
+                            compute_outer_size(state.inset(), configure.size, state.tiling);
                         if let Some(size) = configure.size {
                             state.window_bounds = Bounds {
                                 origin: Point::default(),

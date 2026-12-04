@@ -4,7 +4,6 @@ import csv
 import io
 import json
 import os
-import re
 import signal
 import socket
 from pathlib import Path
@@ -399,26 +398,33 @@ if mode == 'check':
     assert subprocess.check_output(['wl-paste', '--no-newline'], text=True, timeout=2) == text, 'text paste did not reach composer'
     print('check: external Wayland text pasted')
 
-    # Check the geometry actually committed to Mutter, not the app's startup size calculation.
-    geometry = re.compile(rb'xdg_surface@\d+\.set_window_geometry\(\d+, \d+, (\d+), (\d+)\)')
-    def toggle_maximized(trace, before):
+    # Measure the presented window: set_window_geometry can precede its first restored frame.
+    def window_size():
+        path = Path('window.png').resolve()
+        path.unlink(missing_ok=True)
+        ok, _ = shot.ScreenshotWindow(False, False, False, str(path))
+        assert ok
+        with Image.open(path) as image:
+            return image.size
+
+    def toggle_maximized(before):
         seat.NotifyKeyboardKeysym(0xffe9, True)
         key(0xffc7)  # Alt+F10
         seat.NotifyKeyboardKeysym(0xffe9, False)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            for width, height in geometry.findall(trace.read()):
-                size = (int(width), int(height))
-                if size != before:
-                    return size
+            size = window_size()
+            if size != before:
+                return size
             time.sleep(.05)
         raise AssertionError(f'window stayed at {before}')
 
-    with open('app.log', 'rb') as trace:
-        maximized = tuple(map(int, geometry.findall(trace.read())[-1]))
-        for _ in range(2):
-            restored = toggle_maximized(trace, maximized)
-            assert all(a <= b for a, b in zip(restored, maximized)), (restored, maximized)
-            assert toggle_maximized(trace, restored) == maximized
-    print('check: two restores fit the maximized work area')
+    maximized = window_size()
+    first = toggle_maximized(maximized)
+    assert all(a <= b for a, b in zip(first, maximized)), (first, maximized)
+    assert toggle_maximized(first) == maximized
+    second = toggle_maximized(maximized)
+    assert second == first, (first, second)
+    assert toggle_maximized(second) == maximized
+    print(f'check: both restores fit the work area at {first}')
 seat.Stop()
