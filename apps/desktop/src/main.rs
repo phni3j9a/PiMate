@@ -15,6 +15,7 @@ use std::{
     sync::Arc,
 };
 
+const NOT_SENT: &str = "送信されませんでした。接続先を確認してください。";
 const UNKNOWN_SEND: &str = "結果不明です。再送前に履歴を確認してください";
 const PAIRED: &str = "登録しました";
 struct Machine {

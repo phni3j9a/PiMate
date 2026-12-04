@@ -24,7 +24,7 @@ pub(crate) struct DesktopState {
     pub sheet: Option<Sheet>,
     pub attachments: Attachments,
     pub settings: Settings,
-    unknown_commands: std::collections::HashMap<EditorKey, Value>,
+    submission_notices: std::collections::HashMap<EditorKey, (Value, &'static str)>,
     pub instructions: Instructions,
 }
 #[derive(Clone)]
@@ -40,43 +40,60 @@ pub(crate) struct Page {
 impl Desktop {
     pub(crate) fn start_send_notice(&mut self, page: &Page) {
         if let Ok(key) = page.editor() {
-            self.state.unknown_commands.remove(key);
+            self.state.submission_notices.remove(key);
         }
         self.notice.clear();
     }
     pub(crate) fn submission_failed(&mut self, page: &Page, error: Error, uses_draft: bool) {
-        if Self::known_send_error(error).is_none() {
-            // 通常送信は中核の draft が唯一の判定元。照合済みの警告を再生成しない。
-            if uses_draft {
+        let notice = match error {
+            Error::Offline if uses_draft => crate::NOT_SENT,
+            e if Self::known_send_error(e).is_none() => {
+                // 通常送信の不明な結果は中核の未確認 draft だけで判定する。
+                if uses_draft {
+                    return;
+                }
+                crate::UNKNOWN_SEND
+            }
+            _ => {
+                if page.visible(self) {
+                    self.finish_send_notice(Err(error));
+                }
                 return;
             }
-            // 配信後に選択や接続が変わっても、同じ登録の元の会話だけに知らせる。
-            if let Ok(key) = page.editor()
-                && self
-                    .machines
-                    .get(&key.host)
-                    .is_some_and(|m| page.conn.ptr_eq(&Arc::downgrade(&m.conn)))
-            {
-                self.state
-                    .unknown_commands
-                    .insert(key.clone(), page.start.clone());
-            }
-        } else if page.visible(self) {
-            self.finish_send_notice(Err(error));
+        };
+        if let Ok(key) = page.editor()
+            && self
+                .machines
+                .get(&key.host)
+                .is_some_and(|m| page.conn.ptr_eq(&Arc::downgrade(&m.conn)))
+        {
+            self.state
+                .submission_notices
+                .insert(key.clone(), (page.start.clone(), notice));
         }
     }
-    pub(crate) fn unknown_send(&self) -> bool {
-        self.editor().is_some_and(|key| {
+    pub(crate) fn send_notices(&self) -> Vec<&'static str> {
+        let mut notices = vec![];
+        if let Some(key) = self.editor() {
             let rows = &self.machines[&key.host].rows;
             let start = rows.get("view", "startedAt");
-            self.state.unknown_commands.get(&key) == Some(start)
-                || rows.group("draft").iter().any(|(_, d)| {
+            if let Some((sent_at, note)) = self.state.submission_notices.get(&key)
+                && sent_at == start
+            {
+                notices.push(*note);
+            }
+            if !notices.contains(&crate::UNKNOWN_SEND)
+                && rows.group("draft").iter().any(|(_, d)| {
                     d["status"] == "unconfirmed"
                         && d["instanceId"] == key.instance
                         && d["sessionId"].as_str() == key.session.as_deref()
                         && &d["startedAt"] == start
                 })
-        })
+            {
+                notices.push(crate::UNKNOWN_SEND);
+            }
+        }
+        notices
     }
     pub(crate) fn open_machine(&mut self, id: &str) -> Result<Page, Error> {
         let machine = self.machines.get(id).ok_or(Error::StaleTarget)?;
@@ -102,6 +119,18 @@ impl Desktop {
     }
 }
 impl DesktopState {
+    pub(crate) fn unsent_sessions<'a>(
+        &'a self,
+        host: &'a str,
+        pi: &'a str,
+    ) -> impl Iterator<Item = &'a str> {
+        self.submission_notices
+            .iter()
+            .filter(move |(key, (_, note))| {
+                key.host == host && key.instance == pi && *note == crate::NOT_SENT
+            })
+            .map(|(key, _)| key.session.as_deref().unwrap_or("新規セッション"))
+    }
     pub fn close_page(&mut self) {
         self.page = Arc::new(());
         self.sheet = None;
@@ -217,7 +246,7 @@ impl DesktopState {
         host: &str,
         drafts: &mut std::collections::HashMap<EditorKey, String>,
     ) {
-        self.unknown_commands.retain(|k, _| k.host != host);
+        self.submission_notices.retain(|k, _| k.host != host);
         self.registration.connection_errors.remove(host);
         self.attachments.forget(host);
         self.instructions.forget(host);

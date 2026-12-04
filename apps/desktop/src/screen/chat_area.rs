@@ -59,6 +59,12 @@ impl Desktop {
                 .flex()
                 .flex_col()
                 .child(banner)
+                .children(self.state.unsent_sessions(h, pi).map(|dest| {
+                    p.caption(format!("{NOT_SENT}（送信先: {dest}）"))
+                        .text_color(p.wait_ink)
+                        .px_4()
+                        .py_1()
+                }))
                 .when(count > 0, |d| {
                     d.child(
                         div()

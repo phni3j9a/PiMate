@@ -675,13 +675,20 @@ impl Desktop {
         if let Some(notice) = self.registration_notice(p, cx) {
             notices.push(notice.mx(px(16.)).mt(px(10.)));
         }
-        if self.unknown_send() {
+        for note in self.send_notices() {
             notices.push(
-                p.caption(UNKNOWN_SEND)
+                p.caption(note)
                     .text_color(p.wait_ink)
                     .px(px(16.))
                     .py(px(6.))
-                    .debug_selector(|| "unknown-send".into()),
+                    .debug_selector(move || {
+                        if note == UNKNOWN_SEND {
+                            "unknown-send"
+                        } else {
+                            "not-sent"
+                        }
+                        .into()
+                    }),
             );
         }
         if !self.notice.is_empty() {
@@ -2691,8 +2698,42 @@ mod key_tests {
                 );
                 cx.notify();
             });
-            assert_eq!(app.read_with(w, |d, _| d.unknown_send()), remaining);
+            assert_eq!(
+                app.read_with(w, |d, _| d.send_notices().contains(&crate::UNKNOWN_SEND)),
+                remaining
+            );
         }
+    }
+    #[gpui::test]
+    fn unsent_prompt_keeps_the_origin_editor_and_never_becomes_an_unknown_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
+        let page = app.read_with(w, |d, _| d.background_chat().unwrap());
+        press(w, "secondary-l");
+        w.simulate_input("keep this text");
+        app.update(w, |d, cx| {
+            d.select("key-menu".into(), "other".into(), cx);
+            d.submission_failed(&page, crate::Error::Offline, true);
+        });
+        assert!(app.read_with(w, |d, _| d.send_notices().is_empty()));
+        app.update(w, |d, cx| d.select("key-menu".into(), "pi".into(), cx));
+        wait(w, "not-sent");
+        app.read_with(w, |d, cx| {
+            assert_eq!(d.send_notices(), [crate::NOT_SENT]);
+            assert_eq!(
+                d.input.as_ref().unwrap().1.read(cx).value().as_str(),
+                "keep this text"
+            );
+            assert_eq!(
+                d.state
+                    .unsent_sessions("key-menu", "pi")
+                    .collect::<Vec<_>>(),
+                ["same"]
+            );
+        });
     }
     #[gpui::test]
     fn palette_model_without_a_host_write_keeps_unknown_command(cx: &mut gpui::TestAppContext) {
@@ -2711,7 +2752,8 @@ mod key_tests {
         assert!(app.read_with(w, |d, _| d.active_sheet().map(|s| s.kind)
             == Some(state::SheetPage::Model)));
         press(w, "escape");
-        assert!(app.read_with(w, |d, _| d.active_sheet().is_none() && d.unknown_send()));
+        assert!(app.read_with(w, |d, _| d.active_sheet().is_none()
+            && d.send_notices().contains(&crate::UNKNOWN_SEND)));
     }
     #[gpui::test]
     fn agents_reselect_only_when_the_run_or_child_disappears(cx: &mut gpui::TestAppContext) {
