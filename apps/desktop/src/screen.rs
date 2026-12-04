@@ -270,31 +270,13 @@ impl Desktop {
                     let owner = app.clone();
                     let host = row_host.clone();
                     let pi = row_pi.clone();
-                    let nav = new_nav.clone();
                     context::menu_item(label, if shutdown { "power" } else { "diff" }, "")
                         .disabled(start.is_none())
                         .on_click(move |_, w, cx| {
                             let _ = owner.update(cx, |app, cx| {
                                 app.prepare_dialog(w, cx);
-                                let Some(start) = start else { return };
-                                if app.machines.get(&host).is_none_or(|m| {
-                                    m.rows.get("instance", &pi)["startedAt"].as_u64() != Some(start)
-                                }) {
-                                    return;
-                                }
-                                if nav.read(cx).route != Route::Home
-                                    && !app.navigate(&nav, Route::Home, cx)
-                                {
-                                    return;
-                                }
-                                if app.selected.as_ref() != Some(&(host.clone(), pi.clone())) {
-                                    app.select(host.clone(), pi.clone(), cx);
-                                }
-                                if app.selected.as_ref() == Some(&(host.clone(), pi.clone())) {
-                                    app.state.sheet = None;
-                                    app.row_action =
-                                        Some((host.clone(), pi.clone(), start, shutdown));
-                                    cx.notify();
+                                if let Some(start) = start {
+                                    app.queue_row_action(&host, &pi, start, shutdown, cx);
                                 }
                             });
                         })
@@ -328,6 +310,39 @@ impl Desktop {
                 .item(on_row("この Pi を終了…", true))
             },
         )
+    }
+    /// 表示していた Pi の起動時刻を確認してから選び、購読成立後に操作する。
+    fn queue_row_action(
+        &mut self,
+        host: &str,
+        pi: &str,
+        start: u64,
+        shutdown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .machines
+            .get(host)
+            .is_none_or(|m| m.rows.get("instance", pi)["startedAt"].as_u64() != Some(start))
+        {
+            return;
+        }
+        let Some(nav) = self.navigation.clone() else {
+            return;
+        };
+        if nav.read(cx).route != Route::Home && !self.navigate(&nav, Route::Home, cx) {
+            return;
+        }
+        let target = (host.to_owned(), pi.to_owned());
+        if self.selected.as_ref() != Some(&target) {
+            self.select(target.0.clone(), target.1.clone(), cx);
+        }
+        if self.selected.as_ref() == Some(&target) {
+            self.state.sheet = None;
+            self.sidebar_open = false;
+            self.row_action = Some((target.0, target.1, start, shutdown));
+            cx.notify();
+        }
     }
     /// サイドバー（ベース面）。上端はウィンドウを動かす持ち手で、macOS は信号ボタンの場所を空け、
     /// ほかはマークを置く。設定を開いている間は、Pi の一覧の代わりに設定の項目を出す。
@@ -1748,6 +1763,67 @@ mod key_tests {
             assert!(!d.palette_open && d.size > before && !d.sending && d.notice.is_empty());
             assert_eq!(d.input.as_ref().unwrap().1.read(cx).value().as_str(), "d");
         });
+    }
+    #[gpui::test]
+    fn palette_number_requires_fresh_press_and_visible_pi(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        press(w, "secondary-l");
+        w.simulate_keystrokes("1 secondary-k secondary-1");
+        assert!(app.read_with(w, |d, _| d.palette_open));
+        release(w, "secondary-1");
+        w.simulate_input("設定");
+        press(w, "secondary-1 secondary-enter");
+        assert!(app.read_with(w, |d, _| d.palette_open));
+        press(w, "escape secondary-k secondary-1");
+        assert!(!app.read_with(w, |d, _| d.palette_open));
+    }
+    #[gpui::test]
+    fn palette_review_waits_for_selected_pi(cx: &mut gpui::TestAppContext) {
+        use pimate_core::{Change, Item};
+        use serde_json::json;
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        let row = |c: &str, id: &str, v: serde_json::Value| {
+            Change::Upsert(Item {
+                collection: c.into(),
+                id: id.into(),
+                position: 1,
+                json: v.to_string(),
+            })
+        };
+        app.update(w, |d, cx| {
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (2, vec![row("instance", "other", json!({"startedAt":2}))]),
+                || panic!(),
+            );
+            cx.notify();
+        });
+        press(w, "secondary-k");
+        w.simulate_input("other");
+        press(w, "secondary-enter");
+        assert!(app.read_with(w, |d, _| !d.palette_open
+            && d.row_action == Some(("fixture".into(), "other".into(), 2, false))
+            && d.editor().is_none()));
+        app.update(w, |d, cx| {
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (
+                    3,
+                    vec![
+                        row("view", "instanceId", json!("other")),
+                        row("view", "startedAt", json!(2)),
+                    ],
+                ),
+                || panic!(),
+            );
+            d.epoch += 1;
+            cx.notify();
+        });
+        w.run_until_parked();
+        assert!(
+            app.read_with(w, |d, cx| d.chat_keys.as_ref().unwrap().1.read(cx).tab
+                == Some(super::Tab::Review))
+        );
     }
     #[gpui::test]
     fn close_palette_with_space_held_returns_to_composer(cx: &mut gpui::TestAppContext) {

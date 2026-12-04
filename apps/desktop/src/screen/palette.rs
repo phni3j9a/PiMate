@@ -2,9 +2,29 @@ use super::*;
 use keys::{Command, SHORTCUTS};
 #[derive(Clone)]
 enum Choice {
-    Pi(String, String),
+    Pi(String, String, Option<u64>),
     Slash(state::Page, String),
     App(Command),
+}
+impl Choice {
+    fn opens_pane(&self, app: &Desktop, cx: &App) -> bool {
+        match self {
+            Self::Pi(_, _, started) => started.is_some(),
+            Self::App(c @ (Command::Review | Command::Agents | Command::Github)) => {
+                app.navigation
+                    .as_ref()
+                    .is_some_and(|n| n.read(cx).route == Route::Home)
+                    && app.chat_keys.as_ref().is_some_and(|(pg, _)| {
+                        pg.visible(app)
+                            && (*c != Command::Github
+                                || app.selected.as_ref().is_some_and(|(h, i)| {
+                                    github_available(&app.machines[h].rows, h, i)
+                                }))
+                    })
+            }
+            _ => false,
+        }
+    }
 }
 impl Desktop {
     pub(super) fn open_palette(&mut self, shortcuts: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -57,13 +77,16 @@ impl Desktop {
             self.restore_input(w, cx);
         }
     }
-    fn choose(&mut self, choice: &Choice, w: &mut Window, cx: &mut Context<Self>) {
-        if self.front(w, cx) != Some(keys::Overlay::Palette) {
+    fn choose(&mut self, choice: &Choice, pane: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.front(w, cx) != Some(keys::Overlay::Palette)
+            || (pane && !choice.opens_pane(self, cx))
+        {
             return;
         }
         self.close_palette(w, cx);
         match choice {
-            Choice::Pi(h, i) => {
+            Choice::Pi(h, i, Some(start)) if pane => self.queue_row_action(h, i, *start, false, cx),
+            Choice::Pi(h, i, _) => {
                 if let Some(nav) = self.navigation.clone()
                     && self.navigate(&nav, Route::Home, cx)
                 {
@@ -122,6 +145,7 @@ impl Desktop {
         let app_only = query.starts_with('>');
         let query = query.trim_start_matches('>').trim();
         let mut items = Vec::new();
+        let mut numbered: [Option<Choice>; 9] = Default::default();
         if !app_only {
             for (idx, (h, i, wait)) in self.pi_order().into_iter().enumerate() {
                 let data = self.machines[&h].rows.get("instance", &i);
@@ -176,7 +200,11 @@ impl Desktop {
                     .when(idx < 9, |r| {
                         r.child(p.kbd([ui::MOD, &(idx + 1).to_string()]))
                     });
-                items.push((if wait { "要対応" } else { "Pi" }, row, Choice::Pi(h, i)));
+                let choice = Choice::Pi(h, i, data["startedAt"].as_u64());
+                if let Some(slot) = numbered.get_mut(idx) {
+                    *slot = Some(choice.clone());
+                }
+                items.push((if wait { "要対応" } else { "Pi" }, row, choice));
             }
         }
         let cmd_row = |lead, title: String, sub: String| {
@@ -241,6 +269,8 @@ impl Desktop {
         let mut active_row = ix;
         let mut section_count = 0;
         let choice = items.get(ix).map(|i| i.2.clone());
+        let pane = choice.clone().filter(|c| c.opens_pane(self, cx));
+        let can_pane = pane.is_some();
         for (i, (section, row, choice)) in items.into_iter().enumerate() {
             if section != group {
                 group = section;
@@ -258,7 +288,7 @@ impl Desktop {
                     .h(px(34.))
                     .px(px(10.))
                     .child(row)
-                    .on_click(cx.listener(move |app, _, w, cx| app.choose(&choice, w, cx))),
+                    .on_click(cx.listener(move |app, _, w, cx| app.choose(&choice, false, w, cx))),
             );
         }
         Some(
@@ -288,11 +318,26 @@ impl Desktop {
                                 cx.notify();
                             }
                         }))
+                        .on_action(cx.listener(move |app, n: &keys::PickNumber, w, cx| {
+                            app.consumed_keys.insert((n.0 + 1).to_string(), None);
+                            if !input_marked(app, w, cx)
+                                && let Some(Some(choice)) = numbered.get(n.0)
+                            {
+                                app.choose(choice, false, w, cx);
+                            }
+                        }))
+                        .on_action(cx.listener(move |app, _: &keys::PickPane, w, cx| {
+                            if !input_marked(app, w, cx)
+                                && let Some(choice) = &pane
+                            {
+                                app.choose(choice, true, w, cx);
+                            }
+                        }))
                         .on_action(cx.listener(move |app, _: &keys::PickEnter, w, cx| {
                             if !input_marked(app, w, cx)
                                 && let Some(choice) = &choice
                             {
-                                app.choose(choice, w, cx);
+                                app.choose(choice, false, w, cx);
                             }
                         }))
                         .child(
@@ -322,6 +367,10 @@ impl Desktop {
                                 .child(p.caption("移動"))
                                 .child(p.kbd(["↩"]))
                                 .child(p.caption("開く"))
+                                .when(can_pane, |d| {
+                                    d.child(p.kbd([ui::MOD, "↩"]))
+                                        .child(p.caption("右ペインで開く"))
+                                })
                                 .child(div().flex_1())
                                 .child(p.caption("名前・フォルダ・コマンド名で絞り込めます")),
                         ),
@@ -375,6 +424,7 @@ impl Desktop {
                 ("改行", &["shift-enter"]),
                 ("停止（作業中）", &["escape"]),
                 ("入力欄へ", &["secondary-l"]),
+                ("会話を上／下にスクロール", &["pageup", "pagedown"]),
                 ("会話の末尾へ", &["secondary-end"]),
             ],
         );
@@ -404,6 +454,7 @@ impl Desktop {
                 ("サイドバーを出す／隠す", &["secondary-b"]),
                 ("次のペインへ", &["f6"]),
                 ("文字を大きく／小さく", &["secondary-+", "secondary--"]),
+                ("文字を標準サイズに", &["secondary-0"]),
                 ("設定", &["secondary-,"]),
                 ("この一覧", &["secondary-/"]),
             ],
@@ -470,6 +521,8 @@ fn key_caps(p: &Colors, key: &str) -> Div {
         "down" => "↓".into(),
         "enter" => "↩".into(),
         "end" => "End".into(),
+        "pageup" => "PageUp".into(),
+        "pagedown" => "PageDown".into(),
         "-" => "−".into(),
         k => k.to_uppercase(),
     };
