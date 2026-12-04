@@ -2,7 +2,7 @@
 //! ここは表示用の行の並び・語単位の強調・コードの色づけ・1 行の描画だけを持つ。
 //!
 //! - [`Model::build`] は背景のスレッドで呼ぶ。描くのは見えている行だけ（[`File::row_at`]・[`File::top`]）。
-//! - [`syntax`]・[`word_diff`]・[`code_text`]・[`plus_minus`]・[`line`] は Review に依存しないので、
+//! - [`syntax`]・[`word_diff`]・[`plus_minus`]・[`line`] は Review に依存しないので、
 //!   会話の中の差分でもそのまま使える。
 use super::*;
 use state::review::{ChangedFile, Patch, Review};
@@ -275,65 +275,6 @@ pub(super) fn word_diff(old: &str, new: &str) -> Option<(Marks, Marks)> {
     Some((marks(old, am, &keep.0), marks(new, bm, &keep.1)))
 }
 
-/// 色づけ（[`syntax`]）と語単位の強調（`marks` を `mark` の色の角丸 2px の面で敷く）を重ねた 1 行の文字。
-/// 等幅・大きさ・地の色は、包む要素が決める（`.mono().f(12., 20.).text_color(p.ink)`）。
-pub(super) fn code_text(
-    p: &Colors,
-    text: &SharedString,
-    lang: Lang,
-    marks: &[Range<usize>],
-    mark: Hsla,
-) -> Div {
-    let colors = syntax(text, lang).into_iter().map(|(range, syn)| {
-        let color = match syn {
-            Syn::Keyword => p.syn_kw,
-            Syn::String => p.syn_str,
-            Syn::Number => p.syn_num,
-            Syn::Comment => p.syn_com,
-        };
-        (range, HighlightStyle::color(color))
-    });
-    let styled = StyledText::new(text.clone()).with_highlights(colors.collect::<Vec<_>>());
-    if marks.is_empty() {
-        return div().child(styled);
-    }
-    // 強調は文字の背景ではなく、配置の済んだ文字の位置に面を敷く（文字の背景は行の高さいっぱいに
-    // 塗られて角も丸められない。css の hl-add は文字の高さの角丸の面）。
-    let (layout, marks) = (styled.layout().clone(), marks.to_vec());
-    div()
-        .relative()
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |_, _, window, _| {
-                    let height = layout.line_height();
-                    // 文字の高さ（JetBrains Mono は 1.32em）のぶんだけ。行 20px・文字 12px で上下 2px 空く。
-                    let inset = height * 0.104;
-                    for range in &marks {
-                        let (Some(from), Some(to)) = (
-                            layout.position_for_index(range.start),
-                            layout.position_for_index(range.end),
-                        ) else {
-                            continue;
-                        };
-                        window.paint_quad(
-                            fill(
-                                Bounds::from_corners(
-                                    point(from.x, from.y + inset),
-                                    point(to.x, from.y + height - inset),
-                                ),
-                                mark,
-                            )
-                            .corner_radii(px(2.)),
-                        );
-                    }
-                },
-            )
-            .absolute()
-            .size_full(),
-        )
-        .child(styled)
-}
 /// `+26 −2`（等幅 11px。追加＝青、削除＝コーラル。0 は出さない）。
 pub(super) fn plus_minus(p: &Colors, added: usize, removed: usize) -> Div {
     div()
@@ -622,49 +563,93 @@ pub(super) fn line(p: &Colors, l: &Line, lang: Lang, m: &Metrics, selected: bool
         Kind::Del => (Some(p.del_bg), Some(p.del_bar), p.del_ink, "−", p.del_hl),
         Kind::Context => (None, None, p.ink3, "", p.add_hl),
     };
-    let number = |n: Option<u64>| {
-        div()
-            .w(px(NUMBER))
-            .flex_none()
-            .pr(px(8.))
-            .flex()
-            .justify_end()
-            .f(11., 20.)
-            .text_color(p.ink4)
-            .children(n.map(|n| n.to_string()))
-    };
+    let p = *p;
+    let numbers = [l.old, l.new];
+    let (text, marks, scale) = (l.text.clone(), l.marks.clone(), m.scale);
+    // 行内の幅は固定。桁・記号・コードを別々の flex 要素にせず、1 回の描画で並べる。
     div()
-        .relative()
         .h(px(m.line))
         .flex_none()
-        .flex()
-        .items_center()
-        .whitespace_nowrap()
         .when_some(if selected { Some(p.sel_panel) } else { bg }, |d, bg| {
             d.bg(bg)
         })
-        .child(number(l.old))
-        .child(number(l.new))
         .child(
-            div()
-                .w(px(MARKER))
-                .flex_none()
-                .flex()
-                .justify_center()
-                .text_color(ink)
-                .child(sign),
+            canvas(
+                |_, _, _| (),
+                move |b, _, w, cx| {
+                    let style = w.text_style();
+                    let sys = w.text_system();
+                    let small = px(11. * scale);
+                    let normal = px(12. * scale);
+                    let y = b.top();
+                    let h = b.size.height;
+                    let shape = |text: SharedString, color, font_size| {
+                        let run = TextRun {
+                            color,
+                            ..style.to_run(text.len())
+                        };
+                        sys.shape_line(text, font_size, &[run], None)
+                    };
+                    let nums =
+                        numbers.map(|n| n.map(|n| shape(n.to_string().into(), p.ink4, small)));
+                    let sign = shape(sign.into(), ink, normal);
+                    let mut runs = Vec::new();
+                    let mut start = 0;
+                    for (range, token) in syntax(&text, lang) {
+                        if start < range.start {
+                            runs.push(style.to_run(range.start - start));
+                        }
+                        let color = match token {
+                            Syn::Keyword => p.syn_kw,
+                            Syn::String => p.syn_str,
+                            Syn::Number => p.syn_num,
+                            Syn::Comment => p.syn_com,
+                        };
+                        runs.push(TextRun {
+                            color,
+                            ..style.to_run(range.len())
+                        });
+                        start = range.end;
+                    }
+                    if start < text.len() {
+                        runs.push(style.to_run(text.len() - start));
+                    }
+                    let code = sys.shape_line(text, normal, &runs, None);
+                    for (i, n) in nums.into_iter().enumerate() {
+                        if let Some(n) = n {
+                            let x = b.left() + px(NUMBER * (i + 1) as f32 - 8.) - n.width;
+                            let _ = n.paint(point(x, y), h, w, cx);
+                        }
+                    }
+                    let x = b.left() + px(NUMBER * 2. + MARKER / 2.) - sign.width / 2.;
+                    let _ = sign.paint(point(x, y), h, w, cx);
+                    let left = b.left() + px(NUMBER * 2. + MARKER);
+                    let origin = point(left - px(pan), y);
+                    let mask = ContentMask {
+                        bounds: Bounds::from_corners(point(left, y), b.bottom_right()),
+                    };
+                    w.with_content_mask(Some(mask), |w| {
+                        for r in marks {
+                            w.paint_quad(
+                                fill(
+                                    Bounds::from_corners(
+                                        point(origin.x + code.x_for_index(r.start), y + h * 0.104),
+                                        point(origin.x + code.x_for_index(r.end), y + h * 0.896),
+                                    ),
+                                    mark,
+                                )
+                                .corner_radii(px(2.)),
+                            );
+                        }
+                        let _ = code.paint(origin, h, w, cx);
+                    });
+                    if let Some(color) = if selected { Some(p.accent) } else { bar } {
+                        w.paint_quad(fill(Bounds::new(b.origin, size(px(2.), h)), color));
+                    }
+                },
+            )
+            .size_full(),
         )
-        .child(
-            div().flex_1().min_w_0().overflow_hidden().child(
-                div()
-                    .ml(px(-pan))
-                    .child(code_text(p, &l.text, lang, &l.marks, mark)),
-            ),
-        )
-        // 左端の 2px の帯（css の inset 2px 0 0）。選んだ行はアクセント。
-        .when_some(if selected { Some(p.accent) } else { bar }, |d, bar| {
-            d.child(div().absolute().left_0().top_0().w(px(2.)).h_full().bg(bar))
-        })
 }
 /// hunk の見出しの行。
 pub(super) fn hunk(p: &Colors, header: &SharedString, m: &Metrics) -> Div {
