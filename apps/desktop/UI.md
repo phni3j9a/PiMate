@@ -4,7 +4,7 @@
 
 - **トークン:** `src/screen/theme.rs`（値の正本は `docs/design/desktop/src/tokens.mjs`）
 - **部品:** `src/screen/ui.rs`、アイコンは `src/screen/ui/icons.rs`（形の正本は `docs/design/desktop/src/icons.mjs`。そのまま読むので、足す・直すのは icons.mjs だけ）
-- **見本:** `cargo run -p pimate-desktop -- --gallery`。部品と状態を 1 枚に並べます（`Components` と見比べる用）。`PIMATE_GALLERY=dark|light` で明暗を固定、Tab でフォーカスの枠を確かめられます。
+- **見本:** `cargo run -p pimate-desktop -- --gallery`。部品と状態を 1 枚に並べます（`Components`・`Tokens` と見比べる用）。`PIMATE_GALLERY=dark|light` で明暗を固定、Tab でフォーカスの枠を確かめられます。
 
 ## トークン（`theme.rs`）
 
@@ -96,6 +96,13 @@ div().label(p)                        // グループ名・欄の名前: 11px・
 | `p.focus_ring(el, 元の影)` / `p.focus_ring_always(..)` | 自前の要素にフォーカスの枠を付ける（`track_focus` が要る）。前者はキーボードで動かしたときだけ |
 | `ui::tooltip("…")` | `div().id(..).tooltip(ui::tooltip("…"))` |
 | `ui::column(中身)` | 会話の列（760px を中央）|
+
+### 入力欄・確認・差分
+
+- 会話と新しい Pi の入力欄は `p.composer(focused)`（枠・角丸・フォーカスの影）にエディタと操作を置きます。`p.model_button(id, name, thinking)` は表示名、補助色の Thinking、下向き矢印。モデル一覧がなければ ID を使います。
+- 停止・終了・更新・再起動・登録の削除・ログアウトには `Desktop::confirm_action`。対象と影響を明記し、最初のフォーカスはキャンセル、実行ボタンはコーラルです。ペアリングは接続先を示す専用の登録確認です。
+- 差分の色づけは `screen/syntax.rs`、語の強調と `+n −m` は `screen/diff_view.rs`。右ペインは見えている行だけを描き、会話内ではテキストの部分選択を保ちます。回答欄などで変換中なら、行をクリックしても差分にフォーカスを移しません。
+- 会話の受付・失敗の知らせと、ページ固有の操作結果を混ぜません。通常送信の再送前の警告は、同じ会話・起動時刻の未確認分が残る間だけ表示します。一致する履歴が届くか、未確認分を入力欄に戻すとその分は解除されます。モデルの選択画面を開くだけでは解除しません。切断で送信前に取り消された要求は「結果不明」とは区別し、元の会話に未送信と知らせ、入力欄の下書きは消しません。新しい Pi の起動結果はスクロールしないフッターに置きます。
 
 ### ウィンドウ
 

@@ -8,175 +8,14 @@ use super::*;
 use state::review::{ChangedFile, Patch, Review};
 use std::ops::Range;
 
-/// コードの色づけの種類。色は描くときにトークン（`p.syn_*`）から引く。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Syn {
-    Keyword,
-    String,
-    Number,
-    Comment,
-}
-/// コメントの書き方。拡張子で決める。色づけしないファイル（文章など）は `Plain`。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Lang {
-    Plain,
-    /// `//` のコメント（TypeScript・Rust・Go・Swift・Kotlin など）。
-    Slash,
-    /// `#` のコメント（Python・シェル・YAML・TOML など）。
-    Hash,
-}
-impl Lang {
-    pub(super) fn of(path: &str) -> Self {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        match name.rsplit_once('.').map_or("", |(_, ext)| ext) {
-            "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "rs" | "go" | "swift" | "kt" | "kts"
-            | "java" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "dart" | "zig" | "scala"
-            | "php" | "json" | "jsonc" | "css" | "scss" | "vue" | "svelte" => Self::Slash,
-            "py" | "rb" | "sh" | "bash" | "zsh" | "fish" | "yml" | "yaml" | "toml" | "pl" | "r"
-            | "ex" | "exs" | "nix" | "tf" => Self::Hash,
-            _ => Self::Plain,
-        }
+use super::syntax::{Lang, Token as Syn, lang, tokenize};
+fn syntax(code: &str, lang: Lang) -> Vec<(Range<usize>, Syn)> {
+    if code.len() > 2000 {
+        vec![]
+    } else {
+        tokenize(code, lang)
     }
 }
-const KEYWORDS: &[&str] = &[
-    // mock（parts.mjs の KW）と同じ並び。
-    "export",
-    "function",
-    "const",
-    "return",
-    "import",
-    "from",
-    "let",
-    "if",
-    "else",
-    "async",
-    "await",
-    "new",
-    "type",
-    "interface",
-    "true",
-    "false",
-    "null",
-    "undefined",
-    "describe",
-    "it",
-    // ほかの言語でよく出るもの。
-    "class",
-    "enum",
-    "struct",
-    "impl",
-    "trait",
-    "fn",
-    "pub",
-    "use",
-    "mod",
-    "mut",
-    "match",
-    "for",
-    "while",
-    "loop",
-    "in",
-    "def",
-    "var",
-    "val",
-    "fun",
-    "func",
-    "package",
-    "extends",
-    "implements",
-    "static",
-    "switch",
-    "case",
-    "break",
-    "continue",
-    "try",
-    "catch",
-    "finally",
-    "throw",
-    "this",
-    "self",
-    "None",
-    "True",
-    "False",
-    "nil",
-    "void",
-    "elif",
-    "except",
-    "raise",
-    "lambda",
-    "defer",
-    "typeof",
-];
-fn word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '$'
-}
-/// 1 行を最小限に色づけする（mock の tokenize と同じ決め方: コメント・閉じた文字列・数値・キーワード）。
-/// 行をまたぐコメントや文字列は追わない。返す範囲は左から順で重ならない。
-pub(super) fn syntax(code: &str, lang: Lang) -> Vec<(Range<usize>, Syn)> {
-    let mut out = Vec::new();
-    // 1 行が長すぎるもの（圧縮済みのコードなど）は色づけしない。
-    if lang == Lang::Plain || code.len() > 2000 {
-        return out;
-    }
-    let bytes = code.as_bytes();
-    let mut chars = code.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        let comment = match lang {
-            Lang::Slash => c == '/' && bytes.get(i + 1) == Some(&b'/'),
-            Lang::Hash => c == '#',
-            Lang::Plain => false,
-        };
-        if comment {
-            out.push((i..code.len(), Syn::Comment));
-            break;
-        }
-        if matches!(c, '"' | '\'' | '`') {
-            // 同じ行で閉じた文字列だけ（アポストロフィや Rust のライフタイムを巻き込まない）。
-            let mut end = None;
-            let mut escaped = false;
-            for (j, d) in code[i + 1..].char_indices() {
-                if escaped {
-                    escaped = false;
-                } else if d == '\\' {
-                    escaped = true;
-                } else if d == c {
-                    end = Some(i + 1 + j + d.len_utf8());
-                    break;
-                }
-            }
-            if let Some(end) = end {
-                out.push((i..end, Syn::String));
-                while chars.peek().is_some_and(|(j, _)| *j < end) {
-                    chars.next();
-                }
-                continue;
-            }
-        }
-        // 語は先頭からまとめて読むので、ここに来るのはいつも語の境界。
-        if word(c) {
-            let mut end = i + c.len_utf8();
-            while let Some((j, d)) = chars.peek().copied() {
-                // 数値は小数点も続ける（`0.2`）。
-                if !(word(d) || d == '.' && c.is_ascii_digit()) {
-                    break;
-                }
-                end = j + d.len_utf8();
-                chars.next();
-            }
-            let token = &code[i..end];
-            if c.is_ascii_digit() {
-                let token = token.trim_end_matches('.');
-                if token.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-                    out.push((i..i + token.len(), Syn::Number));
-                }
-            } else if KEYWORDS.contains(&token) {
-                out.push((i..end, Syn::Keyword));
-            }
-        }
-    }
-    out
-}
-
 /// 語単位の強調の範囲（1 行の中のバイトの範囲、左から順）。
 pub(super) type Marks = Vec<Range<usize>>;
 /// 語に分ける: 英数字と `_` `$` の並び、空白の並び、それ以外は 1 文字ずつ（日本語も 1 文字ずつ）。
@@ -395,7 +234,7 @@ impl File {
             added: 0,
             removed: 0,
             rows: Vec::new(),
-            lang: Lang::of(&source.path),
+            lang: lang(&source.path),
             columns: 0,
             hunks: Vec::new(),
             notes: Vec::new(),
@@ -609,14 +448,8 @@ pub(super) fn line(p: &Colors, l: &Line, lang: Lang, m: &Metrics, selected: bool
                         if start < range.start {
                             runs.push(style.to_run(range.start - start));
                         }
-                        let color = match token {
-                            Syn::Keyword => p.syn_kw,
-                            Syn::String => p.syn_str,
-                            Syn::Number => p.syn_num,
-                            Syn::Comment => p.syn_com,
-                        };
                         runs.push(TextRun {
-                            color,
+                            color: token.color(&p),
                             ..style.to_run(range.len())
                         });
                         start = range.end;
@@ -693,7 +526,7 @@ pub(super) fn note(p: &Colors, text: &SharedString, m: &Metrics) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChangedFile, File, Kind, Lang, Metrics, Range, Row, Syn, state, syntax, word_diff,
+        ChangedFile, File, Kind, Lang, Metrics, Range, Row, Syn, lang, state, syntax, word_diff,
     };
     fn cut<'a>(s: &'a str, ranges: &[Range<usize>]) -> Vec<&'a str> {
         ranges.iter().map(|r| &s[r.clone()]).collect()
@@ -743,7 +576,7 @@ mod tests {
             [
                 ("export", Syn::Keyword),
                 ("const", Syn::Keyword),
-                ("\"0.2.0\"", Syn::String),
+                ("\"0.2.0\"", Syn::Text),
                 ("// 版 12", Syn::Comment),
             ]
         );
@@ -758,7 +591,7 @@ mod tests {
                 ("it", Syn::Keyword),
                 ("42", Syn::Number),
                 ("1.5", Syn::Number),
-                ("`a ${b}`", Syn::String),
+                ("`a ${b}`", Syn::Text),
             ]
         );
         assert!(spans.windows(2).all(|w| w[0].0.end <= w[1].0.start));
@@ -767,10 +600,10 @@ mod tests {
             Syn::Comment
         );
         // 文章のファイルは色づけしない（「if」「new」が青くならない）。
-        assert!(syntax("use it if you need a new type", Lang::of("README.md")).is_empty());
-        assert_eq!(Lang::of("src/greet.test.ts"), Lang::Slash);
-        assert_eq!(Lang::of("scripts/demo.py"), Lang::Hash);
-        assert_eq!(Lang::of("Makefile"), Lang::Plain);
+        assert!(syntax("use it if you need a new type", lang("README.md")).is_empty());
+        assert_eq!(lang("src/greet.test.ts"), Lang::Slash);
+        assert_eq!(lang("scripts/demo.py"), Lang::Hash);
+        assert_eq!(lang("Makefile"), Lang::Hash);
     }
     fn piece(patch: &str, created: bool) -> state::review::Piece {
         state::review::Piece {
@@ -833,7 +666,7 @@ mod tests {
             pieces: vec![piece("@@ -0,0 +1,2 @@\n+one\n+日本語\n", true)],
         });
         assert!(f.created && f.rows.len() == 2 && f.columns == 6);
-        assert_eq!(f.lang, Lang::Plain);
+        assert_eq!(f.lang, Lang::None);
     }
     #[test]
     fn missing_diffs_explain_themselves_and_show_written_content() {

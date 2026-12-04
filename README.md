@@ -208,7 +208,7 @@ TS の配布用 CLI がビルド済みなら、`PIMATE_TEST_TS_CLI=/path/to/PiMa
 
 - `subscribe(Some(instance_id))` で表示する Pi を切り替え、`None` で解除します。`snapshot()` は現在の revision と全項目。`Listener::changed(revision, changes)` は `collection` と `id` で識別する更新（値と挿入位置）または削除です。UI スレッドへ順に転送し、取り直した snapshot 以前の revision は捨てます。`instance` は表示順で `section` が `waiting` / `normal` / `bot`。`entry`・`stream`・`question`・`run`・`tool`・`quota` は選択中の Pi の項目です。Markdown 本文は文字列のままです。
 - `Target` は**画面を開いた時点の** instance / session ID。`check(operation)` で可否を確認し、`perform(operation).await` で実行します。送信前にも同じ条件を検査します。`Send` は最大4枚・RC の対応枚数と byte 制限を検査して常に steer 指定。`Abort`・`Answer`、モデルやセッションなどの `Rc`、起動・GitHub・端末管理・更新の Host 操作があります。複雑な引数は protocol v1 の params を表す JSON **文字列**（wire envelope ではありません）。中核が検査・ID 採番・ガード付与・応答の照合を行い、RC の成功時は method の result、Host の成功時は結果メッセージの JSON 文字列を返します。失敗は `Error` で、サーバーのエラー本文は転送しません。
-- 切断後に自動で行うのは再認証と再購読です。**操作は再送しません**。結果不明の送信は `draft` として接続オブジェクトに残し、再同期時に同一セッションの新しい entry ID・本文・画像がすべて一致した時だけ照合します。別の内容になった画像は一致扱いしません。確認して破棄する場合は `DismissDraft`。入力中のテキストは UI の編集バッファと区別してください。
+- 切断後に自動で行うのは再認証と再購読です。**操作は再送しません**。送信キューから取り出す前に切断された要求は未送信（`Offline`）で、デスクトップの入力欄はそのままです。結果不明の送信は、送信時の Pi の起動時刻（`startedAt`）を含む `draft` として接続オブジェクトに残し、再同期時に同一セッションの新しい entry ID・本文・画像がすべて一致した時だけ照合します。別の内容になった画像は一致扱いしません。確認して破棄する場合は `DismissDraft`。入力中のテキストは UI の編集バッファと区別してください。
 - プロバイダーの設定は `open_login(hold_id)` が専用 Pi を保持し、`hello` と `auth_list` で機能を確認します。認証はこの target へ `Rc`、進捗取得は `follow_login`、画面を閉じたら `close_login(hold_id)`。`session_stats` / `allowances(now_ms)` / `command_suggestions(text)` で UI 用の集計と候補を取得できます。
 
 `cargo test -p pimate-core` は状態・ガードの単体試験、`cargo test -p pimate-host paired_core_recovers` は一時 Host＋Unix socket 模擬 RC の結合試験です。後者はプロンプト受理直後にループバックの TCP 中継を切り、復帰後も送信が一度だけであることと、履歴照合・質問への回答・失効を確認します。Android は NDK のパスを `ANDROID_NDK_HOME` に設定して `cargo ndk -t arm64-v8a check -p pimate-core`。端末向けの生成と結合試験は下記の Swift / Kotlin の手順を参照してください。
@@ -406,7 +406,7 @@ Linux の配布物の接続試験は、`cargo build --locked -p pimate-host` 後
 
 ### デスクトップの操作
 
-左でマシンと Pi を選び、中央で会話を読み書きします。左の上には「新しい Pi」と検索、下には設定とショートカット一覧があります。設定を開くと左の一覧が設定の項目に替わり、「← 設定」か Esc で戻ります。右には変更・サブエージェント・GitHub を開けます（幅 1080px 未満では会話に重ねます。入口は会話の右上で、変更の件数と実行中の子の数も出ます）。左の一覧は幅 760px 未満では隠れ、会話の左上のボタンか Ctrl+B で重ねて出します。一覧と会話の境目、会話と右ペインのすき間をドラッグすると幅を変えられます。差分の行を選ぶと下書きに引用されます。モデル・Thinking と使用状況は入力欄のツールバー、セッション操作は会話右上の ⋯ にあります。「新しい Pi」は小さいウィンドウでも本文だけをスクロールでき、下端の「起動」は常に表示されます。
+左でマシンと Pi を選び、中央で会話を読み書きします。左の上には「新しい Pi」と検索、下には設定とショートカット一覧があります。設定を開くと左の一覧が設定の項目に替わり、「← 設定」か Esc で戻ります。右には変更・サブエージェント・GitHub を開けます（幅 1080px 未満では会話に重ねます。入口は会話の右上で、変更の件数と実行中の子の数も出ます）。左の一覧は幅 760px 未満では隠れ、会話の左上のボタンか Ctrl+B で重ねて出します。一覧と会話の境目、会話と右ペインのすき間をドラッグすると幅を変えられます。差分の行をクリックして選び、↑↓ で移動・Shift+↑↓ で範囲選択し、Enter または「下書きに引用」で入力欄に追記します。引用だけでは送信されません。変換中は先に確定してください。モデル・Thinking と使用状況は入力欄のツールバー、セッション操作は会話右上の ⋯ にあります。「新しい Pi」はダイアログではなくページです。小さいウィンドウでもフォームだけをスクロールでき、起動ボタンと結果は下端の入力欄のそばに出ます。サイドバーの Pi を右クリックすると、その Pi の変更・サブエージェント・Issue と PR（利用可能な場合）に移れます。
 
 会話では、完了したターンのまとめを開いて、ツールごとの出力や差分をその場で確認できます。実行中の出力と失敗した出力は最初から開いています。画像を押すと拡大表示になり、←／→ で前後、ホイールで拡大縮小、Esc で閉じます。質問の選択肢（自由入力も含む）は数字か ↑／↓ で選び、Ctrl+Enter で回答します。質問カード内の Esc は、変換中なら IME、右ペインなどが手前ならその画面が使います。どちらもないときは質問をキャンセルします。`/` の候補は Enter・Tab で入力欄へ補完され、自動では送信されません。
 
@@ -414,8 +414,8 @@ Linux の配布物の接続試験は、`cargo build --locked -p pimate-host` 後
 |---|---|
 | Enter / Shift+Enter | 送信／改行。日本語変換中の Enter は確定のみ。設定で Ctrl+Enter 送信に変更可 |
 | Ctrl+K / Ctrl+N | Pi・コマンドを検索／新しい Pi |
-| パレット内の Ctrl+1〜9 / Ctrl+Enter | 表示中の番号の Pi を選択／選択行を右ペインで開く（Pi はその変更を表示。対応する行だけ） |
-| Esc | 手前のメニューやパネルを閉じる。会話で実行中なら停止 |
+| パレット内の Ctrl+1〜9 / Ctrl+Enter | 表示中の番号の Pi を選択／選択行を右ペインで開く（Pi ならその変更。対応するアプリ操作も可） |
+| Esc | 手前のメニューやパネルを閉じる。会話で実行中なら停止の確認を開く |
 | F6 / Ctrl+L / Ctrl+B | 次のペイン／入力欄へ／サイドバーの表示切替 |
 | Ctrl+↑・↓ / Ctrl+1〜9 / Ctrl+Shift+A | 前後の Pi／番号で選択／次の要対応 |
 | Ctrl+Shift+M・D・S・G | モデル・Thinking／変更／サブエージェント／GitHub |
@@ -425,11 +425,11 @@ Linux の配布物の接続試験は、`cargo build --locked -p pimate-host` 後
 
 設定は Linux では `$XDG_CONFIG_HOME/pimate-rs-desktop/`（既定 `~/.config/pimate-rs-desktop/`）、macOS では `~/Library/Application Support/pimate-rs-desktop/` にあります。`settings.json` は表示と質問ツールの既定、`layout.json` はサイドバーの幅、`ctrl-enter.json` は送信キーです。接続用の資格情報はこれらに含みません。
 
-**既知の制限:** X11 で画像を添付するときは貼り付けではなくドラッグ＆ドロップを使ってください。OS 通知はなく、要対応の件数はタイトルとサイドバーで確認します。スクリーンリーダーには対応しません。セッション名の変更と、送信済みの割り込みの個別取消はできません。Linux で終了や削除の確認を開くと、最初はキャンセルが選ばれています。開いたときの Enter を押し続けても実行されません。キーボードで実行するには、いったんキーを離し、Tab で実行ボタンを選んでから Enter を押してください。
+**既知の制限:** モデル一覧をまだ取得していない間は、表示名の代わりに ID が出ます。接続が切れた間は送信できず、未確認の送信を自動で再送することもありません。X11 で画像を添付するときは貼り付けではなくドラッグ＆ドロップを使ってください。OS 通知はなく、要対応の件数はタイトルとサイドバーで確認します。スクリーンリーダーには対応しません。セッション名の変更と、送信済みの割り込みの個別取消はできません。Linux で終了や削除の確認を開くと、最初はキャンセルが選ばれています。開いたときの Enter を押し続けても実行されません。キーボードで実行するには、いったんキーを離し、Tab で実行ボタンを選んでから Enter を押してください。
 
 ### デスクトップ開発版（macOS・Linux）
 
-Xcode（Metal Toolchain を含む）と Rust stable で `apps/desktop/run-macos.sh`。開発用 `.app` をビルド先に作り LaunchServices から起動します。ssh から裸の実行ファイルを起動するとウィンドウは出ても日本語 IME が ASCII 入力になったためです。`apps/desktop` は FFI を使わず、中核と Markdown の Rust API を直接呼びます。`リンクを貼り付ける` → 表示されたマシン名・アドレスを確認 → 登録。左の Pi を選択して会話を開きます。入力待ちはマシンをまたいで「要対応」に集め、各 Pi の起動元を併記します。既定は **Enter で送信、Shift+Enter で改行**。日本語変換中の Enter は確定だけです。設定 → キーボードで ⌘↩（macOS）／Ctrl+Enter（Linux）送信にも戻せます。作業中は「割り込む」、質問・PC 操作の待機中は送信不可ですが、実行中のターンは停止ボタンまたは Esc で止められます。Ctrl+K（macOS は ⌘K）またはサイドバーの検索から Pi・コマンド・アプリ操作を検索できます。表示は OS の明暗に追従し、文字サイズを3段階で変更できます。
+Xcode（Metal Toolchain を含む）と Rust stable で `apps/desktop/run-macos.sh`。開発用 `.app` をビルド先に作り LaunchServices から起動します。ssh から裸の実行ファイルを起動するとウィンドウは出ても日本語 IME が ASCII 入力になったためです。`apps/desktop` は FFI を使わず、中核と Markdown の Rust API を直接呼びます。`リンクを貼り付ける` → 表示されたマシン名・アドレスを確認 → 登録。左の Pi を選択して会話を開きます。入力待ちはマシンをまたいで「要対応」に集め、各 Pi の起動元を併記します。既定は **Enter で送信、Shift+Enter で改行**。日本語変換中の Enter は確定だけです。設定 → 一般で ⌘↩（macOS）／Ctrl+Enter（Linux）送信にも戻せます。作業中は「割り込む」、質問・PC 操作の待機中は送信不可ですが、実行中のターンは停止ボタンまたは Esc で止められます。Ctrl+K（macOS は ⌘K）またはサイドバーの検索から Pi・コマンド・アプリ操作を検索できます。表示は OS の明暗に追従し、文字サイズを3段階で変更できます。
 
 - [Linux 試作の結果（#2）](https://github.com/phni3j9a/PiMate/issues/2) と同じ `gpui 0.2.2` と型互換な `gpui-component 0.5.1` の複数行 `InputState` を使用。本文は `pimate-markdown` を UI 外で解析し、HTML を経由せず段落・表・コード等を GPUI で描きます。可変高の会話リストは表示範囲とその前後だけを描画。逐次表示中も段落やセル内をドラッグで部分選択し、⌘C / Ctrl+C でコピーできます。リンクは HTTP(S) のみ。Tab でリンクのある段落へ移動し、左右キーでリンクを選び Enter でも開けます。画像やローカルファイルは自動取得しません。Linux の xattr 0.2.3 は削除された libc の ENOATTR 別名を ENODATA に置換（`vendor/xattr`）。Wayland の入力機器が変わったときの二重確定の修正は `vendor/gpui/PATCH.md` を参照。
 - macOS の `store.rs` は登録をメタデータ・token 一体の Keychain 項目に格納します。アプリの複数起動時もファイルロックで置換と条件付き失効を直列化します。ロックファイルに資格情報は書きません。`cargo test --locked -p pimate-desktop` は毎回固有の `.test.*` サービスで試験。模擬 Host（前述の `scripts/android-demo.py`）を試すときは `apps/desktop/run-macos.sh --demo`（先に起動中のアプリを終了）で別サービスを使い、使い終えたらアプリ終了後 `security delete-generic-password -s dev.pimate.rs.desktop.demo -a registrations` で模擬登録だけ削除できます。

@@ -87,7 +87,9 @@ impl Desktop {
         }
         self.close_palette(w, cx);
         match choice {
-            Choice::Pi(h, i, Some(start)) if pane => self.queue_row_action(h, i, *start, false, cx),
+            Choice::Pi(h, i, Some(start)) if pane => {
+                self.queue_row_action(h, i, *start, RowAction::Review, cx)
+            }
             Choice::Pi(h, i, _) => {
                 if let Some(nav) = self.navigation.clone()
                     && self.navigate(&nav, Route::Home, cx)
@@ -490,7 +492,7 @@ impl Desktop {
             .gap(px(22.))
             .child(pair(chat, nav))
             .child(pair(pane, window));
-        let foot=p.dialog_foot().justify_start().child(p.caption("日本語の変換中の ↩ は確定だけで、送信しません。送信のキーは「設定 → 一般」で変えられます。"));
+        let foot=p.dialog_foot().h_auto().min_h(px(52.)).py(px(8.)).justify_start().child(p.caption("日本語の変換中の ↩ は確定だけで、送信しません。送信のキーは「設定 → 一般」で変えられます。").flex_1().min_w_0().whitespace_normal());
         p.dialog()
             .w(px(760.))
             .max_w(relative(0.96))

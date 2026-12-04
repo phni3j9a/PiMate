@@ -79,6 +79,14 @@ impl Desktop {
         if !page.visible(self) {
             return;
         }
+        Self::open_github_query(page, ins, query, cx);
+    }
+    pub(super) fn open_github_query(
+        page: &state::Page,
+        ins: &Entity<Inspector>,
+        query: GitHubQuery,
+        cx: &mut Context<Self>,
+    ) {
         // 各リクエストを独立した Nav に束縛し、古い応答が次の項目を上書きしないようにする。
         let list = query == GitHubQuery::List;
         let issues = matches!(query, GitHubQuery::Issue { .. });

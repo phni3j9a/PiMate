@@ -14,7 +14,23 @@ use tokio::{
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Reply = oneshot::Sender<Result<String, Error>>;
-struct Command(Operation, Reply);
+struct Command(Option<(Operation, Reply)>);
+impl Command {
+    fn new(op: Operation, reply: Reply) -> Self {
+        Self(Some((op, reply)))
+    }
+    fn dequeue(mut self) -> (Operation, Reply) {
+        self.0.take().expect("queued command")
+    }
+}
+impl Drop for Command {
+    fn drop(&mut self) {
+        // A queued operation was never attempted; only a lost in-flight reply is ambiguous.
+        if let Some((_, reply)) = self.0.take() {
+            let _ = reply.send(Err(Error::Offline));
+        }
+    }
+}
 struct Shared {
     state: Mutex<State>,
     notifications: broadcast::Sender<(u64, Vec<crate::Change>)>,
@@ -286,7 +302,7 @@ impl Connection {
             .clone()
             .ok_or(Error::Offline)?;
         let (reply, rx) = oneshot::channel();
-        tx.try_send(Command(operation, reply))
+        tx.try_send(Command::new(operation, reply))
             .map_err(|_| Error::Offline)?;
         Ok(rx)
     }
@@ -458,7 +474,8 @@ async fn attempt(
                     }
                 }
             }
-            Event::Command(Command(op, reply)) => {
+            Event::Command(command) => {
+                let (op, reply) = command.dequeue();
                 if reply.is_closed() && !matches!(op, Operation::EndAuthSession { .. }) {
                     continue;
                 }
@@ -689,7 +706,7 @@ impl Connection {
                 .ok_or(Error::Offline)?;
             let slot = tx.clone().try_reserve_owned().map_err(|_| Error::Offline)?;
             let (reply, rx) = oneshot::channel();
-            tx.try_send(Command(
+            tx.try_send(Command::new(
                 Operation::AuthSession {
                     hold_id: hold_id.clone(),
                 },
@@ -727,7 +744,7 @@ impl Connection {
     fn release_hold(&self, hold_id: &str) -> Option<oneshot::Receiver<Result<String, Error>>> {
         let slot = self.shared.holds.lock().unwrap().remove(hold_id)?;
         let (reply, rx) = oneshot::channel();
-        slot.send(Command(
+        slot.send(Command::new(
             Operation::EndAuthSession {
                 hold_id: hold_id.into(),
             },
@@ -801,6 +818,34 @@ mod regressions {
         )
     }
     #[tokio::test]
+    async fn disconnect_before_dispatch_is_unsent_but_a_lost_inflight_prompt_is_unknown() {
+        for dispatched in [false, true] {
+            let (c, mut queue) = connected();
+            let mut send = Box::pin(c.perform(Operation::Send {
+                target: crate::Target {
+                    instance: "pi".into(),
+                    session: None,
+                },
+                text: "keep".into(),
+                images: vec![],
+            }));
+            assert!(futures_util::poll!(&mut send).is_pending());
+            assert_eq!(queue.len(), 1);
+            if dispatched {
+                drop(queue.recv().await.unwrap().dequeue());
+            }
+            drop(queue);
+            assert_eq!(
+                send.await,
+                Err(if dispatched {
+                    Error::OutcomeUnknown
+                } else {
+                    Error::Offline
+                })
+            );
+        }
+    }
+    #[tokio::test]
     async fn close_login_releases_after_each_cancellation_point_or_success() {
         for completed in 0..=3 {
             let (c, mut commands) = connected();
@@ -814,6 +859,7 @@ mod regressions {
                     .recv()
                     .await
                     .unwrap()
+                    .dequeue()
                     .1
                     .send(Ok(response.to_string()))
                     .unwrap();
@@ -831,7 +877,12 @@ mod regressions {
             c.close_login("h".into());
             c.close_login("h".into());
             loop {
-                match commands.try_recv().expect("reserved release command").0 {
+                match commands
+                    .try_recv()
+                    .expect("reserved release command")
+                    .dequeue()
+                    .0
+                {
                     Operation::EndAuthSession { hold_id } => {
                         assert_eq!(hold_id, "h");
                         break;
@@ -860,7 +911,7 @@ mod regressions {
         });
         let mut wait = Box::pin(c.follow_login_once(target));
         assert!(futures_util::poll!(&mut wait).is_pending());
-        let Command(op, reply) = commands.recv().await.unwrap();
+        let (op, reply) = commands.recv().await.unwrap().dequeue();
         assert!(matches!(
             op,
             Operation::Rc {
@@ -1150,10 +1201,10 @@ mod regressions {
         drop(a); // UI closed after send; the transport still owns this slot.
         assert!(futures_util::poll!(&mut b).is_pending());
         assert!(rx.try_recv().is_err());
-        cmd.1.send(Ok("image1".into())).unwrap();
-        tokio::select! {_=&mut b=>panic!("premature receipt"),cmd=rx.recv()=>cmd.unwrap().1.send(Ok("image2".into())).unwrap()};
+        cmd.dequeue().1.send(Ok("image1".into())).unwrap();
+        tokio::select! {_=&mut b=>panic!("premature receipt"),cmd=rx.recv()=>cmd.unwrap().dequeue().1.send(Ok("image2".into())).unwrap()};
         b.await.unwrap();
-        tokio::select! {_=&mut d=>panic!("premature receipt"),cmd=rx.recv()=>cmd.unwrap().1.send(Ok("image3".into())).unwrap()};
+        tokio::select! {_=&mut d=>panic!("premature receipt"),cmd=rx.recv()=>cmd.unwrap().dequeue().1.send(Ok("image3".into())).unwrap()};
         d.await.unwrap();
     }
     struct Quiet;

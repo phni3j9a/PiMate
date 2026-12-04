@@ -38,6 +38,34 @@ pub(super) enum State {
 // ── 印・メーター ────────────────────────────────────────
 #[allow(dead_code)] // メーター・スイッチなどは段階2以降の画面で使う（見本は --gallery）。
 impl Colors {
+    pub(super) fn model_button(
+        &self,
+        id: &'static str,
+        name: String,
+        thinking: Option<&str>,
+    ) -> Button {
+        Button::new(id)
+            .ghost()
+            .max_w_full()
+            .child(div().min_w_0().truncate().child(name))
+            .children(thinking.map(|s| div().f12().text_color(self.ink3).child(s.to_owned())))
+            .child(icon("chevDown", 12., self.ink3))
+    }
+    pub(super) fn composer(&self, focused: bool) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(R_COMPOSER))
+            .bg(self.panel)
+            .shadow(if focused {
+                let mut edges = self.shadow_field_focus();
+                edges.push(theme::edge(1., self.accent));
+                edges
+            } else {
+                self.shadow_card()
+            })
+    }
+
     /// 状態の印。14px の枠の中央に四角を置く（丸は使わない）。
     pub(super) fn pixel(&self, state: State) -> Div {
         let frame = div()

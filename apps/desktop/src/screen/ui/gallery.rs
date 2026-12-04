@@ -514,10 +514,19 @@ impl Render for Gallery {
                 ),
         );
         let col = || div().flex().flex_col().gap(px(28.)).min_w_0();
+        let title = row()
+            .gap(px(12.))
+            .child(mark(&p, 26.))
+            .child(div().f(22., 30.).w7().child("PiMate デスクトップ"))
+            .child(div().f14().text_color(p.ink3).child(if dark {
+                "部品と状態 — ダーク"
+            } else {
+                "部品と状態 — ライト"
+            }));
         let page = div()
             .flex()
             .gap(px(56.))
-            .p(px(40.))
+            .mt(px(30.))
             .child(
                 col()
                     .flex_1()
@@ -551,7 +560,7 @@ impl Render for Gallery {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(page),
+                    .child(div().px(px(56.)).py(px(44.)).child(title).child(page)),
             )
             .vertical_scrollbar(&self.scroll)
     }

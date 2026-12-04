@@ -15,6 +15,8 @@ use std::{
     sync::Arc,
 };
 
+const NOT_SENT: &str = "送信されませんでした。接続先を確認してください。";
+const UNKNOWN_SEND: &str = "結果不明です。再送前に履歴を確認してください";
 const PAIRED: &str = "登録しました";
 struct Machine {
     registration: Host,
@@ -53,7 +55,7 @@ struct Desktop {
     keyboard_focus: bool,
     navigation: Option<screen::Navigation>,
     chat_keys: Option<(state::Page, Entity<screen::Inspector>)>,
-    row_action: Option<(String, String, u64, bool)>,
+    row_action: Option<(String, String, u64, screen::RowAction)>,
     slash_hidden: bool,
     slash_visible: bool,
     context_menu: Option<screen::context::OpenMenu>,
@@ -447,18 +449,21 @@ impl Desktop {
     fn finish_send_notice(&mut self, result: Result<String, Error>) {
         self.notice = match result {
             Ok(_) => "Pi が受付（履歴は別途確認）",
-            Err(
-                Error::Blocked
-                | Error::Rejected
-                | Error::BadRequest
-                | Error::Unsupported
-                | Error::BuiltinCommand,
-            ) => "送信は拒否されました",
-            Err(Error::StaleTarget) => "対象が変わりました。現在の履歴を確認してください",
-            Err(Error::Offline) => "送信していません。接続先を確認してください",
-            Err(_) => "結果不明です。再送前に履歴を確認してください",
+            Err(e) => Self::known_send_error(e).unwrap_or(UNKNOWN_SEND),
         }
-        .into()
+        .into();
+    }
+    fn known_send_error(error: Error) -> Option<&'static str> {
+        Some(match error {
+            Error::Blocked
+            | Error::Rejected
+            | Error::BadRequest
+            | Error::Unsupported
+            | Error::BuiltinCommand => "送信は拒否されました",
+            Error::StaleTarget => "対象が変わりました。現在の履歴を確認してください",
+            Error::Offline => "送信していません。接続先を確認してください",
+            _ => return None,
+        })
     }
 }
 

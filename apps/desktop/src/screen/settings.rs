@@ -844,6 +844,7 @@ impl Desktop {
             })
             .children(ui::window_controls(p, w));
         let scroll = n.read(cx).scroll.clone();
+        let footer = self.spawn_footer(n, p, w, cx);
         let body = div()
             .mx_auto()
             .w_full()
@@ -861,7 +862,8 @@ impl Desktop {
                 v.child(p.caption("設定ファイルを読み書きできません。この起動中のみ反映します。"))
             })
             .when(
-                !n.read(cx).note.is_empty()
+                footer.is_none()
+                    && !n.read(cx).note.is_empty()
                     && n.read(cx)
                         .page
                         .as_ref()
@@ -885,7 +887,6 @@ impl Desktop {
             .track_scroll(&scroll)
             .when(matches!(r, Route::First(_)), |d| d.flex().flex_col())
             .child(body.my_auto().flex_none());
-        let footer = self.spawn_footer(n, p, w, cx);
         Some(
             div()
                 .flex()
@@ -894,7 +895,10 @@ impl Desktop {
                 .min_w_0()
                 .min_h_0()
                 .child(header)
-                .children(self.notices(p, cx))
+                .children(
+                    self.registration_notice(p, cx)
+                        .map(|n| n.mx(px(16.)).mt(px(10.))),
+                )
                 .child(
                     div()
                         .min_w_0()

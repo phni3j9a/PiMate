@@ -472,8 +472,10 @@ impl Desktop {
                     );
                 }
             }
+            model = model.child(choices);
+            let mut choices = line();
             let term = if models.len() > 6 {
-                choices = choices.child(
+                model = model.child(
                     context::editor(div().w_full(), f.query.clone(), locked)
                         .child(ui::Field::new(&f.query).lead("search").disabled(locked)),
                 );
@@ -498,10 +500,16 @@ impl Desktop {
             });
             let entries = entries
                 .filter_map(|v| {
-                    Some(Some(ModelRef {
-                        provider: v["provider"].as_str()?.into(),
-                        id: v["id"].as_str()?.into(),
-                    }))
+                    let provider = v["provider"].as_str()?;
+                    let id = v["id"].as_str()?;
+                    let name = v["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(id);
+                    Some((
+                        Some(ModelRef {
+                            provider: provider.into(),
+                            id: id.into(),
+                        }),
+                        format!("{name} · {provider}"),
+                    ))
                 })
                 .collect::<Vec<_>>();
             if entries.is_empty() && !f.busy {
@@ -511,9 +519,9 @@ impl Desktop {
                     "一致するモデルはありません"
                 }));
             }
-            for (i, m) in term
+            for (i, (m, label)) in term
                 .is_empty()
-                .then_some(None)
+                .then(|| (None, default_label(&f.catalog)))
                 .into_iter()
                 .chain(entries)
                 .enumerate()
@@ -524,11 +532,7 @@ impl Desktop {
                         .small()
                         .selected(f.model == m)
                         .disabled(locked)
-                        .label(
-                            m.as_ref()
-                                .map(|m| format!("{} · {}", m.id, m.provider))
-                                .unwrap_or_else(|| default_label(&f.catalog)),
-                        )
+                        .label(label)
                         .on_click(cx.listener(move |_, _, _, cx| {
                             nav.update(cx, |s, _| {
                                 let f = s.spawn.as_mut().unwrap();
@@ -687,23 +691,14 @@ impl Desktop {
         let model = f
             .model
             .as_ref()
-            .map(|m| format!("{} · {}", m.id, m.provider))
+            .map(|m| catalog_name(&f.catalog, m).to_owned())
             .unwrap_or_else(|| default_label(&f.catalog));
+        let thinking = serde_json::json!(f.thinking);
         let nav = n.clone();
         let msg = &f.message;
-        let composer = div()
+        let composer = p
+            .composer(msg.focus_handle(cx).is_focused(w))
             .w_full()
-            .flex()
-            .flex_col()
-            .rounded(px(theme::R_COMPOSER))
-            .bg(p.panel)
-            .shadow(if msg.focus_handle(cx).is_focused(w) {
-                let mut edges = p.shadow_field_focus();
-                edges.push(theme::edge(1., p.accent));
-                edges
-            } else {
-                p.shadow_card()
-            })
             .child(
                 context::editor(
                     div()
@@ -734,15 +729,7 @@ impl Desktop {
                     .px(px(8.))
                     .pb(px(6.))
                     .child(
-                        Button::new("pick-model")
-                            .row()
-                            .flex_1()
-                            .min_w_0()
-                            .px(px(6.))
-                            .h(px(28.))
-                            .gap(px(6.))
-                            .lead("chevDown")
-                            .label(model)
+                        p.model_button("pick-model", model, thinking.as_str())
                             .disabled(f.submitted)
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 nav.update(cx, |s, _| {
@@ -755,6 +742,7 @@ impl Desktop {
                                 cx.notify();
                             })),
                     )
+                    .child(div().flex_1())
                     .child(
                         Button::new("spawn")
                             .small()
@@ -777,6 +765,7 @@ impl Desktop {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                .when(!n.read(cx).note.is_empty(), |v| v.child(p.caption(n.read(cx).note.clone())))
                 .child(composer)
                 .child(div().f11().text_center().text_color(p.ink3).child("起動後は、PC のターミナルで pimate attach を実行すると、同じ Pi の画面につなげます。")),
         )
@@ -788,6 +777,16 @@ fn block(title: &'static str, p: &Colors) -> Div {
         .flex_col()
         .gap(px(8.))
         .child(div().label(p).child(title))
+}
+fn catalog_name<'a>(catalog: &'a Value, model: &'a ModelRef) -> &'a str {
+    catalog["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|v| v["provider"] == model.provider && v["id"] == model.id)
+        .and_then(|v| v["name"].as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&model.id)
 }
 fn default_label(c: &Value) -> String {
     let saved = &c["default"];
@@ -844,6 +843,12 @@ mod tests {
     fn default_model_and_scoped_path_completion() {
         use super::*;
         let mut c = serde_json::json!({"default":{"model":{"provider":"a","id":"m"},"thinking":"high"},"models":[{"id":"m","provider":"b","name":"other"},{"id":"m","provider":"a","name":"選択","thinkingLevels":["off","high"]}]});
+        let model = ModelRef {
+            provider: "a".into(),
+            id: "m".into(),
+        };
+        assert_eq!(catalog_name(&Value::Null, &model), "m");
+        assert_eq!(catalog_name(&c, &model), "選択");
         assert_eq!(default_label(&c), "Pi の既定（選択 · high）");
         c["models"][1]["thinkingLevels"] = serde_json::json!(["off"]);
         assert_eq!(default_label(&c), "Pi の既定（選択）");

@@ -296,7 +296,14 @@ if mode == 'hotplug':
     time.sleep(.5)
     cleared = snap('after-keyboard-loss')
     # Compare the placeholder glyphs, excluding the caret, pointer and input border.
-    placeholder = (x+410, y+640, x+490, y+668)
+    # Anchor to the actual composer ring; Mutter can maximize the window after pairing.
+    pixels = empty_editor.load()
+    def blue(point):
+        r, g, b = pixels[point]
+        return g > r+12 and b > r+30
+    top = next(row for row in range(590, 760) if all(blue((col, row)) for col in (620, 640, 660)))
+    left = next(col for col in range(280, 620) if blue((col, top)))
+    placeholder = (left+24, top+12, left+104, top+35)
     assert ImageChops.difference(empty_editor, marked).crop(placeholder).getbbox()
     assert not ImageChops.difference(empty_editor, cleared).crop(placeholder).getbbox(), 'marked text remained after keyboard loss'
     # Without a keyboard, the vertical wheel must not be interpreted as Shift+wheel.

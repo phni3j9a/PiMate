@@ -731,17 +731,7 @@ fn tool_row(
     }
     let mut fact = div().flex().flex_none().items_center().gap(px(8.));
     if let Some((added, removed)) = stats {
-        fact = fact.child(
-            div()
-                .flex()
-                .gap(px(6.))
-                .when(added > 0, |d| {
-                    d.child(div().text_color(p.add_ink).child(format!("+{added}")))
-                })
-                .when(removed > 0, |d| {
-                    d.child(div().text_color(p.del_ink).child(format!("−{removed}")))
-                }),
-        );
+        fact = fact.child(super::diff_view::plus_minus(p, added, removed));
     } else if failed {
         fact = fact.child(div().text_color(p.fail_ink).child(match exit_code(text) {
             Some(code) => format!("終了コード {code}"),

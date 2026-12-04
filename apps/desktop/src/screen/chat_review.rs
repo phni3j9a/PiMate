@@ -301,6 +301,12 @@ impl Inspector {
         (!lines.is_empty()).then_some((file, lines))
     }
 }
+fn focused_preedit(w: &mut Window, cx: &mut App) -> bool {
+    w.focused_input(cx).is_some_and(|i| {
+        i.focus_handle(cx).is_focused(w)
+            && i.update(cx, |s, cx| s.marked_text_range(w, cx).is_some())
+    })
+}
 /// 下書きに入れる引用。1 行目は `パス:行番号`（mock の参照のチップと同じ書き方）、続けて行の中身。
 fn quote(file: &diff_view::File, lines: &[&diff_view::Line]) -> String {
     lines
@@ -687,6 +693,8 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        // Mozc が押下と同じ Wayland バッチで先に確定した場合も、このフレームの入力先を保つ。
+        let marked = focused_preedit(w, cx);
         let (scroll, selection) = {
             let s = ins.read(cx);
             (s.scroll.clone(), s.selection)
@@ -764,6 +772,8 @@ impl Desktop {
                                 (fi, ri),
                                 (f.path.clone(), pan_max),
                                 pg,
+                                focus.clone(),
+                                marked,
                                 ins,
                                 p,
                                 cx,
@@ -989,6 +999,8 @@ impl Desktop {
         (fi, ri): (usize, usize),
         (path, pan_max): (SharedString, f32),
         pg: &Page,
+        focus: FocusHandle,
+        marked: bool,
         ins: &Entity<Inspector>,
         p: &Colors,
         cx: &mut Context<Self>,
@@ -1004,9 +1016,14 @@ impl Desktop {
         let selected = ins.read(cx).selection.is_some_and(|s| s.contains(fi, ri));
         let line = line
             .when(!selected, |d| d.hover(|s| s.bg(p.hover_panel)))
-            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                // 押しても入力欄のフォーカス（変換中の文字）は動かさない。
+            .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, w, cx| {
+                // 選択直後の Enter は送信ではなく引用にする。
                 w.prevent_default();
+                // 変換中は OS の候補を勝手に確定・破棄しない。確定後のクリックで選ぶ。
+                if marked || focused_preedit(w, cx) {
+                    return;
+                }
+                focus.focus(w);
                 press.update(cx, |s, cx| {
                     s.press(fi, ri, e.modifiers.shift);
                     cx.notify()
