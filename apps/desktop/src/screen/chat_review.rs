@@ -584,11 +584,18 @@ impl Desktop {
                 .text_color(p.ink3)
                 .child(text)
         };
+        let focus = w
+            .use_keyed_state("review-focus", cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
+        let keyboard_hint = model.is_some() && focus.is_focused(w);
         let body = match (&review, &model, error) {
             (Some(r), _, _) if r.files.is_empty() => {
                 message("この範囲に読み込み済みの変更はありません".into())
             }
-            (Some(_), Some(model), _) => self.review_files(model, pg, ins, &m, width, p, w, cx),
+            (Some(_), Some(model), _) => {
+                self.review_files(model, pg, ins, &m, width, focus, p, w, cx)
+            }
             (None, _, Some(e)) => message(format!("差分を取得できません: {e}").into()),
             _ => message("差分を集計中…".into()),
         };
@@ -618,7 +625,10 @@ impl Desktop {
                             .truncate()
                             .f12()
                             .text_color(p.ink3)
-                            .child(if p.keyboard_focus {
+                            .when(keyboard_hint, |d| {
+                                d.debug_selector(|| "review-key-hint".into())
+                            })
+                            .child(if keyboard_hint {
                                 "↑↓ で移動 · Shift で範囲選択 · Enter で引用"
                             } else {
                                 "行を選ぶと、その行を下書きに引用できます"
@@ -672,6 +682,7 @@ impl Desktop {
         ins: &Entity<Inspector>,
         m: &Metrics,
         width: f32,
+        focus: FocusHandle,
         p: &Colors,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -822,10 +833,6 @@ impl Desktop {
                     ),
             );
         }
-        let focus = w
-            .use_keyed_state("review-focus", cx, |_, cx| cx.focus_handle().tab_stop(true))
-            .read(cx)
-            .clone();
         let focused = focus.is_focused(w);
         let (pg, ins, model, m) = (pg.clone(), ins.clone(), model.clone(), *m);
         div()
@@ -1041,25 +1048,32 @@ impl Desktop {
             });
         context::on_right_click(div().flex_none().child(line), move |menu| {
             // メニューが開いた後にターンが進んでも、押した時点の行と選択を使う。
-            let Some((file, lines)) = Inspector::target(selection, &model, Some((fi, ri))) else {
-                return menu;
-            };
-            let text = quote(file, &lines);
-            let copy = lines
-                .iter()
-                .map(|l| l.source())
-                .collect::<Vec<_>>()
-                .join("\n");
             let (page, ins, app) = (quote_page.clone(), quote_ins.clone(), app.clone());
+            let (quoted, copied) = (model.clone(), model.clone());
+            let at = Some((fi, ri));
             menu.item(
                 gpui_component::menu::PopupMenuItem::new("下書きに引用").on_click(
                     move |_, w, cx| {
-                        let _ =
-                            app.update(cx, |app, cx| app.append_quote(&page, &ins, &text, w, cx));
+                        if let Some((file, lines)) = Inspector::target(selection, &quoted, at) {
+                            let text = quote(file, &lines);
+                            let _ = app
+                                .update(cx, |app, cx| app.append_quote(&page, &ins, &text, w, cx));
+                        }
                     },
                 ),
             )
-            .item(context::copy("コピー", copy))
+            .item(
+                gpui_component::menu::PopupMenuItem::new("コピー").on_click(move |_, _, cx| {
+                    if let Some((_, lines)) = Inspector::target(selection, &copied, at) {
+                        let text = lines
+                            .iter()
+                            .map(|l| l.source())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                }),
+            )
         })
     }
 }

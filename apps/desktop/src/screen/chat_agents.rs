@@ -429,6 +429,9 @@ impl RenderOnce for RunsSlip {
             })
     }
 }
+fn child_in<'a>(run: &'a Value, id: &str) -> Option<&'a Value> {
+    run["children"].as_array()?.iter().find(|c| c["id"] == id)
+}
 impl Inspector {
     fn pick_child(&mut self, child: Child) {
         if self.run.is_some() {
@@ -550,10 +553,19 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         let rows = &self.machines[&key.host].rows;
-        let (selected, filter, older) = {
-            let s = ins.read(cx);
+        let (selected, filter, older) = ins.update(cx, |s, _| {
+            // 完了して一覧から畳まれただけなら保持し、reset で消えた対象のみ選び直す。
+            if let Some(unit) = &s.child {
+                let run = rows.get("run", &unit.run);
+                if child_in(run, &unit.child).is_none() {
+                    if run.is_null() && s.run.as_ref() == Some(&unit.run) {
+                        s.run = None;
+                    }
+                    s.child = None;
+                }
+            }
             (s.child.clone(), s.run.clone(), s.older_runs)
-        };
+        });
         let runs: Vec<&(String, Value)> = rows
             .group("run")
             .iter()
@@ -853,12 +865,7 @@ impl Desktop {
                 .text_color(p.ink3)
                 .child(text)
         };
-        let Some(c) = run["children"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|c| c["id"] == unit.child)
-        else {
+        let Some(c) = child_in(run, &unit.child) else {
             return root.child(caption("この子は一覧にありません"));
         };
         let state = c["state"].as_str().unwrap_or("");
