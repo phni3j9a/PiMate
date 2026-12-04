@@ -730,6 +730,30 @@ impl Desktop {
             )
         };
         let (name, address) = target.rsplit_once(" · ").unwrap_or((target, ""));
+        let destination = p.group().mt(px(14.)).children(
+            [("名前", name), ("アドレス", address)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (key, value))| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_h(px(40.))
+                        .px(px(14.))
+                        .py(px(8.))
+                        .gap(px(12.))
+                        .when(i > 0, |d| d.border_t_1().border_color(p.line))
+                        .child(p.caption(key).w(px(64.)).flex_none())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .when(i > 0, |d| d.mono())
+                                .child(value.to_owned()),
+                        )
+                }),
+        );
         let card = p
             .dialog()
             .key_context("PairDialog")
@@ -751,19 +775,17 @@ impl Desktop {
                     cx.notify()
                 }
             }))
-            .w(px(400.))
+            .w(px(420.))
             .max_w(relative(0.9))
+            .max_h(relative(0.9))
             .debug_selector(|| "pair-dialog".into())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .p(px(16.))
-                    .child(p.dialog_title("接続先を確認"))
-                    .child(div().mt(px(6.)).w6().child(name.to_owned()))
-                    .child(p.caption(address.to_owned()).mono()),
-            )
+            .child(div().id("pair-destination-scroll").min_h_0().overflow_y_scroll().child(
+                div().flex().flex_col().p(px(20.))
+                    .child(first_step::connected_mark(p,36.))
+                    .child(p.dialog_title("この PC とつなぎますか？").mt(px(14.)))
+                    .child(div().f13().text_color(p.ink2).mt(px(6.)).child("つなぐと、この PC で動いている Pi の会話を読み、指示を送れるようになります。"))
+                    .child(destination),
+            ))
             .child(
                 p.dialog_foot()
                     .child(
@@ -779,7 +801,7 @@ impl Desktop {
                         ring(&accept).child(
                             Button::new("pair")
                                 .primary()
-                                .label("この接続先を登録")
+                                .label("この PC を登録")
                                 .disabled(self.pairing)
                                 .on_click(cx.listener(|this, _, w, cx| {
                                     this.pair(cx);
@@ -951,12 +973,39 @@ impl Render for Desktop {
             .h_full();
         let is_new = matches!(nav.read(cx).route, Route::New(_));
         let panel = self.other_panel(&nav, &p, w, cx);
-        let (new_pi, panel) = if is_new { (panel, None) } else { (None, panel) };
+        // 新しい Pi から戻ったとき、会話と右ペインのページ世代・選択を復元する。
+        // GPUI の keyed state は連続するフレームだけ有効。裏の要素は配置も描画もしない。
+        if is_new && let Some(key) = editor.clone() {
+            self.chat_area(div(), key, question.clone(), &p, w, cx);
+        }
         let stage = if let Some(panel) = panel {
-            main.child(panel)
+            main.child(panel.when(is_new, |d| {
+                d.track_focus(&self.modal_focus)
+                    .debug_selector(|| "new-pi-page".into())
+            }))
         } else if first {
-            main.child(self.page_header(None, &p, w, cx))
-                .child(self.first_screen(&nav, &p, cx))
+            let panel = main
+                .child(self.page_header(None, &p, w, cx))
+                .child(self.first_screen(&nav, &p, w, cx));
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .when(layout == Layout::Wide, |d| {
+                    d.child(
+                        div()
+                            .id("pair-intro")
+                            .overflow_y_scroll()
+                            .w(relative(0.417))
+                            .max_w(px(600.))
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .px(px(48.))
+                            .child(first_step::pair_intro(&p).my_auto().flex_none().py(px(24.))),
+                    )
+                })
+                .child(panel)
         } else if let Some(key) = editor {
             self.chat_area(main, key, question, &p, w, cx)
         } else if let Some(hint) = self.reconnect_hint(&p) {
@@ -997,17 +1046,6 @@ impl Render for Desktop {
             }),
         );
         let (panes, mut sidebar) = self.panes(layout, side, stage, &p, cx);
-        let mut new_pi = new_pi.map(|panel| {
-            p.scrim().items_center().justify_center().child(
-                p.dialog()
-                    .id("new-pi-dialog")
-                    .debug_selector(|| "new-pi-dialog".into())
-                    .track_focus(&self.modal_focus)
-                    .w(px(560.))
-                    .h(relative(0.86))
-                    .child(panel),
-            )
-        });
         let stack = self.overlay_stack(w, cx).clone();
         let mut root = keys::listeners(root, cx)
             .relative()
@@ -1026,7 +1064,7 @@ impl Render for Desktop {
                     .editor()
                     .map(|k| self.sheet_overlay(&k, &p, w, cx).into_any_element()),
                 Sidebar => sidebar.take().map(IntoElement::into_any_element),
-                Route => new_pi.take().map(IntoElement::into_any_element),
+                Route => None,
                 Palette => self
                     .command_palette(&p, cx)
                     .map(IntoElement::into_any_element),
@@ -1416,6 +1454,22 @@ mod tests {
         desktop.read_with(w, |d, _| {
             assert_eq!(d.confirmation.as_ref().unwrap().1, "Desk · 127.0.0.1:47811")
         });
+        let short = w.debug_bounds("pair-dialog").unwrap();
+        for long_name in [false, true] {
+            let label = "workstation-".repeat(12);
+            desktop.update(w, |d, cx| {
+                d.confirmation.as_mut().unwrap().1 = if long_name {
+                    format!("{label} · [2001:db8::1]:47811")
+                } else {
+                    format!("Desk · {label}.tail.example:47811")
+                };
+                cx.notify();
+            });
+            w.run_until_parked();
+            let wrapped = w.debug_bounds("pair-dialog").unwrap();
+            assert!(wrapped.size.height > short.size.height);
+            assert_eq!(wrapped.size.width, short.size.width);
+        }
     }
     #[gpui::test]
     fn unanswered_input_survives_sidebar_routes(cx: &mut gpui::TestAppContext) {
@@ -1873,7 +1927,7 @@ mod key_tests {
         });
     }
     #[gpui::test]
-    fn sidebar_menu_new_pi_tabs_only_in_dialog(cx: &mut gpui::TestAppContext) {
+    fn sidebar_menu_new_pi_moves_focus_into_the_page(cx: &mut gpui::TestAppContext) {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
         let (_rt, _, _server) = attach_active(&app, w, "key-menu");
@@ -2466,6 +2520,11 @@ mod key_tests {
             d.navigate(&nav, Route::New("offline".into()), cx);
         });
         w.run_until_parked();
+        press(w, "f6");
+        app.update(w, |_, cx| cx.notify());
+        w.run_until_parked();
+        assert!(w.update(|w, cx| app.read(cx).side_focus.contains_focused(w, cx)));
+        press(w, "f6");
         press(w, "tab tab");
         app.update(w, |_, cx| cx.notify());
         w.run_until_parked();
@@ -2515,11 +2574,15 @@ mod key_tests {
             w.simulate_input("/tmp/project");
             w.run_until_parked();
             let button = w.debug_bounds("spawn").unwrap();
-            let dialog = w.debug_bounds("new-pi-dialog").unwrap();
-            assert!(dialog.bottom() <= px(height) && button.is_contained_within(&dialog));
+            let page = w.debug_bounds("new-pi-page").unwrap();
+            assert!(page.bottom() <= px(height) && button.is_contained_within(&page));
             let scroll = nav.read_with(w, |n, _| n.scroll.clone());
             assert!(scroll.bounds().bottom() <= button.top());
             if width == 480. {
+                press(w, "secondary-b");
+                assert!(app.read_with(w, |d, _| d.sidebar_open));
+                press(w, "escape");
+                assert!(w.debug_bounds("new-pi-page").is_some());
                 w.simulate_event(ScrollWheelEvent {
                     position: scroll.bounds().center(),
                     delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
@@ -2530,6 +2593,12 @@ mod key_tests {
                 assert_eq!(w.debug_bounds("spawn").unwrap(), button);
             }
             let tasks = nav.read_with(w, |n, _| n.tasks.len());
+            if width == 1120. {
+                let editor = w.debug_bounds("spawn-message").unwrap().center();
+                w.simulate_click(editor, Default::default());
+                press(w, "secondary-enter");
+                assert_eq!(nav.read_with(w, |n, _| n.tasks.len()), tasks + 1);
+            }
             w.simulate_click(button.center(), Default::default());
             assert_eq!(nav.read_with(w, |n, _| n.tasks.len()), tasks + 1);
         }

@@ -17,10 +17,8 @@ pub(super) enum Route {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Section {
     Add,
-    Defaults,
     #[default]
     Display,
-    Keyboard,
     About,
 }
 #[derive(Default)]
@@ -124,6 +122,7 @@ pub(crate) struct Nav {
     pub(super) initial_folder: Option<String>,
     pub(super) spawn_drafts: HashMap<String, super::new_pi::SpawnDraft>,
     pub(super) spawn: Option<super::new_pi::Fields>,
+    pub(super) focus_new_pi: bool,
     pub(super) back: Route,
     pub(super) generation: Arc<()>,
     pub(super) scroll: ScrollHandle,
@@ -149,8 +148,82 @@ pub(super) fn section(title: impl Into<SharedString>, p: &Colors) -> Div {
         .flex()
         .flex_col()
         .gap(px(8.))
-        .py(px(8.))
-        .child(div().f13().w6().text_color(p.ink).child(title.into()))
+        .child(div().f16().w6().text_color(p.ink).child(title.into()))
+}
+pub(super) fn setting_row(
+    p: &Colors,
+    title: impl Into<SharedString>,
+    sub: impl Into<SharedString>,
+) -> Div {
+    div()
+        .flex()
+        .w_full()
+        .min_w_0()
+        .min_h(px(54.))
+        .items_center()
+        .gap(px(12.))
+        .px(px(14.))
+        .py(px(10.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().f13().w5().child(title.into()))
+                .child(p.caption(sub)),
+        )
+}
+fn theme_sample(dark: bool) -> Div {
+    let c = Colors::new(dark);
+    let bar = |width: f32| {
+        div()
+            .w(relative(width))
+            .h(px(4.))
+            .rounded(px(1.))
+            .bg(c.ink4)
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .gap(px(3.))
+        .p(px(5.))
+        .bg(c.base)
+        .child(
+            div()
+                .w(relative(0.24))
+                .pt(px(8.))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(bar(1.))
+                .child(bar(0.8))
+                .child(bar(0.8)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .p(px(5.))
+                .border_1()
+                .border_color(c.line)
+                .rounded(px(theme::R_CHIP))
+                .bg(c.panel)
+                .flex()
+                .flex_col()
+                .justify_end()
+                .gap(px(3.))
+                .child(bar(0.6))
+                .child(bar(0.8))
+                .child(
+                    div()
+                        .h(px(9.))
+                        .rounded(px(2.))
+                        .border_1()
+                        .border_color(c.accent),
+                ),
+        )
 }
 pub(super) fn line() -> Div {
     div().flex().flex_wrap().items_center().gap(px(8.))
@@ -225,10 +298,14 @@ impl Desktop {
         self.remember_spawn(n, cx);
         let previous = &n.read(cx).route;
         let back = match (&route, previous) {
-            (Route::New(_), Route::First(_))
+            (Route::Providers(_), Route::Machine(_))
+            | (Route::New(_), Route::First(_))
             | (Route::SetupPc, Route::Machine(_))
             | (Route::SetupPc, Route::Settings)
             | (Route::Tailscale, Route::Settings) => previous.clone(),
+            (Route::Providers(id), Route::Providers(previous)) if id == previous => {
+                n.read(cx).back.clone()
+            }
             (Route::New(_), Route::New(_)) => n.read(cx).back.clone(),
             (Route::Tailscale, Route::SetupPc) if n.read(cx).section == Section::Add => {
                 Route::Settings
@@ -258,6 +335,7 @@ impl Desktop {
             };
             *s = Nav {
                 section,
+                focus_new_pi: matches!(route, Route::New(_)),
                 route,
                 generation,
                 back,
@@ -310,7 +388,9 @@ impl Desktop {
             .debug_selector(|| format!("nav-{id}"))
             .label(label)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.navigate(&n, r.clone(), cx);
+                if this.navigate(&n, r.clone(), cx) {
+                    this.sidebar_open = false;
+                }
             }))
     }
     pub(super) fn host_label(&self, h: &Host) -> String {
@@ -333,20 +413,12 @@ impl Desktop {
         &self,
         n: &Navigation,
         id: &'static str,
-        label: &'static str,
-        selected: bool,
         apply: fn(&mut Settings),
         cx: &Context<Self>,
     ) -> Button {
         let n = n.clone();
         Button::new(id)
             .debug_selector(move || format!("pref-{id}"))
-            .label(if selected {
-                format!("✓ {label}")
-            } else {
-                label.to_owned()
-            })
-            .selected(selected)
             .on_click(cx.listener(move |this, _, _, cx| {
                 apply(&mut this.state.settings);
                 let failed = this
@@ -382,14 +454,7 @@ impl Desktop {
             .px(px(10.))
             .child(label("アプリ", 4.));
         for (section, id, icon_name, title) in [
-            (Section::Display, "display", "monitor", "表示"),
-            (Section::Keyboard, "keyboard", "keyboard", "キーボード"),
-            (
-                Section::Defaults,
-                "defaults",
-                "settings",
-                "新しい Pi の既定",
-            ),
+            (Section::Display, "display", "settings", "一般"),
             (Section::About, "about", "info", "情報"),
         ] {
             items = items.child(
@@ -529,106 +594,151 @@ impl Desktop {
                     )
                     .child(self.nav_button(n, "setup", "接続方法", Route::Tailscale, cx))
             }
-            Section::Keyboard => section("キーボード", p)
-                .child(p.caption(if self.ctrl_enter {
-                    "Enter で改行します。"
-                } else {
-                    "Enter で送信、Shift+Enter で改行します。"
-                }))
-                .child(
-                    Button::new("shortcut-list")
-                        .link()
-                        .label("ショートカット一覧")
-                        .on_click(cx.listener(|app, _, w, cx| app.open_palette(true, w, cx))),
-                )
-                .child({
-                    let n = n.clone();
-                    Button::new("send-key")
-                        .label(if cfg!(target_os = "macos") {
-                            "⌘+Enter で送信"
-                        } else {
-                            "Ctrl+Enter で送信"
-                        })
-                        .selected(self.ctrl_enter)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ctrl_enter = !this.ctrl_enter;
-                            let failed = this
-                                .settings_path
-                                .as_ref()
-                                .is_none_or(|p| state::save_send_key(p, this.ctrl_enter).is_err());
-                            n.update(cx, |s, _| s.pref_error = failed);
-                            cx.notify();
-                        }))
-                }),
-            Section::Defaults => section("新しい Pi の既定", p).child(self.preference(
-                n,
-                "ask",
-                if s.ask_tool {
-                    "質問ツール（pimate_ask）　オン"
-                } else {
-                    "質問ツール（pimate_ask）　オフ"
-                },
-                s.ask_tool,
-                |s| s.ask_tool = !s.ask_tool,
-                cx,
-            )),
-            Section::Display => section("表示", p)
-                .child(
-                    line()
-                        .child("テーマ　　")
-                        .child(self.preference(
-                            n,
-                            "system",
-                            "システム",
-                            s.appearance == Appearance::System,
-                            |s| s.appearance = Appearance::System,
-                            cx,
-                        ))
-                        .child(self.preference(
-                            n,
-                            "light",
-                            "ライト",
-                            s.appearance == Appearance::Light,
-                            |s| s.appearance = Appearance::Light,
-                            cx,
-                        ))
-                        .child(self.preference(
-                            n,
-                            "dark",
-                            "ダーク",
-                            s.appearance == Appearance::Dark,
-                            |s| s.appearance = Appearance::Dark,
-                            cx,
-                        )),
-                )
-                .child(
-                    line()
-                        .child("文字サイズ")
-                        .child(self.preference(
-                            n,
-                            "small",
-                            "小",
-                            s.font_size == FontSize::Small,
-                            |s| s.font_size = FontSize::Small,
-                            cx,
-                        ))
-                        .child(self.preference(
-                            n,
-                            "standard",
-                            "標準",
-                            s.font_size == FontSize::Standard,
-                            |s| s.font_size = FontSize::Standard,
-                            cx,
-                        ))
-                        .child(self.preference(
-                            n,
-                            "large",
-                            "大",
-                            s.font_size == FontSize::Large,
-                            |s| s.font_size = FontSize::Large,
-                            cx,
-                        )),
-                ),
+            Section::Display => {
+                let mut themes = div().flex().gap(px(10.));
+                for (id, label, kind, apply) in [
+                    (
+                        "system",
+                        "システム",
+                        Appearance::System,
+                        (|s: &mut Settings| s.appearance = Appearance::System) as fn(&mut Settings),
+                    ),
+                    ("light", "ライト", Appearance::Light, |s| {
+                        s.appearance = Appearance::Light
+                    }),
+                    ("dark", "ダーク", Appearance::Dark, |s| {
+                        s.appearance = Appearance::Dark
+                    }),
+                ] {
+                    let on = s.appearance == kind;
+                    let preview = div()
+                        .flex()
+                        .w_full()
+                        .h(px(72.))
+                        .overflow_hidden()
+                        .rounded(px(theme::R_CONTROL))
+                        .when(kind != Appearance::Dark, |d| d.child(theme_sample(false)))
+                        .when(kind != Appearance::Light, |d| d.child(theme_sample(true)));
+                    themes = themes.child(
+                        self.preference(n, id, apply, cx)
+                            .bare()
+                            .flex_1()
+                            .min_w_0()
+                            .flex_col()
+                            .items_start()
+                            .gap(px(8.))
+                            .p(px(6.))
+                            .rounded(px(theme::R_CARD))
+                            .border_1()
+                            .border_color(if on { p.accent } else { p.line })
+                            .child(preview)
+                            .child(line().px(px(4.)).pb(px(2.)).child(p.radio(on)).child(label)),
+                    );
+                }
+                let mut sizes = line()
+                    .gap(px(2.))
+                    .rounded(px(theme::R_CONTROL))
+                    .p(px(2.))
+                    .bg(p.sunken);
+                for (id, label, size, apply) in [
+                    (
+                        "small",
+                        "小",
+                        FontSize::Small,
+                        (|s: &mut Settings| s.font_size = FontSize::Small) as fn(&mut Settings),
+                    ),
+                    ("standard", "標準", FontSize::Standard, |s| {
+                        s.font_size = FontSize::Standard
+                    }),
+                    ("large", "大", FontSize::Large, |s| {
+                        s.font_size = FontSize::Large
+                    }),
+                ] {
+                    sizes = sizes.child(
+                        self.preference(n, id, apply, cx)
+                            .quiet()
+                            .small()
+                            .label(label)
+                            .when(s.font_size == size, |b| b.bg(p.panel).w6()),
+                    );
+                }
+                let nav = n.clone();
+                let send = p.segment(
+                    "send-key",
+                    ["↩ で送信".to_string(), format!("{} ↩ で送信", ui::MOD)],
+                    usize::from(self.ctrl_enter),
+                    {
+                        let app = cx.weak_entity();
+                        move |i, _, cx| {
+                            let _ = app.update(cx, |this, cx| {
+                                this.ctrl_enter = i == 1;
+                                let failed = this.settings_path.as_ref().is_none_or(|p| {
+                                    state::save_send_key(p, this.ctrl_enter).is_err()
+                                });
+                                nav.update(cx, |s, _| s.pref_error = failed);
+                                cx.notify();
+                            });
+                        }
+                    },
+                );
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(26.))
+                    .child(
+                        section("表示", p).child(themes).child(
+                            p.group().child(
+                                setting_row(
+                                    p,
+                                    "文字サイズ",
+                                    "会話と画面の文字の大きさを変えます。",
+                                )
+                                .child(sizes),
+                            ),
+                        ),
+                    )
+                    .child(
+                        section("キーボード", p).child(
+                            p.group()
+                                .child(setting_row(p, "送信のキー", "日本語の変換中の ↩ は確定だけで、送信しません。").child(send))
+                                .child(p.separator())
+                                .child(
+                                    Button::new("shortcut-list")
+                                        .row()
+                                        .px(px(14.))
+                                        .h(px(44.))
+                                        .label("ショートカットの一覧")
+                                        .child(p.kbd([ui::MOD, "/"]))
+                                        .child(icon("chevRight", 14., p.ink4))
+                                        .on_click(cx.listener(|app, _, w, cx| {
+                                            app.open_palette(true, w, cx)
+                                        })),
+                                ),
+                        ),
+                    )
+                    .child(
+                        section("新しい Pi の既定", p).child(
+                            p.group().child(
+                                self.preference(n, "ask", |s| s.ask_tool = !s.ask_tool, cx)
+                                    .row()
+                                    .child(
+                                        setting_row(p, "質問ツール　pimate_ask", "Pi が選択肢つきの質問を出せるようにします。起動するときにも切り替えられます。").child(p.switch(s.ask_tool)),
+                                    ),
+                            ),
+                        ),
+                    )
+                    .child(
+                        section("要対応の知らせ方", p).child(
+                            p.group().child(
+                                line()
+                                    .flex_nowrap()
+                                    .px(px(14.))
+                                    .child(p.pixel(State::Wait))
+                                    .child(setting_row(p, "ウィンドウのタイトルとサイドバーに出します", "入力待ちと失敗の件数を表示します。OS の通知は出しません。")),
+                            ),
+                        ),
+                    )
+            }
             Section::About => section("情報", p)
                 .child(
                     line()
@@ -674,8 +784,7 @@ impl Desktop {
                 ),
         }
     }
-    /// 会話以外のページ（設定・マシン・案内）と「新しい Pi」の中身。ページはパネルを置き換え、
-    /// 「新しい Pi」は呼ぶ側がダイアログに入れる。知らせはページのヘッダーの下に出す。
+    /// 会話パネルを置き換えるページ。知らせはヘッダーの下に出す。
     pub(super) fn other_panel(
         &mut self,
         n: &Navigation,
@@ -695,9 +804,7 @@ impl Desktop {
             Route::Settings => (
                 match n.read(cx).section {
                     Section::Add => "マシンを追加",
-                    Section::Defaults => "新しい Pi の既定",
-                    Section::Display => "表示",
-                    Section::Keyboard => "キーボード",
+                    Section::Display => "一般",
                     Section::About => "情報",
                 },
                 self.settings_view(n, p, cx),
@@ -708,9 +815,8 @@ impl Desktop {
         };
         let settings = in_settings(&r);
         let back = n.read(cx).back.clone();
-        let is_new = matches!(r, Route::New(_));
         let back = self
-            .nav_button(n, "back", if is_new { "閉じる" } else { "戻る" }, back, cx)
+            .nav_button(n, "back", "戻る", back, cx)
             .quiet()
             .small()
             .disabled(
@@ -720,28 +826,34 @@ impl Desktop {
                         .as_ref()
                         .is_some_and(|page| page.visible(self)),
             );
-        let header = if is_new {
-            // ダイアログの中の見出し。ウィンドウの持ち手にはしない。
-            p.header()
-                .id("new-pi-header")
-                .child(p.title(title))
-                .child(div().flex_1())
-                .child(back)
+        let machine_name = if let Route::Machine(id) = &r {
+            self.hosts
+                .iter()
+                .find(|h| &h.id == id)
+                .map(|h| self.host_label(h))
         } else {
-            self.panel_header("page-header", p, w, cx)
-                .child(p.title(title))
-                .child(div().flex_1())
-                // 設定のページは、サイドバーの「← 設定」で戻る。
-                .when(!settings, |d| d.child(back))
-                .children(ui::window_controls(p, w))
+            None
         };
+        let header = self
+            .panel_header("page-header", p, w, cx)
+            .child(p.title(machine_name.clone().unwrap_or_else(|| title.to_owned())))
+            .when(machine_name.is_some(), |d| d.child(p.caption("マシン")))
+            .child(div().flex_1())
+            .when(!settings || matches!(r, Route::Providers(_)), |d| {
+                d.child(back)
+            })
+            .children(ui::window_controls(p, w));
         let scroll = n.read(cx).scroll.clone();
         let body = div()
             .mx_auto()
             .w_full()
-            .max_w(px(680.))
+            .max_w(px(if matches!(r, Route::First(_)) {
+                528.
+            } else {
+                688.
+            }))
             .px(px(24.))
-            .py(px(20.))
+            .py(px(28.))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -771,8 +883,9 @@ impl Desktop {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            .child(body);
-        let footer = self.spawn_footer(n, p, cx);
+            .when(matches!(r, Route::First(_)), |d| d.flex().flex_col())
+            .child(body.my_auto().flex_none());
+        let footer = self.spawn_footer(n, p, w, cx);
         Some(
             div()
                 .flex()
@@ -781,7 +894,7 @@ impl Desktop {
                 .min_w_0()
                 .min_h_0()
                 .child(header)
-                .when(!is_new, |d| d.children(self.notices(p, cx)))
+                .children(self.notices(p, cx))
                 .child(
                     div()
                         .min_w_0()
@@ -843,6 +956,34 @@ mod tests {
             desktop_release(async |_| Some(vec![stable("desktop-v0.0.1")])).await,
             Some(Release::Latest)
         ));
+    }
+    #[gpui::test]
+    fn refreshing_providers_preserves_both_return_paths(cx: &mut gpui::TestAppContext) {
+        use super::Route;
+        let (app, w, _socket) = super::super::tests::open_chat(cx);
+        w.update(|_, cx| super::super::keys::init(cx));
+        let machine = Route::Machine("fixture".into());
+        let login = Route::Providers("fixture".into());
+        for escape in [false, true] {
+            app.update(w, |d, cx| {
+                let n = d.navigation.clone().unwrap();
+                d.navigate(&n, machine.clone(), cx);
+                d.navigate(&n, login.clone(), cx);
+                d.navigate(&n, login.clone(), cx);
+            });
+            w.run_until_parked();
+            if escape {
+                w.simulate_keystrokes("escape");
+            } else {
+                let pos = w.debug_bounds("nav-back").unwrap().center();
+                w.simulate_click(pos, Default::default());
+            }
+            w.run_until_parked();
+            assert!(
+                app.read_with(w, |d, cx| d.navigation.as_ref().unwrap().read(cx).route
+                    == machine)
+            );
+        }
     }
     #[gpui::test]
     fn connection_guide_returns_to_add_machine(cx: &mut gpui::TestAppContext) {
