@@ -580,7 +580,7 @@ fn rename_preserves_page_but_roundtrip_to_another_session_invalidates_it() {
 }
 
 #[gpui::test]
-fn registration_and_chat_notices_stay_visible_in_both_completion_orders(
+fn registration_success_is_not_a_chat_notice_but_unconfirmed_registration_stays_visible(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(gpui_component::init);
@@ -619,9 +619,12 @@ fn registration_and_chat_notices_stay_visible_in_both_completion_orders(
                 assert!(app.notice.contains("受付"));
             }
         });
-        let registration = w.debug_bounds("registration-notice").unwrap();
         let chat = w.debug_bounds("chat-notice").unwrap();
-        assert!(registration.bottom() <= chat.top());
+        if pair_succeeded {
+            assert!(w.debug_bounds("registration-notice").is_none());
+        } else {
+            assert!(w.debug_bounds("registration-notice").unwrap().bottom() <= chat.top());
+        }
     }
 }
 

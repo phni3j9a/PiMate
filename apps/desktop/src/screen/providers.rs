@@ -237,11 +237,16 @@ impl Desktop {
                     },
                 );
             }
-            let mut form = section(
-                flow["provider"].as_str().unwrap_or("ログイン").to_string(),
-                p,
-            )
-            .child(match flow["status"].as_str() {
+            let provider = rows
+                .get("provider", login.instance())
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|p| p["id"] == flow["provider"])
+                .and_then(|p| p["vendor"].as_str())
+                .or_else(|| flow["provider"].as_str())
+                .unwrap_or("プロバイダー");
+            let mut form = section(provider.to_owned(), p).child(match flow["status"].as_str() {
                 Some("input") => "入力を待っています",
                 Some("saving") => "資格情報を保存しています…",
                 _ => "ログイン中…",
@@ -282,6 +287,12 @@ impl Desktop {
                     .is_none_or(|(a, b, _)| a != &fid || b != &pid)
                 {
                     let i = cx.new(|cx| InputState::new(w, cx).placeholder(label).masked(true));
+                    cx.subscribe(&i, |_, _, event: &gpui_component::input::InputEvent, cx| {
+                        if matches!(event, gpui_component::input::InputEvent::Change) {
+                            cx.notify();
+                        }
+                    })
+                    .detach();
                     n.update(cx, |s, _| {
                         s.providers.prompt = Some((fid.clone(), pid.clone(), i))
                     });
@@ -289,25 +300,33 @@ impl Desktop {
                 let input = n.read(cx).providers.prompt.as_ref().unwrap().2.clone();
                 let nav = n.clone();
                 let f = fid.clone();
-                form =
-                    form.child(p.caption(label))
-                        .child(
-                            div()
-                                .capture_action(|_: &gpui_component::input::Copy, _, cx| {
-                                    cx.stop_propagation()
-                                })
-                                .capture_action(|_: &gpui_component::input::Cut, _, cx| {
-                                    cx.stop_propagation()
-                                })
-                                .child(context::field(&input, false)),
-                        )
-                        .child(Button::new("respond").primary().label("送信").on_click(
-                            cx.listener(move |app, _, w, cx| {
+                form = form
+                    .child(p.caption(if label == "API キー" {
+                        format!("{provider} の管理画面で発行した API キーを入力してください。")
+                    } else {
+                        label.to_owned()
+                    }))
+                    .child(
+                        div()
+                            .capture_action(|_: &gpui_component::input::Copy, _, cx| {
+                                cx.stop_propagation()
+                            })
+                            .capture_action(|_: &gpui_component::input::Cut, _, cx| {
+                                cx.stop_propagation()
+                            })
+                            .child(context::field(&input, false)),
+                    )
+                    .child(
+                        Button::new("respond")
+                            .primary()
+                            .label("送信")
+                            .disabled(input.read(cx).value().trim().is_empty())
+                            .on_click(cx.listener(move |app, _, w, cx| {
                                 if input.update(cx, |i, cx| i.marked_text_range(w, cx).is_some()) {
                                     return;
                                 }
                                 let value = input.read(cx).value().to_string();
-                                if value.is_empty() {
+                                if value.trim().is_empty() {
                                     return;
                                 }
                                 app.auth_request(
@@ -320,8 +339,8 @@ impl Desktop {
                                     w,
                                     cx,
                                 );
-                            }),
-                        ));
+                            })),
+                    );
             }
             let nav = n.clone();
             return v

@@ -142,6 +142,10 @@ impl Colors {
     ) -> Button {
         Button::new(id)
             .ghost()
+            .tooltip(match thinking {
+                Some(level) => format!("{name} · {level}"),
+                None => name.clone(),
+            })
             .max_w_full()
             .child(div().min_w_0().truncate().child(name))
             .children(thinking.map(|s| div().f12().text_color(self.ink3).child(s.to_owned())))

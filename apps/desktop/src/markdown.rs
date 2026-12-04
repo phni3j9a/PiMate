@@ -10,6 +10,8 @@ use gpui::{
 use pimate_markdown::{Block, Content, Inline};
 use std::rc::Rc;
 
+pub(crate) const CODE_PREVIEW_LIMIT: usize = 40;
+
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -44,6 +46,15 @@ fn needs_full_mount(block: &Block) -> bool {
 pub(crate) struct BlockControl {
     pub focus: FocusHandle,
     pub scroll: ScrollHandle,
+    pub disclosure: Option<(FocusHandle, Rc<std::cell::Cell<bool>>)>,
+}
+impl BlockControl {
+    fn stops(&self) -> impl Iterator<Item = FocusHandle> + '_ {
+        self.disclosure
+            .iter()
+            .map(|(f, _)| f.clone())
+            .chain(std::iter::once(self.focus.clone()))
+    }
 }
 struct Group {
     blocks: Rc<[Block]>,
@@ -70,16 +81,22 @@ impl Cached {
                 .iter()
                 .filter(|b| matches!(b.content, Content::Code { .. } | Content::Table(_)))
                 .map(|b| {
-                    (
-                        b.id,
-                        self.controls
-                            .get(&b.id)
-                            .cloned()
-                            .unwrap_or_else(|| BlockControl {
-                                focus: cx.focus_handle().tab_stop(true),
-                                scroll: ScrollHandle::new(),
-                            }),
-                    )
+                    let mut control = self.controls.get(&b.id).cloned().unwrap_or_else(|| {
+                        BlockControl {
+                            focus: cx.focus_handle().tab_stop(true),
+                            scroll: ScrollHandle::new(),
+                            disclosure: None,
+                        }
+                    });
+                    let long = matches!(&b.content, Content::Code { text, .. } if text.lines().nth(CODE_PREVIEW_LIMIT).is_some());
+                    if long {
+                        control.disclosure.get_or_insert_with(|| {
+                            (cx.focus_handle().tab_stop(true), Rc::default())
+                        });
+                    } else {
+                        control.disclosure = None;
+                    }
+                    (b.id, control)
                 })
                 .collect(),
         );
@@ -102,11 +119,12 @@ impl Cached {
                 code_stops: blocks
                     .iter()
                     .filter(|b| matches!(b.content, Content::Code { .. }))
-                    .map(|b| self.controls[&b.id].focus.clone())
+                    .flat_map(|b| self.controls[&b.id].stops())
                     .collect(),
                 all_stops: blocks
                     .iter()
-                    .filter_map(|b| self.controls.get(&b.id).map(|c| c.focus.clone()))
+                    .filter_map(|b| self.controls.get(&b.id))
+                    .flat_map(BlockControl::stops)
                     .collect(),
                 blocks: blocks.into(),
                 measure: Measurement::default(),
@@ -444,7 +462,7 @@ fn virtual_code_and_table_keep_controls_and_offsets(cx: &mut gpui::TestAppContex
         docs: Default::default(),
         source: format!(
             "```\n{}\n```\n\n| a | b | c | d |\n|---|---|---|---|\n| abc | abc | abc | abc |\n\n{}",
-            "abcdef".repeat(40),
+            ("abcdef".repeat(40) + "\n").repeat(41),
             "paragraph\n\n".repeat(120)
         ),
         viewer: cx.new(|_| Viewer::default()),
@@ -475,6 +493,31 @@ fn virtual_code_and_table_keep_controls_and_offsets(cx: &mut gpui::TestAppContex
     assert!(scroll.offset().y < px(-500.));
     // The table was not laid out at its new, negative Y position.
     assert!(controls[1].scroll.bounds().top() >= px(0.));
+    let (disclosure, expanded) = controls[0].disclosure.as_ref().unwrap();
+    w.update(|w, _| w.focus_next());
+    w.run_until_parked();
+    assert!(w.update(|w, _| disclosure.is_focused(w)));
+    w.simulate_keystrokes("enter");
+    w.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    assert!(expanded.get());
+    w.run_until_parked();
+    assert!(controls[0].scroll.bounds().size.height > px(800.));
+    scroll.set_offset(Default::default());
+    reader.update(w, |_, cx| cx.notify());
+    w.run_until_parked();
+    w.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(px(50.), px(90.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-720.))),
+        ..Default::default()
+    });
+    w.run_until_parked();
+    assert!(scroll.offset().y <= px(-720.));
+    assert_eq!(controls[0].scroll.offset(), gpui::point(px(-24.), px(0.)));
+    scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().height));
+    reader.update(w, |_, cx| cx.notify());
+    w.run_until_parked();
     for c in &controls {
         w.update(|w, _| w.focus_next());
         w.run_until_parked();

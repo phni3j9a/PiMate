@@ -440,7 +440,7 @@ pub(super) fn line(p: &Colors, l: &Line, lang: Lang, m: &Metrics, selected: bool
                         sys.shape_line(text, font_size, &[run], None)
                     };
                     let nums =
-                        numbers.map(|n| n.map(|n| shape(n.to_string().into(), p.ink4, small)));
+                        numbers.map(|n| n.map(|n| shape(n.to_string().into(), p.ink2, small)));
                     let sign = shape(sign.into(), ink, normal);
                     let mut runs = Vec::new();
                     let mut start = 0;

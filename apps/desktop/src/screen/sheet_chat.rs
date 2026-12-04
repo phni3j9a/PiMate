@@ -207,11 +207,8 @@ impl Desktop {
                 let v = m.rows.get("instance", &k.instance);
                 Some((
                     pi_title(v, &k.instance).to_owned(),
-                    format!(
-                        "{} · {}",
-                        tilde(v["cwd"].as_str().unwrap_or("")),
-                        m.registration.name
-                    ),
+                    m.registration.name.clone(),
+                    v["cwd"].as_str().unwrap_or("").to_owned(),
                     v["working"] == true,
                 ))
             })
@@ -268,7 +265,7 @@ impl Desktop {
                                 .text_color(p.ink2)
                                 .child(detail.clone()),
                         )
-                        .when_some(target.as_ref(), |d, (title, sub, working)| {
+                        .when_some(target.as_ref(), |d, (title, host, path, working)| {
                             d.child(
                                 p.card()
                                     .w_full()
@@ -290,7 +287,17 @@ impl Desktop {
                                                     .f11()
                                                     .text_color(p.ink3)
                                                     .truncate()
-                                                    .child(sub.clone()),
+                                                    .child(host.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .mono()
+                                                    .f11()
+                                                    .text_color(p.ink3)
+                                                    .truncate()
+                                                    .id("confirm-path")
+                                                    .tooltip(ui::tooltip(path.clone()))
+                                                    .child(compact_path(path)),
                                             ),
                                     ),
                             )
@@ -476,9 +483,11 @@ impl Desktop {
                             }));
                         let w_height =
                             (w.viewport_size().height - at.get().y - px(16.)).max(px(160.));
+                        let width =
+                            px(320. * app.size / 16.).min(w.viewport_size().width - px(24.));
                         let menu = PopupMenu::build(w, cx, |m, _, _| {
-                            m.min_w(px(296.))
-                                .max_w(px(296.))
+                            m.min_w(width)
+                                .max_w(width)
                                 .max_h(w_height)
                                 .scrollable(true)
                                 // PopupMenu selects index 0 on the first ↓ and on wrap, even if disabled.
@@ -501,12 +510,12 @@ impl Desktop {
                                                 ))
                                             }),
                                     )
-                                    .label("PC のターミナルから同じ Pi につなげます。")
+                                    .label("PC から同じ Pi につなぐコマンドです。")
                                 })
                                 .separator()
                                 .item(end)
                         });
-                        app.show_context(menu, at.get() + point(px(-296.), px(4.)), w, cx);
+                        app.show_context(menu, at.get() + point(-width, px(4.)), w, cx);
                     })),
             )
     }

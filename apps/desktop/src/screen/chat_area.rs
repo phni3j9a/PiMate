@@ -153,6 +153,17 @@ impl Desktop {
             }) else {
                 return main;
             };
+            if !background
+                && self.active_sheet().is_none()
+                && self.machines[&key.host].rows.get("view", "model")["id"].is_string()
+                && self.machines[&key.host].rows.group("model").is_empty()
+            {
+                let pg = page.clone();
+                cx.background_spawn(async move {
+                    let _ = pg.sheet(state::SheetAction::Models).await;
+                })
+                .detach();
+            }
             held.update(cx, |h, _| *h = Some(page.clone()));
             page
         };
@@ -313,45 +324,66 @@ impl Desktop {
         } else {
             State::Idle
         };
-        main = main.child(
-            self.panel_header("chat-header", p, w, cx)
-                .debug_selector(|| "chat-header".into())
-                .child(
+        let header = self
+            .panel_header("chat-header", p, w, cx)
+            .debug_selector(|| "chat-header".into())
+            .child(
+                div()
+                    .flex_shrink()
+                    .min_w_0()
+                    .max_w(relative(if narrow { 0.6 } else { 0.46 }))
+                    .child(
+                        p.title(pi_title(info, "Pi").to_owned())
+                            .id("chat-target-name")
+                            .tooltip(ui::tooltip(format!(
+                                "{} · Pi: {} · セッション: {}",
+                                pi_title(info, "Pi"),
+                                key.instance,
+                                key.session.as_deref().unwrap_or("新規")
+                            )))
+                            .debug_selector(|| "chat-title".into()),
+                    ),
+            )
+            .when(!narrow, |d| {
+                d.child(
                     div()
-                        .flex_shrink()
+                        .flex()
+                        .flex_1()
                         .min_w_0()
-                        .max_w(relative(if narrow { 0.6 } else { 0.46 }))
-                        .child(
-                            p.title(pi_title(info, "Pi").to_owned())
-                                .id("chat-target-name")
-                                .tooltip(ui::tooltip(format!(
-                                    "Pi: {} · セッション: {}",
-                                    key.instance,
-                                    key.session.as_deref().unwrap_or("新規")
-                                )))
-                                .debug_selector(|| "chat-title".into()),
-                        ),
+                        // 幅が足りないときは、状態のチップに重ねず右から切る。
+                        .overflow_hidden()
+                        .items_center()
+                        .gap(px(6.))
+                        .ml(px(4.))
+                        .f12()
+                        .text_color(p.ink3)
+                        .child(icon("laptop", 13., p.ink3))
+                        .child(div().flex_none().child(machine))
+                        .child(div().flex_none().text_color(p.ink4).child("/"))
+                        .child(div().min_w_0().truncate().mono().f(11.5, 18.).child(path)),
                 )
-                .when(!narrow, |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            // 幅が足りないときは、状態のチップに重ねず右から切る。
-                            .overflow_hidden()
-                            .items_center()
-                            .gap(px(6.))
-                            .ml(px(4.))
-                            .f12()
-                            .text_color(p.ink3)
-                            .child(icon("laptop", 13., p.ink3))
-                            .child(div().flex_none().child(machine))
-                            .child(div().flex_none().text_color(p.ink4).child("/"))
-                            .child(div().min_w_0().truncate().mono().f(11.5, 18.).child(path)),
-                    )
-                })
-                .when(narrow, |d| d.child(div().flex_1()))
+            })
+            .when(narrow, |d| {
+                d.child(div().flex_1())
+                    .children(ui::window_controls(p, w).filter(|_| shown.is_none()))
+            });
+        // At compact widths the session name gets its own line, not the space left between controls.
+        let actions = if narrow {
+            main = main.child(header);
+            div()
+                .id("chat-toolbar")
+                .debug_selector(|| "chat-toolbar".into())
+                .flex()
+                .items_center()
+                .h(px(38.))
+                .flex_none()
+                .px(px(10.))
+                .gap(px(6.))
+        } else {
+            header
+        };
+        main = main.child(
+            actions
                 .child(
                     // 状態ごとの id: 開いたツールチップは作り直されないので、状態が変わったら閉じる。
                     // 狭いときも文字つきのチップを出すが、切れたときのためにツールチップにも状態名を出す。
@@ -368,6 +400,7 @@ impl Desktop {
                     .debug_selector(|| "chat-status".into())
                     .tooltip(ui::tooltip(status)),
                 )
+                .when(narrow, |d| d.child(div().flex_1()))
                 .when(!narrow, |d| d.child(p.vr()))
                 .child(
                     self.review_button(&inspector, &page, cx)
@@ -398,7 +431,7 @@ impl Desktop {
                 .children(github)
                 .child(self.session_menu(&page, rows, cx))
                 // 右ペインを開いている間、ウィンドウの操作はそちらのヘッダーに置く。
-                .children(ui::window_controls(p, w).filter(|_| shown.is_none())),
+                .children(ui::window_controls(p, w).filter(|_| !narrow && shown.is_none())),
         );
         main = main.child(self.conversation(&key, p, media, inspector.clone(), w, cx));
         // 会話の下の部品も、会話と同じ列にそろえる。
@@ -737,7 +770,7 @@ impl Desktop {
                                         })
                                         .child(
                                             p.model_button("composer-model", model, thinking)
-                                                .max_w(px(180.))
+                                                .max_w(px(185. * self.size / 16.))
                                                 .on_click(cx.listener(
                                                     move |app, e: &ClickEvent, w, cx| {
                                                         if pg.visible(app)

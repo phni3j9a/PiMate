@@ -107,6 +107,16 @@ fn child_title(c: &Value) -> &str {
         .or(c["id"].as_str())
         .unwrap_or("サブエージェント")
 }
+// Long requests often share a preamble; keep the end in view without fetching the transcript.
+fn request_preview(text: &str) -> String {
+    let mut chars = text.chars();
+    let start: String = chars.by_ref().take(25).collect();
+    if chars.by_ref().nth(15).is_none() {
+        return text.to_owned();
+    }
+    let tail = text.char_indices().rev().nth(15).map_or(0, |(i, _)| i);
+    format!("{start}…{}", &text[tail..])
+}
 fn active(c: &Value) -> bool {
     matches!(
         c["state"].as_str(),
@@ -698,6 +708,7 @@ impl Desktop {
                 list = list.child(
                     Button::new(SharedString::from(format!("unit:{id}:{child}")))
                         .row()
+                        .tooltip(child_title(c).to_owned())
                         .selected(unit.as_ref() == Some(&this))
                         .items_start()
                         .gap(px(9.))
@@ -717,40 +728,40 @@ impl Desktop {
                                 .min_w_0()
                                 .child(
                                     div()
+                                        .w_full()
+                                        .whitespace_normal()
+                                        .line_clamp(2)
+                                        .text_ellipsis()
+                                        .w5()
+                                        .text_color(p.ink)
+                                        .child(request_preview(child_title(c))),
+                                )
+                                .child(
+                                    div()
+                                        .mt(px(2.))
                                         .flex()
                                         .items_center()
                                         .gap(px(6.))
-                                        .child(
-                                            div()
-                                                .flex_shrink()
-                                                .min_w_0()
-                                                .truncate()
-                                                .w5()
-                                                .text_color(p.ink)
-                                                .child(child_title(c).to_owned()),
-                                        )
+                                        .f12()
+                                        .text_color(p.ink3)
                                         .children(
                                             c["agent"]
                                                 .as_str()
                                                 .filter(|a| !a.is_empty() && *a != child_title(c))
-                                                .map(|a| p.tag(a.to_owned())),
+                                                .map(|a| {
+                                                    p.tag(
+                                                        a.rsplit('.')
+                                                            .next()
+                                                            .unwrap_or(a)
+                                                            .to_owned(),
+                                                    )
+                                                }),
                                         )
-                                        .child(div().flex_1())
-                                        .children(elapsed(c, now).map(|t| {
-                                            div()
-                                                .flex_none()
-                                                .mono()
-                                                .f(11., 20.)
-                                                .text_color(p.ink3)
-                                                .child(t)
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .mt(px(1.))
-                                        .f12()
-                                        .text_color(p.ink3)
-                                        .child(sub.truncate()),
+                                        .child(sub.min_w_0().flex_1().truncate())
+                                        .children(
+                                            elapsed(c, now)
+                                                .map(|t| div().flex_none().mono().f11().child(t)),
+                                        ),
                                 ),
                         )
                         .on_click(move |_, _, cx| {
@@ -894,13 +905,16 @@ impl Desktop {
         }
 
         // ── 見出し ──
-        let role = [agent, c["model"].as_str().unwrap_or_default()]
-            .into_iter()
-            .filter(|s| !s.is_empty() && *s != title)
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let role = [
+            agent.rsplit('.').next().unwrap_or(agent),
+            c["model"].as_str().unwrap_or_default(),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty() && *s != title)
+        .collect::<Vec<_>>()
+        .join(" · ");
         let mut head = div()
-            .h(px(46.))
+            .min_h(px(46.))
             .flex_none()
             .flex()
             .items_center()
@@ -909,22 +923,22 @@ impl Desktop {
             .pr(px(8.))
             .child(
                 div()
-                    .flex_shrink()
-                    .min_w_0()
-                    .truncate()
-                    .f(14., 22.)
-                    .w6()
-                    .text_color(p.ink)
-                    .child(title.to_owned()),
-            )
-            .child(
-                div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .f12()
-                    .text_color(p.ink3)
-                    .child(role),
+                    .py(px(4.))
+                    .child(
+                        div()
+                            .w_full()
+                            .whitespace_normal()
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .f(14., 22.)
+                            .w6()
+                            .child(request_preview(title)),
+                    )
+                    .when(!role.is_empty(), |d| {
+                        d.child(div().f11().text_color(p.ink3).truncate().child(role))
+                    }),
             )
             .child(
                 p.chip(
@@ -1641,6 +1655,13 @@ fn bubble(p: &Colors, text: &SharedString, by: &'static str) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{instruction, matches_scope, stop_key};
+    #[test]
+    fn request_preview_keeps_the_distinguishing_suffix() {
+        assert_eq!(super::request_preview("短い依頼"), "短い依頼");
+        let title = format!("{}固有の依頼", "同じ書き出し".repeat(12));
+        let summary = super::request_preview(&title);
+        assert!(summary.contains('…') && summary.ends_with("固有の依頼"));
+    }
     #[test]
     fn picking_the_resumed_child_moves_only_an_existing_run_filter() {
         use super::{Child, Inspector};

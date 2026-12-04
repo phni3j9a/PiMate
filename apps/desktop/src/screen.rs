@@ -104,6 +104,15 @@ fn tilde(path: &str) -> String {
         None => path.into(),
     }
 }
+fn compact_path(full: &str) -> String {
+    let path = tilde(full);
+    if path.chars().nth(33).is_none() {
+        return path;
+    }
+    let head = path.char_indices().nth(12).unwrap().0;
+    let tail = path.char_indices().rev().nth(19).unwrap().0;
+    format!("{}…{}", &path[..head], &path[tail..])
+}
 /// 一覧の行の右端に出す、最後の動きからの時間。
 fn ago(now_ms: u64, then_ms: u64) -> String {
     match now_ms.saturating_sub(then_ms) / 60_000 {
@@ -194,6 +203,12 @@ impl Desktop {
             .flex()
             .flex_wrap()
             .gap_x(px(6.))
+            .children(
+                self.machines[&host]
+                    .rows
+                    .pi_identity(&pi)
+                    .map(|s| note(s.to_owned(), p.ink2)),
+            )
             .child(status.min_w_0().max_w_full().truncate())
             .children(match v["origin"].as_str() {
                 Some("mobile") => Some(note("スマホで起動".into(), p.ink3)),
@@ -684,7 +699,16 @@ impl Desktop {
     fn registration_notice(&self, p: &Colors, cx: &Context<Self>) -> Option<Div> {
         let r = &self.state.registration;
         let message = r.message();
-        if message.is_empty() && !self.pairing {
+        let pair_form = self.navigation.as_ref().is_some_and(|n| {
+            let n = n.read(cx);
+            n.route == Route::SetupPc
+                || (n.route == Route::Settings && n.section == settings::Section::Add)
+        });
+        if (message.is_empty() || (message == PAIRED && !pair_form))
+            && !self.pairing
+            && r.error.is_none()
+            && !r.save_unknown
+        {
             return None;
         }
         let warning = r.error.is_some() || r.save_unknown;
@@ -1015,7 +1039,7 @@ impl Render for Desktop {
             }))
         } else if first {
             let panel = main
-                .child(self.page_header(None, &p, w, cx))
+                .child(self.page_header(Some("接続の手順".into()), &p, w, cx))
                 .child(self.first_screen(&nav, &p, w, cx));
             div()
                 .flex()
@@ -1248,6 +1272,7 @@ mod tests {
             ("/srv/app", "/srv/app"),
         ] {
             assert_eq!(super::tilde(path), shown);
+            assert_eq!(super::compact_path(path), shown);
         }
     }
     #[test]
@@ -1309,6 +1334,11 @@ mod tests {
             }
             for part in parts {
                 let b = w.debug_bounds(part).unwrap();
+                let header = if !docked && matches!(part, "chat-status" | "nav-github") {
+                    w.debug_bounds("chat-toolbar").unwrap()
+                } else {
+                    header
+                };
                 assert!(
                     b.top() >= header.top()
                         && b.bottom() <= header.bottom()

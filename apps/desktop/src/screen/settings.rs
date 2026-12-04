@@ -297,6 +297,9 @@ impl Desktop {
         }
         self.remember_spawn(n, cx);
         let previous = &n.read(cx).route;
+        if previous != &route {
+            self.clear_pair_success();
+        }
         let back = match (&route, previous) {
             (Route::Providers(_), Route::Machine(_))
             | (Route::New(_), Route::First(_))
@@ -547,6 +550,9 @@ impl Desktop {
                 app.sidebar_open = false;
                 if n.read(cx).route != Route::Settings {
                     app.navigate(&n, Route::Settings, cx);
+                }
+                if n.read(cx).section != section {
+                    app.clear_pair_success();
                 }
                 n.update(cx, |s, _| {
                     s.section = section;
@@ -987,6 +993,26 @@ mod tests {
                 app.read_with(w, |d, cx| d.navigation.as_ref().unwrap().read(cx).route
                     == machine)
             );
+        }
+    }
+    #[gpui::test]
+    fn additional_pairing_success_is_visible_until_leaving_the_form(cx: &mut gpui::TestAppContext) {
+        let (app, w, _socket) = super::super::tests::open_chat(cx);
+        for id in ["nav-settings", "settings-register-machine"] {
+            let pos = w.debug_bounds(id).unwrap().center();
+            w.simulate_click(pos, Default::default());
+            w.run_until_parked();
+        }
+        app.update(w, |d, cx| d.finish_pair(Ok(d.hosts[0].clone()), false, cx));
+        w.run_until_parked();
+        assert!(w.debug_bounds("registration-notice").is_some());
+        for id in ["settings-display", "settings-register-machine"] {
+            let pos = w.debug_bounds(id).unwrap().center();
+            w.simulate_click(pos, Default::default());
+            w.run_until_parked();
+            app.update(w, |d, cx| {
+                assert!(d.registration_notice(&super::Colors::of(cx), cx).is_none())
+            });
         }
     }
     #[gpui::test]

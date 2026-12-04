@@ -456,6 +456,7 @@ impl Desktop {
                             Button::new(SharedString::from(format!("{key}:{number}")))
                                 .row()
                                 .selected(query == target)
+                                .tooltip(item.title.clone())
                                 .items_start()
                                 .gap(px(9.))
                                 .py(px(8.))
@@ -480,7 +481,9 @@ impl Desktop {
                                                     div()
                                                         .flex_1()
                                                         .min_w_0()
-                                                        .truncate()
+                                                        .whitespace_normal()
+                                                        .line_clamp(2)
+                                                        .text_ellipsis()
                                                         .w5()
                                                         .text_color(p.ink)
                                                         .child(item.title.clone()),

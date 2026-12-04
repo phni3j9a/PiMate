@@ -1016,12 +1016,11 @@ impl Desktop {
     /// 何もない会話の案内（mock の Empty）: コマンド・ファイル・画像の 3 つの入口。
     fn empty_conversation(&self, key: &EditorKey, p: &Colors) -> AnyElement {
         let rows = &self.machines[&key.host].rows;
-        let cwd = tilde(
-            rows.get("instance", &key.instance)["cwd"]
-                .as_str()
-                .unwrap_or_default(),
-        );
-        let code = |text: &'static str| div().mono().f(11.5, 18.).child(text);
+        let cwd = rows.get("instance", &key.instance)["cwd"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let shown = compact_path(&cwd);
         let card = |key: Div, title: &'static str, body: Div| {
             div()
                 .flex_1()
@@ -1086,16 +1085,38 @@ impl Desktop {
                     .child(
                         div()
                             .mt(px(6.))
-                            .flex()
-                            .flex_wrap()
-                            .items_baseline()
+                            .w_full()
                             .prose()
-                            .f(14., 22.)
                             .text_color(p.ink2)
-                            .child(div().mono().f(13., 22.).child(cwd))
                             .child(
-                                "\u{a0}の Pi が待機しています。PC のターミナルの Pi と、同じ会話です。",
-                            ),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .mono()
+                                            .f(13., 22.)
+                                            .id("empty-folder")
+                                            .tooltip(ui::tooltip(cwd.clone()))
+                                            .child(shown),
+                                    )
+                                    .when(!cwd.is_empty(), |d| {
+                                        d.child(
+                                            Button::icon("copy-empty-folder", "copy")
+                                                .small()
+                                                .tooltip("フォルダのパスをコピー")
+                                                .on_click(move |_, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(cwd.clone()),
+                                                    )
+                                                }),
+                                        )
+                                    }),
+                            )
+                            .child("Pi が待機しています。PC のターミナルの Pi と同じ会話です。"),
                     )
                     .child(
                         div()
@@ -1107,13 +1128,7 @@ impl Desktop {
                             .child(card(
                                 div().child("/"),
                                 "コマンド",
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .child(code("/resume"))
-                                    .child("\u{a0}で過去のセッションを開く、")
-                                    .child(code("/tree"))
-                                    .child("\u{a0}で途中へ戻る"),
+                                div().child("/resume で過去の会話を開く、/tree で途中へ戻る"),
                             ))
                             .child(card(
                                 div().child("@"),
@@ -1123,9 +1138,7 @@ impl Desktop {
                             .child(card(
                                 div().child(icon("image", 12., p.ink3)),
                                 "画像",
-                                div().child(
-                                    "ドラッグ＆ドロップか貼り付けで、4 枚まで添付できます",
-                                ),
+                                div().child("ドラッグ＆ドロップか貼り付けで、4 枚まで添付できます"),
                             )),
                     ),
             )
@@ -1165,6 +1178,7 @@ impl Desktop {
             .use_state(cx, |_, cx| cx.new(|_| ui::SpinnerClock::caret()))
             .read(cx)
             .clone();
+        let manual = history.conversation.clone();
         let latest = (!at_tail(&history.scroll)).then(|| {
             let latest = history.scroll.clone();
             let resume = history.conversation.clone();
@@ -1184,6 +1198,12 @@ impl Desktop {
             &history.scroll,
             latest,
         )
+        .on_action(move |_: &chat_text::ToggleCodeDisclosure, _, cx| {
+            manual.update(cx, |c, cx| {
+                c.manual = true;
+                cx.notify();
+            });
+        })
         .track_focus(&view.read(cx).reader)
         .flex_1()
         .min_h_0()
@@ -1968,6 +1988,59 @@ mod tests {
         assert!(!follow.wants(&list, true, true, false, true));
         list.scroll_by(px(-70.));
         assert!(!follow.wants(&list, true, false, false, false));
+    }
+    #[gpui::test]
+    fn expanding_the_last_code_block_releases_tail_follow(cx: &mut gpui::TestAppContext) {
+        let (app, w, _socket) = super::super::tests::open_chat(cx);
+        w.simulate_resize(size(px(1200.), px(950.)));
+        app.update(w, |d, cx| {
+            let code = format!("```rust\n{}```", "let x = 1;\n".repeat(180));
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (
+                    2,
+                    vec![
+                        pimate_core::Change::Upsert(pimate_core::Item {
+                            collection: "entry".into(),
+                            id: "first".into(),
+                            position: 0,
+                            json:
+                                serde_json::json!({"kind":"user", "text":"prior line\n".repeat(50)})
+                                    .to_string(),
+                        }),
+                        pimate_core::Change::Remove {
+                            collection: "question".into(),
+                            id: "q".into(),
+                        },
+                        pimate_core::Change::Upsert(pimate_core::Item {
+                            collection: "entry".into(),
+                            id: "last".into(),
+                            position: 1,
+                            json: serde_json::json!({"kind":"assistant", "text":code}).to_string(),
+                        }),
+                    ],
+                ),
+                || unreachable!(),
+            );
+            cx.notify();
+        });
+        w.run_until_parked();
+        w.update(|w, _| w.refresh());
+        w.run_until_parked();
+        let list = app.read_with(w, |d, cx| {
+            let h = d.history.as_ref().unwrap();
+            assert!(h.conversation.read(cx).follow.pinned.is_some());
+            h.scroll.clone()
+        });
+        assert!(super::at_tail(&list));
+        let before = super::Follow::offset(&list);
+        let button = w.debug_bounds("code-disclosure").unwrap().center();
+        w.simulate_click(button, Default::default());
+        w.run_until_parked();
+        w.update(|w, _| w.refresh());
+        w.run_until_parked();
+        assert!(list.max_offset_for_scrollbar().height > px(2000.));
+        assert!(!super::at_tail(&list));
+        assert_eq!(super::Follow::offset(&list), before);
     }
     #[gpui::test]
     fn final_delta_stays_visible_after_markdown_publishes_without_another_event(

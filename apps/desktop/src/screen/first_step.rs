@@ -136,7 +136,7 @@ pub(super) fn pair_intro(p: &Colors) -> Div {
                 .mono()
                 .f11()
                 .text_color(term.ink3)
-                .child("pi — ~/code/demo"),
+                .child("PC 側の表示例　·　pi — ~/code/demo"),
         )
         .child(
             div()
@@ -260,7 +260,7 @@ impl Desktop {
             .flex_col()
             .gap(px(26.))
             .debug_selector(|| "first-screen".into())
-            .when(!wide, |d| d.child(pair_intro(p)))
+            .when(!wide, |d| d.child(div().f20().w6().child("PC の Pi とつなぐ")))
             .child(step(
                 "1",
                 div()
@@ -271,7 +271,7 @@ impl Desktop {
             .child(step(
                 "2",
                 div()
-                    .child(div().f14().w6().child("Pi の入力欄で setup を実行する"))
+                    .child(div().f14().w6().child("Pi を起動し直し、入力欄で setup を実行"))
                     .child(command("setup-cmd", "›", "/pimate setup"))
                     .child(p.caption("常駐の登録を聞かれます（任意）。最後にリンクが表示されます。")),
             ))
@@ -400,7 +400,7 @@ impl Desktop {
                         }),
                 )
         };
-        root.child(group("01　PC のターミナルで実行",p).child("Rust 版の公開前は開発版パッケージを使ってください。公開後は次のコマンドで導入できます。").child(command("install-cmd","pi install npm:@phni3j9a/pimate")).child(command("pi-cmd","pi")))
+        root.child(group("01　PC のターミナルで実行",p).child("PiMate をインストールし、Pi を起動し直してください。").child(command("install-cmd","pi install npm:@phni3j9a/pimate")).child(command("pi-cmd","pi")))
             .child(group("02　Pi の入力欄で実行",p).child(command("setup-cmd","/pimate setup")).child(p.caption("表示されたペアリングリンクをコピーします。2台目や再登録には /pimate pair を使います。")))
             .child(Button::new("guide-paste").primary().label("リンクを貼り付ける").disabled(self.pairing).on_click(cx.listener(|this,_,_,cx|this.paste(cx))))
     }

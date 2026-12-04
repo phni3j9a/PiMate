@@ -325,6 +325,11 @@ impl Desktop {
         })
         .detach();
     }
+    fn clear_pair_success(&mut self) {
+        if self.state.registration.pair_message == PAIRED {
+            self.state.registration.pair_message.clear();
+        }
+    }
     fn paste(&mut self, cx: &mut Context<Self>) {
         self.confirmation = None;
         self.state.registration.pair_message.clear();
@@ -398,9 +403,7 @@ impl Desktop {
             self.selected = Some((h, i));
             self.sidebar_open = false;
             // 「登録しました」は次の操作まで。登録できなかった理由は、会話を開いても残す。
-            if self.state.registration.pair_message == PAIRED {
-                self.state.registration.pair_message.clear();
-            }
+            self.clear_pair_success();
             self.notice.clear();
             cx.notify()
         }
@@ -526,6 +529,12 @@ fn draws_own_titlebar(desktop: &str, wayland: bool) -> bool {
             .split(':')
             .any(|name| name.eq_ignore_ascii_case("gnome"))
 }
+fn restore_size(
+    initial: Size<Pixels>,
+    displays: impl Iterator<Item = Size<Pixels>>,
+) -> Size<Pixels> {
+    displays.fold(initial, |s, display| s.min(&display.map(|v| v * 0.78)))
+}
 fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("pimate-desktop {}", env!("CARGO_PKG_VERSION"));
@@ -545,14 +554,22 @@ fn main() {
                 }
             })
             .detach();
+            let own_titlebar = draws_own_titlebar(
+                &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+                std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
+            );
+            let initial = size(px(1440.), px(900.));
+            // Mutter positions restored windows itself. Leave room for its borders, panel and offset.
+            let bounds = if own_titlebar {
+                let restore = restore_size(initial, cx.displays().iter().map(|d| d.bounds().size));
+                WindowBounds::Maximized(Bounds::centered(None, restore, cx))
+            } else {
+                WindowBounds::Windowed(Bounds::centered(None, initial, cx))
+            };
             cx.open_window(
                 WindowOptions {
                     app_id: Some("pimate-desktop".into()),
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                        None,
-                        size(px(1440.), px(900.)),
-                        cx,
-                    ))),
+                    window_bounds: Some(bounds),
                     window_min_size: Some(size(px(480.), px(480.))),
                     // macOS: タイトルバーを描かず、信号ボタンをサイドバーの左上に置く（mock の Main）。
                     titlebar: Some(TitlebarOptions {
@@ -560,16 +577,11 @@ fn main() {
                         appears_transparent: true,
                         traffic_light_position: Some(point(px(18.), px(16.))),
                     }),
-                    window_decorations: Some(
-                        if draws_own_titlebar(
-                            &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
-                            std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
-                        ) {
-                            WindowDecorations::Client
-                        } else {
-                            WindowDecorations::Server
-                        },
-                    ),
+                    window_decorations: Some(if own_titlebar {
+                        WindowDecorations::Client
+                    } else {
+                        WindowDecorations::Server
+                    }),
                     ..Default::default()
                 },
                 move |w, cx| {
@@ -597,6 +609,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{committed_input_matches, sync_composition};
+    #[test]
+    fn restore_size_only_shrinks_for_displays_that_need_it() {
+        use gpui::{px, size};
+        let initial = size(px(1440.), px(900.));
+        let large = size(px(2560.), px(1440.));
+        let small = size(px(1280.), px(800.));
+        assert_eq!(super::restore_size(initial, [large].into_iter()), initial);
+        assert_eq!(
+            super::restore_size(initial, [large, small].into_iter()),
+            small.map(|v| v * 0.78)
+        );
+    }
     #[test]
     #[cfg(target_os = "linux")]
     fn only_gnome_on_wayland_draws_its_own_titlebar() {
