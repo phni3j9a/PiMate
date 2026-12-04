@@ -115,6 +115,7 @@ impl Rows {
                 || self.get("notice", "sessionChanged") != next.get("notice", "sessionChanged")
                 || self.get("host", "selection") != next.get("host", "selection");
             self.receipts.result(next.get("operationResult", "latest"));
+            // A snapshot has no ordering; its visible Pi is not evidence of the request's owner.
             self.receipts.busy(next.get("busy", "operation"), None);
             next.receipts = std::mem::take(&mut self.receipts);
             let prior = std::mem::take(&mut self.moves);
@@ -214,6 +215,42 @@ impl Rows {
             self.moves.remove(&k.instance);
         }
     }
+    pub fn pc_only_wait(&self) -> bool {
+        self.group("question").is_empty() && !self.get("view", "pcPrompt").is_null()
+    }
+    pub fn wait_label(&self, pi: &str) -> String {
+        let question = |title: &Value| match title.as_str().filter(|t| !t.is_empty()) {
+            Some(t) => format!("入力待ち: {t}"),
+            None => "入力待ち".into(),
+        };
+        let row = self.get("instance", pi);
+        if self.get("view", "instanceId") == pi && self.get("view", "phase") == "ready" {
+            if let Some((_, q)) = self.group("question").first() {
+                return question(&q["title"]);
+            }
+            if self.pc_only_wait() {
+                return "PC で操作待ち".into();
+            }
+        }
+        if row["questionTitle"].is_string() {
+            question(&row["questionTitle"])
+        } else if row["pcOnlyPrompt"] == true {
+            "PC で操作待ち".into()
+        } else if row["pcOnlyPrompt"] == false && row["status"] == "waiting_input" {
+            "入力待ち".into()
+        } else {
+            "操作待ち".into()
+        }
+    }
+    pub fn matches_start(&self, pi: &str, start: &Value) -> bool {
+        let current =
+            if self.get("view", "instanceId") == pi && self.get("view", "startedAt").is_number() {
+                self.get("view", "startedAt")
+            } else {
+                &self.get("instance", pi)["startedAt"]
+            };
+        current.is_null() || current == start
+    }
     pub fn subscription(&self, pi: &str) -> String {
         if self.get("host", "selection") == pi {
             match self.get("view", "phase").as_str() {
@@ -229,7 +266,10 @@ impl Rows {
                 _ => (),
             }
         }
-        format!("{pi} に接続しています…")
+        format!(
+            "{} に接続しています…",
+            crate::screen::pi_title(self.get("instance", pi), "Pi")
+        )
     }
     pub fn group(&self, col: &str) -> &[(String, Value)] {
         self.groups.get(col).map(Vec::as_slice).unwrap_or_default()
@@ -412,6 +452,67 @@ mod tests {
         assert_eq!(rows.pending_move(&dest, &drafts), Some(5));
         rows.confirm_move(&dest, 5);
         assert_eq!(rows.pending_move(&dest, &drafts), None);
+    }
+    #[test]
+    fn answerable_question_wins_over_pc_dialog_in_discovery_and_live_view() {
+        use serde_json::json;
+        let mut r = Rows::default();
+        r.apply(
+            (
+                1,
+                vec![group(
+                    "instance",
+                    "pi",
+                    json!({"pcOnlyPrompt":true,"questionTitle":"一覧の質問"}),
+                )],
+            ),
+            || panic!(),
+        );
+        assert_eq!(r.wait_label("pi"), "入力待ち: 一覧の質問");
+        r.apply(
+            (
+                2,
+                vec![
+                    group("view", "instanceId", json!("pi")),
+                    group("view", "phase", json!("ready")),
+                    group("view", "pcPrompt", json!({"title":"PC の質問"})),
+                    group("question", "q", json!({"title":"現在の質問"})),
+                ],
+            ),
+            || panic!(),
+        );
+        assert_eq!(r.wait_label("pi"), "入力待ち: 現在の質問");
+        assert!(!r.pc_only_wait());
+        r.apply(
+            (
+                3,
+                vec![Change::Remove {
+                    collection: "question".into(),
+                    id: "q".into(),
+                }],
+            ),
+            || panic!(),
+        );
+        assert!(r.pc_only_wait());
+        assert_eq!(r.wait_label("pi"), "PC で操作待ち");
+    }
+    #[test]
+    fn list_reports_pc_only_wait_and_uses_folder_while_subscribing() {
+        let mut rows = Rows::default();
+        rows.apply(
+            (
+                1,
+                vec![group(
+                    "instance",
+                    "uuid",
+                    serde_json::json!({"cwd":"/a/project", "pcOnlyPrompt":true}),
+                )],
+            ),
+            || panic!(),
+        );
+        assert_eq!(rows.wait_label("uuid"), "PC で操作待ち");
+        assert_eq!(rows.subscription("uuid"), "project に接続しています…");
+        assert_eq!(rows.wait_label("unknown"), "操作待ち");
     }
     #[test]
     fn subscription_error_is_only_shown_for_its_own_selection() {

@@ -87,7 +87,6 @@ struct InstanceRowLabel: View {
         let running = max(0, (children["active"] as? Int ?? 0) - pending)
         let working = o["working"] as? Bool == true
         let origin = o.str("origin") == "mobile" ? "スマホで起動" : o.str("origin") == "grok-bot" ? "Grok Bot" : "PC で起動"
-        let state = failed ? "失敗" : waiting ? "入力待ち" : "待機"
         HStack(alignment: .top, spacing: 12) {
             if working { ProgressView().controlSize(.small).accessibilityHidden(true) } else {
                 Circle().fill(failed ? PiTheme.failure : waiting ? Color.orange : PiTheme.secondary).frame(width: 7, height: 7).padding(.top, 8)
@@ -99,9 +98,9 @@ struct InstanceRowLabel: View {
                 }
                 if waiting && (failed || !o.str("questionTitle").isEmpty) { Text(failed ? o.str("failureText") : o.str("questionTitle")).foregroundStyle(PiTheme.secondary) }
                 Text(o.str("cwd")).modifier(PiFont(.caption)).fontDesign(.monospaced).foregroundStyle(PiTheme.secondary).lineLimit(2)
-                if running > 0 { Text("サブエージェント \(running) 実行中").modifier(PiFont(.caption)) }
+                if running > 0 { Text("サブエージェント \(running) 実行・開始待ち").modifier(PiFont(.caption)) }
                 if pending > 0 { Text("サブエージェント \(pending) 入力待ち").modifier(PiFont(.caption)).foregroundStyle(PiTheme.waiting) }
-                Text(working ? origin : "\(state) · \(origin)").modifier(PiFont(.caption)).foregroundStyle(PiTheme.secondary)
+                Text(working ? origin : "\(o.piStateLabel) · \(origin)").modifier(PiFont(.caption)).foregroundStyle(PiTheme.secondary)
             }
             Spacer()
             if working { Text("作業中").modifier(PiFont(.caption)).foregroundStyle(PiTheme.secondary) }

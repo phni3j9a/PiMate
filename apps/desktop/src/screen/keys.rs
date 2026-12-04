@@ -382,6 +382,20 @@ impl Desktop {
         self.front(w, cx).is_some_and(|l| l != Overlay::Inspector)
     }
 
+    pub(super) fn empty_attention_label(&self) -> &'static str {
+        if self.state.registration.listing_known
+            && self.hosts.iter().all(|h| {
+                self.machines.get(&h.id).is_some_and(|m| {
+                    m.rows.get("host", "connection") == "connected"
+                        && m.rows.get("host", "listKnown") == true
+                })
+            })
+        {
+            "要対応はありません"
+        } else {
+            "一覧を取得できていないため、要対応の有無は未確認です。"
+        }
+    }
     pub(super) fn pi_order(&self) -> Vec<(String, String, bool)> {
         let mut rows: Vec<_> = self
             .hosts
@@ -616,6 +630,10 @@ impl Desktop {
             | Seventh | Eighth | Ninth => {
                 let rows = self.pi_order();
                 let count = rows.len();
+                if c == Attention && !rows.iter().any(|r| r.2) {
+                    w.push_notification(self.empty_attention_label(), cx);
+                    return;
+                }
                 if count == 0 {
                     return;
                 }

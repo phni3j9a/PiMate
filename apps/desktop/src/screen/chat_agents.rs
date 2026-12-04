@@ -450,7 +450,7 @@ impl Desktop {
         let count = |s: &str| counts.get(s).copied().unwrap_or(0);
         // 動いているものを先に、終わったものを後に（mock:「2 実行中 · 1 完了」）。
         let summary = [
-            "running", "waiting", "paused", "failed", "stopped", "complete",
+            "running", "queued", "waiting", "paused", "failed", "stopped", "complete",
         ]
         .into_iter()
         .filter(|s| count(s) > 0)
@@ -459,7 +459,7 @@ impl Desktop {
         .join(" · ");
         let state = if count("waiting") > 0 {
             State::Wait
-        } else if count("running") > 0 {
+        } else if count("running") > 0 || count("queued") > 0 {
             State::Run
         } else if count("failed") > 0 {
             State::Fail

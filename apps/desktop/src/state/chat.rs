@@ -87,6 +87,15 @@ impl Page {
         })
         .await
     }
+    pub fn sheet_ticket(&self, cmd: &str, action: SheetAction) -> Submission {
+        Submission {
+            page: self.clone(),
+            text: cmd.into(),
+            images: vec![],
+            kind: SubmitKind::Sheet(action),
+            _lock: Arc::new(()),
+        }
+    }
     pub fn command_ticket(&self, name: &str) -> Result<Submission, Error> {
         let r = self.current()?;
         if r.get("command", name).is_null() {

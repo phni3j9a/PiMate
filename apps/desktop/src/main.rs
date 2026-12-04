@@ -291,6 +291,7 @@ impl Desktop {
                             return;
                         }
                         m.apply(batch, &mut this.state.instructions);
+                        this.state.reconcile_notices(&id, &m.rows);
                         if old != this.editor() {
                             this.epoch += 1;
                             this.notice.clear();

@@ -16,6 +16,17 @@ enum Decision {
     Remove(Option<Arc<Connection>>),
 }
 const LOCAL_WARNING: &str = "この端末からだけ接続情報と下書きを削除しますか？PC 側に登録が残る場合は、PC の Pi の /pimate devices で取り消してください。";
+fn stale_machine_note(needs_pairing: bool, status: Option<&str>) -> &'static str {
+    match status {
+        Some("revoked") => "この端末の登録が取り消されました。登録し直してください。",
+        Some("auth_failed") => {
+            "登録した Host と接続先が一致しているか確認してください。認証できませんでした。"
+        }
+        Some("invalid_token") => "この端末の認証が無効です。登録し直してください。",
+        _ if needs_pairing => "この端末の登録は無効です。登録し直してください。",
+        _ => "接続先が変わりました。実行済みの操作は自動再送しません。",
+    }
+}
 fn github_status(v: &Value) -> String {
     match (v["installed"].as_bool(), v["loggedIn"].as_bool()) {
         (Some(false), _) => "PC に GitHub CLI（gh）がありません".into(),
@@ -55,7 +66,13 @@ impl Desktop {
         {
             self.navigate(n, Route::Machine(id.into()), cx);
             n.update(cx, |s, _| {
-                s.note = "接続先が変わりました。実行済みの操作は自動再送しません。".into()
+                s.note = stale_machine_note(
+                    h.needs_pairing,
+                    self.machines
+                        .get(id)
+                        .and_then(|m| m.rows.get("host", "connection").as_str()),
+                )
+                .into();
             });
         }
         // Registration can appear before Desktop::attach supplies its connection.
@@ -71,13 +88,14 @@ impl Desktop {
             let nav = n.clone();
             let generation = nav.read(cx).generation.clone();
             let destructive = !matches!(&decision,Decision::Host(c) if !c.destructive());
+            let label = match &decision {
+                Decision::Host(c) => c.label(),
+                Decision::Remove(_) => "マシンを削除",
+            };
             self.confirm_action(
-                format!("{} · {}", fixed.name, fixed.address),
-                warning,
-                (
-                    "確認して実行",
-                    if destructive { "trash" } else { "refresh" },
-                ),
+                label.into(),
+                format!("{} · {}\n{warning}", fixed.name, fixed.address),
+                (label, if destructive { "trash" } else { "refresh" }),
                 w,
                 cx,
                 move |app, w, cx| {
@@ -532,7 +550,18 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::provider_supported;
+    use super::{provider_supported, stale_machine_note};
+    #[test]
+    fn revoked_device_needs_registration_not_a_resend() {
+        assert_eq!(
+            stale_machine_note(false, Some("revoked")),
+            "この端末の登録が取り消されました。登録し直してください。"
+        );
+        assert!(stale_machine_note(false, Some("auth_failed")).contains("接続先"));
+        assert!(stale_machine_note(false, Some("invalid_token")).contains("登録し直し"));
+        assert!(stale_machine_note(true, None).contains("登録し直し"));
+    }
+
     #[test]
     fn provider_login_needs_both_capabilities() {
         for session in [false, true] {

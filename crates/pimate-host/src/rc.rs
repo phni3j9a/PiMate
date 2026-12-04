@@ -71,6 +71,14 @@ pub struct Discovery {
 // Discovery already probes hello, including instances with no phone subscription.
 fn attention_details(row: &mut Value, snapshot: &Value) {
     row.as_object_mut().unwrap().remove("failureSummary");
+    row.as_object_mut().unwrap().remove("pcOnlyPrompt");
+    if let Some(prompt) = snapshot.get("pcPrompt") {
+        // An answerable question (even an untitled one) outranks a PC-only dialog.
+        let answerable = snapshot["pendingUI"]
+            .as_array()
+            .is_some_and(|q| !q.is_empty());
+        row["pcOnlyPrompt"] = json!(prompt.is_object() && !answerable);
+    }
     if let Some(text) = snapshot["failureSummary"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -209,6 +217,19 @@ mod tests {
         }
         attention_details(&mut row, &json!({"session":{"id":"next"}}));
         assert!(row.get("failureSummary").is_none());
+    }
+    #[test]
+    fn pc_prompt_flag_exposes_no_dialog_contents_and_does_not_survive_a_failed_probe() {
+        let mut row = json!({});
+        attention_details(&mut row, &json!({"pcPrompt":{"title":"private"}}));
+        assert_eq!(row, json!({"pcOnlyPrompt":true}));
+        attention_details(&mut row, &Value::Null);
+        assert_eq!(row, json!({}));
+        attention_details(
+            &mut row,
+            &json!({"pcPrompt":{"title":"private"},"pendingUI":[{"requestId":"q","kind":"confirm","title":""}]}),
+        );
+        assert_eq!(row, json!({"pcOnlyPrompt":false}));
     }
     #[tokio::test]
     async fn cleanup_only_valid_stale_entries() -> Result<()> {

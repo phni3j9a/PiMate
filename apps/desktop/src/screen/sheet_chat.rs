@@ -425,25 +425,20 @@ impl Desktop {
                             let page = page.clone();
                             context::menu_item(text, icon, cmd)
                                 .disabled(disabled)
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    if disabled || !page.visible(app) {
-                                        return;
-                                    };
-                                    let page = page.clone();
-                                    cx.spawn(async move |app, cx| {
-                                        let r = page.sheet(make()).await;
-                                        let _ = app.update(cx, |app, cx| {
-                                            if page.visible(app) {
-                                                app.finish_send_notice(r.map(|_| String::new()));
-                                                cx.notify()
-                                            }
-                                        });
-                                    })
-                                    .detach()
+                                .on_click(cx.listener(move |app, _, w, cx| {
+                                    if !disabled && page.visible(app) && !app.sending {
+                                        let ticket = page.sheet_ticket(cmd, make());
+                                        app.run_submission(&page, ticket, false, w, cx);
+                                    }
                                 }))
                         };
-                        let new =
-                            action("新しいセッション", "plus", "/new", busy || !idle, || A::New);
+                        let new = action(
+                            "新しいセッション…",
+                            "plus",
+                            "/new",
+                            busy || !idle,
+                            || A::New,
+                        );
                         let compact = action(
                             "コンテキストを圧縮",
                             "compact",
@@ -487,13 +482,8 @@ impl Desktop {
                                 .max_h(w_height)
                                 .scrollable(true)
                                 // PopupMenu selects index 0 on the first ↓ and on wrap, even if disabled.
-                                .map(|m| {
-                                    if idle && !busy {
-                                        m.item(new).item(resume)
-                                    } else {
-                                        m.item(resume).item(new)
-                                    }
-                                })
+                                .item(resume)
+                                .item(new)
                                 .when_some(tree, |m, t| m.item(t))
                                 .item(fork)
                                 .item(compact)
@@ -539,6 +529,37 @@ impl Desktop {
         }
     }
     pub(super) fn sheet_action(&mut self, action: A, w: &mut Window, cx: &mut Context<Self>) {
+        let confirm = match &action {
+            A::Fork(_) => Some(("この発言から会話を分岐しますか？", "分岐する", "fork")),
+            A::Resume(_) => Some((
+                "選んだセッションを開きますか？",
+                "セッションを開く",
+                "history",
+            )),
+            A::Move(_, _) => Some(("ツリー内の選んだ位置へ移りますか？", "ここへ移る", "tree")),
+            _ => None,
+        };
+        if let Some((title, label, symbol)) = confirm {
+            let Some(page) = self.active_sheet().map(|s| s.page.clone()) else {
+                return;
+            };
+            self.confirm_action(
+                title.into(),
+                "現在の会話の送信先が変わります。".into(),
+                (label, symbol),
+                w,
+                cx,
+                move |app, w, cx| {
+                    if page.visible(app) {
+                        app.perform_sheet_action(action, w, cx);
+                    }
+                },
+            );
+        } else {
+            self.perform_sheet_action(action, w, cx);
+        }
+    }
+    fn perform_sheet_action(&mut self, action: A, w: &mut Window, cx: &mut Context<Self>) {
         let Some(sheet) = self.state.sheet.as_mut() else {
             return;
         };
@@ -662,16 +683,12 @@ impl Desktop {
             .receipts
             .shown(&key.instance, view("startedAt").as_u64())
         {
-            use state::receipts::Outcome;
-            body = body.child(div().px(px(12.)).py(px(4.)).child(p.caption(format!(
-                "直近の操作: {}",
-                match r.outcome() {
-                    Outcome::Done => "完了",
-                    Outcome::Failed => "失敗",
-                    Outcome::Cancelled => "取消",
-                    Outcome::Unknown => "結果不明",
-                }
-            ))));
+            body = body.child(
+                div()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .child(p.caption(r.description())),
+            );
         }
         let mut primary = None;
         let mut tree_foot = None;
@@ -1129,6 +1146,18 @@ impl Desktop {
                     ),
             )
             .child(body)
+            .when(
+                matches!(kind, S::Tree | S::Resume | S::Fork)
+                    && (view("status") != "idle" || view("agentActive") == true),
+                |d| {
+                    d.child(
+                        p.caption("作業が終わってから切り替えられます。")
+                            .debug_selector(|| "wait-before-switch".into())
+                            .px_4()
+                            .py_1(),
+                    )
+                },
+            )
             .child(tree_foot.unwrap_or_else(|| {
                 p.dialog_foot()
                     .child(p.kbd(["esc"]))

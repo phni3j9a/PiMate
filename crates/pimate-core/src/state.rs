@@ -1331,6 +1331,7 @@ impl State {
 
 fn attention(v: &Value) -> bool {
     v["failureText"].is_string()
+        || v["pcOnlyPrompt"] == true
         || v["status"] == "waiting_input"
         || v["subagents"]["waiting"].as_u64().unwrap_or(0) > 0
 }

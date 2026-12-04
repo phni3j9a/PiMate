@@ -81,6 +81,13 @@ async fn machine_ack_journey() {
     let (m, rx) = connected(h).await;
     let mut state = DesktopState::default();
     let old = state.open("test", &m, None);
+    for (op, label) in [
+        (Maintenance::UpdateLatest, "PiMate を更新"),
+        (Maintenance::Restart, "Host を再起動"),
+        (Maintenance::Revoke("one".into()), "端末の登録を取り消す"),
+    ] {
+        assert_eq!(old.confirmation(op).unwrap().label(), label);
+    }
     let pending = tokio::spawn(async move { old.query(MachineQuery::Devices).await });
     notice.await.unwrap();
     state.close_page();
@@ -135,6 +142,10 @@ fn correlated_completion_and_snapshot_do_not_transfer_fork_text() {
         a.receipts.shown("pi", Some(8)).unwrap().outcome(),
         Outcome::Done
     );
+    assert_eq!(
+        a.receipts.shown("pi", Some(8)).unwrap().description(),
+        "セッションの分岐: 完了"
+    );
     a.receipts.dismiss("pi", "r");
     assert!(a.receipts.shown("pi", Some(8)).is_none());
     assert_eq!(a.receipts.take_text("pi", Some(9), "new"), None);
@@ -143,6 +154,59 @@ fn correlated_completion_and_snapshot_do_not_transfer_fork_text() {
         Some("original")
     );
     assert_eq!(a.receipts.take_text("pi", Some(8), "new"), None);
+}
+#[test]
+fn resync_dismisses_only_the_receipt_for_the_known_busy_pi() {
+    for (pi, start, visible) in [
+        (None, 8, true),
+        (Some("B"), 8, true),
+        (Some("A"), 9, true),
+        (Some("A"), 8, false),
+    ] {
+        let mut rows = Rows::default();
+        let busy =
+            |id, start| json!({"method":"session_op", "op":"tree", "id":id, "startedAt":start});
+        rows.receipts.busy(&busy("first", 8), Some("A"));
+        rows.receipts
+            .result(&json!({"id":"first","outcome":"done"}));
+        rows.apply((1, vec![pimate_core::Change::ResyncRequired]), || {
+            let item = |col: &str, id: &str, v: Value| pimate_core::Item {
+                collection: col.into(),
+                id: id.into(),
+                json: v.to_string(),
+                position: 0,
+            };
+            let mut next = busy("next", start);
+            if let Some(owner) = pi {
+                next["instanceId"] = json!(owner);
+            }
+            let items = vec![
+                item("busy", "operation", next),
+                item("view", "instanceId", json!("A")),
+            ];
+            pimate_core::Snapshot { revision: 1, items }
+        });
+        assert_eq!(rows.receipts.shown("A", Some(8)).is_some(), visible);
+    }
+}
+#[test]
+fn repeated_tree_move_does_not_show_the_previous_completion() {
+    let mut receipts = receipts::Receipts::default();
+    let busy = |id| json!({"method":"session_op", "op":"tree", "id":id, "startedAt":8});
+    receipts.busy(&busy("first"), Some("pi"));
+    receipts.result(&json!({"id":"first", "outcome":"done"}));
+    assert_eq!(
+        receipts.shown("pi", Some(8)).unwrap().description(),
+        "ツリー内の移動: 完了"
+    );
+    receipts.busy(&busy("second"), Some("pi"));
+    receipts.result(&json!({"id":"first", "outcome":"done"}));
+    assert!(receipts.shown("pi", Some(8)).is_none());
+    receipts.result(&json!({"id":"second", "outcome":"unknown"}));
+    assert_eq!(
+        receipts.shown("pi", Some(8)).unwrap().description(),
+        "ツリー内の移動: 結果不明"
+    );
 }
 #[test]
 fn same_batch_target_roundtrip_invalidates_but_catalog_does_not() {

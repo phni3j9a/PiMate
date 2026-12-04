@@ -484,9 +484,9 @@ impl Desktop {
                         .when(v["working"] == true, |row| row.child(p.caption("作業中")))
                         .when(v["section"] == "waiting", |row| {
                             row.child(p.caption(if v["failureText"].is_string() {
-                                "失敗"
+                                "失敗".into()
                             } else {
-                                "入力待ち"
+                                rows.wait_label(&i)
                             }))
                         })
                         .child(icon("chevRight", 14., p.ink4))
