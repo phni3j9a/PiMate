@@ -71,6 +71,10 @@ pub struct Discovery {
 // Discovery already probes hello, including instances with no phone subscription.
 fn attention_details(row: &mut Value, snapshot: &Value) {
     row.as_object_mut().unwrap().remove("failureSummary");
+    row.as_object_mut().unwrap().remove("pcOnlyPrompt");
+    if let Some(prompt) = snapshot.get("pcPrompt") {
+        row["pcOnlyPrompt"] = json!(prompt.is_object());
+    }
     if let Some(text) = snapshot["failureSummary"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -209,6 +213,14 @@ mod tests {
         }
         attention_details(&mut row, &json!({"session":{"id":"next"}}));
         assert!(row.get("failureSummary").is_none());
+    }
+    #[test]
+    fn pc_prompt_flag_exposes_no_dialog_contents_and_does_not_survive_a_failed_probe() {
+        let mut row = json!({});
+        attention_details(&mut row, &json!({"pcPrompt":{"title":"private"}}));
+        assert_eq!(row, json!({"pcOnlyPrompt":true}));
+        attention_details(&mut row, &Value::Null);
+        assert_eq!(row, json!({}));
     }
     #[tokio::test]
     async fn cleanup_only_valid_stale_entries() -> Result<()> {

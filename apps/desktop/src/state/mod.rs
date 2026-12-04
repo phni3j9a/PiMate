@@ -46,7 +46,7 @@ impl Desktop {
     }
     pub(crate) fn submission_failed(&mut self, page: &Page, error: Error, uses_draft: bool) {
         let notice = match error {
-            Error::Offline if uses_draft => crate::NOT_SENT,
+            Error::Offline => crate::NOT_SENT,
             e if Self::known_send_error(e).is_none() => {
                 // 通常送信の不明な結果は中核の未確認 draft だけで判定する。
                 if uses_draft {
@@ -62,10 +62,10 @@ impl Desktop {
             }
         };
         if let Ok(key) = page.editor()
-            && self
-                .machines
-                .get(&key.host)
-                .is_some_and(|m| page.conn.ptr_eq(&Arc::downgrade(&m.conn)))
+            && self.machines.get(&key.host).is_some_and(|m| {
+                page.conn.ptr_eq(&Arc::downgrade(&m.conn))
+                    && m.rows.matches_start(&key.instance, &page.start)
+            })
         {
             self.state
                 .submission_notices
@@ -119,6 +119,10 @@ impl Desktop {
     }
 }
 impl DesktopState {
+    pub(crate) fn reconcile_notices(&mut self, host: &str, rows: &Rows) {
+        self.submission_notices
+            .retain(|k, (start, _)| k.host != host || rows.matches_start(&k.instance, start));
+    }
     pub(crate) fn unsent_sessions<'a>(
         &'a self,
         host: &'a str,

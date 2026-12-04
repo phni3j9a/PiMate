@@ -228,6 +228,13 @@ impl Page {
     }
 }
 impl Confirmation {
+    pub fn label(&self) -> &'static str {
+        match self.1 {
+            Maintenance::Restart => "Host を再起動",
+            Maintenance::UpdateLatest => "PiMate を更新",
+            Maintenance::Revoke(_) => "端末の登録を取り消す",
+        }
+    }
     pub fn destructive(&self) -> bool {
         matches!(self.1, Maintenance::Revoke(_))
     }

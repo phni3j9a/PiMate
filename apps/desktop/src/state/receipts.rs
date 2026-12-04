@@ -8,6 +8,7 @@ pub enum Outcome {
     Unknown,
 }
 pub struct Receipt {
+    pub operation: &'static str,
     pub instance: String,
     pub started_at: Option<u64>,
     pub value: Value,
@@ -15,6 +16,18 @@ pub struct Receipt {
     text_handled: bool,
 }
 impl Receipt {
+    pub fn description(&self) -> String {
+        format!(
+            "{}: {}",
+            self.operation,
+            match self.outcome() {
+                Outcome::Done => "完了",
+                Outcome::Failed => "失敗",
+                Outcome::Cancelled => "取り消し",
+                Outcome::Unknown => "結果不明",
+            }
+        )
+    }
     pub fn outcome(&self) -> Outcome {
         let v = &self.value;
         let e = &v["event"];
@@ -79,6 +92,15 @@ impl Receipts {
             && p.value["id"] == v["id"]
         {
             self.latest = Some(Receipt {
+                operation: match (p.value["method"].as_str(), p.value["op"].as_str()) {
+                    (Some("compact"), _) => "コンテキストの圧縮",
+                    (_, Some("new")) => "新しいセッションの開始",
+                    (_, Some("switch")) => "過去のセッションへの切り替え",
+                    (_, Some("fork")) => "セッションの分岐",
+                    (_, Some("tree")) => "ツリー内の移動",
+                    (_, Some("reload")) => "セッションの再読み込み",
+                    _ => "セッション操作",
+                },
                 instance: p.instance.clone(),
                 started_at: p.start,
                 value: v.clone(),

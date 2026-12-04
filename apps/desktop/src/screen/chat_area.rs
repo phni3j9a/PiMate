@@ -1,5 +1,15 @@
 use super::sheet_chat::copy_attach;
 use super::*;
+fn running_children(rows: &Rows, info: &Value) -> usize {
+    if rows.group("runWatch").is_empty() {
+        info["subagents"]["active"]
+            .as_u64()
+            .unwrap_or(0)
+            .saturating_sub(info["subagents"]["waiting"].as_u64().unwrap_or(0)) as usize
+    } else {
+        rows.subagent_counts().get("running").copied().unwrap_or(0)
+    }
+}
 impl Desktop {
     pub(super) fn reconnect_hint(&self, p: &Colors) -> Option<Div> {
         let (h, pi) = self.selected.as_ref()?;
@@ -231,7 +241,6 @@ impl Desktop {
         let movement = rows.pending_move(&key, &self.drafts).or_else(|| {
             rows.pending_move_with(&key, |k| !self.state.attachments.images(k).is_empty())
         });
-        let session = rows.get("view", "session");
         let info = rows.get("instance", &key.instance);
         let running = rows.get("view", "status") == "running";
         let can_stop = rows.can_stop();
@@ -249,22 +258,14 @@ impl Desktop {
         } else {
             "待機"
         };
-        let named = session["name"].as_str().filter(|s| !s.is_empty());
         let machine = self.machines[&key.host].registration.name.clone();
-        let mut path = tilde(info["cwd"].as_str().unwrap_or_default());
-        if named.is_none() {
-            // 名前のないセッションは見出しがフォルダ名になるので、送り先を添える。
-            path += &format!(
-                " · 送信先: {}",
-                key.session.as_deref().unwrap_or("新規セッション")
-            );
-        }
+        let path = tilde(info["cwd"].as_str().unwrap_or_default());
         let layout = Layout::of(w.viewport_size().width);
         // 760px 未満では、マシン／フォルダと右ペインの入口の文字を置く幅がない。
         let narrow = layout == Layout::Narrow;
         let shown = inspector.read(cx).tab;
         let stats = super::chat_review::change_stats(rows, w, cx);
-        let running_agents = rows.subagent_counts().get("running").copied().unwrap_or(0);
+        let running_agents = running_children(rows, info);
         let github = github_available(rows, &key.host, &key.instance).then(|| {
             Button::icon("pr", "pr")
                 .accent()
@@ -314,7 +315,13 @@ impl Desktop {
                         .min_w_0()
                         .max_w(relative(if narrow { 0.6 } else { 0.46 }))
                         .child(
-                            p.title(pi_title(info, &key.instance).to_owned())
+                            p.title(pi_title(info, "Pi").to_owned())
+                                .id("chat-target-name")
+                                .tooltip(ui::tooltip(format!(
+                                    "Pi: {} · セッション: {}",
+                                    key.instance,
+                                    key.session.as_deref().unwrap_or("新規")
+                                )))
                                 .debug_selector(|| "chat-title".into()),
                         ),
                 )
@@ -343,7 +350,11 @@ impl Desktop {
                     // 狭いときも文字つきのチップを出すが、切れたときのためにツールチップにも状態名を出す。
                     p.chip(
                         state,
-                        status,
+                        if running_agents > 0 {
+                            format!("{status} · 子 {running_agents} 実行中")
+                        } else {
+                            status.to_owned()
+                        },
                         self.turn_elapsed(&key.host, &key.instance).map(Into::into),
                     )
                     .id(status)
@@ -544,15 +555,7 @@ impl Desktop {
             .receipts
             .shown(&key.instance, rows.get("view", "startedAt").as_u64())
         {
-            main = main.child(
-                p.caption(match r.outcome() {
-                    state::receipts::Outcome::Done => "操作が完了しました",
-                    state::receipts::Outcome::Failed => "操作に失敗しました",
-                    state::receipts::Outcome::Cancelled => "操作を取り消しました",
-                    _ => "操作の結果は不明です",
-                })
-                .px_4(),
-            );
+            main = main.child(p.caption(r.description()).px_4());
         }
         let (suggestions, candidates) = if background || blocked || movement.is_some() {
             (None, None)
@@ -861,14 +864,16 @@ impl Desktop {
                         .gap(px(6.))
                         .f11()
                         .text_color(p.ink3)
-                        .child(p.kbd(if self.ctrl_enter {
-                            vec![ui::MOD, "↩"]
-                        } else {
-                            vec!["↩"]
-                        }))
-                        .child("送信")
-                        .child(p.kbd(["Shift", "↩"]))
-                        .child("改行")
+                        .when(!blocked && !movement, |d| {
+                            d.child(p.kbd(if self.ctrl_enter {
+                                vec![ui::MOD, "↩"]
+                            } else {
+                                vec!["↩"]
+                            }))
+                            .child(div().debug_selector(|| "send-hint".into()).child("送信"))
+                            .child(p.kbd(["Shift", "↩"]))
+                            .child("改行")
+                        })
                         .child(div().flex_1())
                         .child(p.kbd([ui::MOD, "K"]))
                         .child("コマンド"),
@@ -899,9 +904,36 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(t.kind, state::SubmitKind::Sheet(state::SheetAction::New)) {
+            let page = page.clone();
+            self.confirm_action(
+                "新しいセッションを開始しますか？".into(),
+                "現在の会話から新しい会話に切り替えます。".into(),
+                ("新しく開始", "plus"),
+                w,
+                cx,
+                move |app, w, cx| {
+                    if page.visible(app) {
+                        app.send_submission(&page, t, from_input, w, cx)
+                    }
+                },
+            );
+        } else {
+            self.send_submission(page, t, from_input, w, cx);
+        }
+    }
+    fn send_submission(
+        &mut self,
+        page: &state::Page,
+        t: state::Submission,
+        from_input: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.sending = true;
         let uses_draft = matches!(t.kind, state::SubmitKind::Send);
-        if !matches!(t.kind, state::SubmitKind::Open(_)) {
+        let local = matches!(t.kind, state::SubmitKind::Open(_));
+        if !local {
             self.start_send_notice(page);
         }
         let page = page.clone();
@@ -934,6 +966,8 @@ impl Desktop {
                             this.finish_send_notice(Ok(String::new()));
                         }
                     }
+                    Err(_) if local && !page.visible(this) => (),
+                    Err(e) if local => this.finish_send_notice(Err(e)),
                     Err(e) => this.submission_failed(&page, e, uses_draft),
                 };
                 cx.notify();
@@ -941,5 +975,20 @@ impl Desktop {
         })
         .detach();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Rows, running_children};
+    #[test]
+    fn child_only_work_is_counted_before_the_watch_arrives() {
+        assert_eq!(
+            running_children(
+                &Rows::default(),
+                &serde_json::json!({"status":"idle", "subagents":{"active":4,"waiting":1}})
+            ),
+            3
+        );
     }
 }

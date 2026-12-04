@@ -63,7 +63,7 @@ fn connection(h: &Host, rows: Option<&Rows>) -> &'static str {
         _ => "接続しています…",
     }
 }
-fn pi_title<'a>(v: &'a Value, id: &'a str) -> &'a str {
+pub(crate) fn pi_title<'a>(v: &'a Value, id: &'a str) -> &'a str {
     v["session"]["name"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -207,7 +207,9 @@ impl Desktop {
         let status = if let Some(text) = failure {
             div().text_color(p.fail_ink).child(format!("失敗 · {text}"))
         } else if waiting {
-            div().text_color(p.wait_ink).child("入力待ち")
+            div()
+                .text_color(p.wait_ink)
+                .child(self.machines[&host].rows.wait_label(&pi))
         } else {
             div().mono().f(11., 16.).child(tilde(cwd))
         };
@@ -1149,7 +1151,7 @@ impl Render for Desktop {
             };
             root = root.children(panel);
         }
-        root
+        root.children(Root::render_notification_layer(w, cx))
     }
 }
 
@@ -1921,16 +1923,67 @@ mod key_tests {
         }
     }
     #[gpui::test]
-    fn session_menu_first_down_skips_unavailable_new(cx: &mut gpui::TestAppContext) {
+    fn session_menu_first_down_is_history_and_new_requires_confirmation(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
+        for (rev, status) in [(2, "running"), (3, "idle")] {
+            app.update(w, |d, cx| {
+                d.machines.get_mut("fixture").unwrap().rows.apply(
+                    (
+                        rev,
+                        vec![row_item("view", "status", serde_json::json!(status))],
+                    ),
+                    || panic!(),
+                );
+                cx.notify();
+            });
+            let more = wait(w, "session-menu");
+            w.simulate_click(more, Default::default());
+            press(w, "down enter");
+            assert!(app.read_with(w, |d, _| d.active_sheet().map(|s| s.kind)
+                == Some(state::SheetPage::Resume)));
+            assert_eq!(
+                w.debug_bounds("wait-before-switch").is_some(),
+                status == "running"
+            );
+            press(w, "escape");
+        }
         let more = wait(w, "session-menu");
         w.simulate_click(more, Default::default());
-        press(w, "down enter");
-        assert!(
-            app.read_with(w, |d, _| d.active_sheet().map(|s| s.kind))
-                == Some(state::SheetPage::Resume)
-        );
+        press(w, "down down enter");
+        wait(w, "confirm-destructive");
+        assert!(app.read_with(w, |d, _| !d.sending));
+        press(w, "escape");
+        assert!(app.read_with(w, |d, _| !d.sending && d.dialog_focus.borrow().is_none()));
+    }
+    #[gpui::test]
+    fn blocked_chat_has_no_send_hint_and_empty_attention_gives_feedback(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui_component::WindowExt;
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        assert!(w.debug_bounds("send-hint").is_none());
+        finish_question(&app, w);
+        wait(w, "send-hint");
+        app.update(w, |d, cx| {
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (
+                    100,
+                    vec![row_item(
+                        "instance",
+                        "pi",
+                        serde_json::json!({"section":"normal"}),
+                    )],
+                ),
+                || panic!(),
+            );
+            cx.notify();
+        });
+        press(w, "secondary-shift-a");
+        assert_eq!(w.update(|w, cx| w.notifications(cx).len()), 1);
     }
     fn row_item(c: &str, id: &str, v: serde_json::Value) -> pimate_core::Change {
         pimate_core::Change::Upsert(pimate_core::Item {
@@ -2733,6 +2786,32 @@ mod key_tests {
                     .collect::<Vec<_>>(),
                 ["same"]
             );
+        });
+    }
+    #[gpui::test]
+    fn unsent_host_command_is_scoped_to_original_pi_start(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
+        app.update(w, |d, cx| {
+            let page = d.background_chat().unwrap();
+            d.select("key-menu".into(), "other".into(), cx);
+            d.submission_failed(&page, crate::Error::Offline, false);
+            assert_eq!(d.state.unsent_sessions("key-menu", "pi").count(), 1);
+            let m = d.machines.get_mut("key-menu").unwrap();
+            m.rows.apply(
+                (
+                    m.conn.snapshot().revision + 1,
+                    vec![
+                        row_item("view", "instanceId", serde_json::json!("pi")),
+                        row_item("view", "startedAt", serde_json::json!(999)),
+                    ],
+                ),
+                || panic!(),
+            );
+            d.state.reconcile_notices("key-menu", &m.rows);
+            assert_eq!(d.state.unsent_sessions("key-menu", "pi").count(), 0);
+            d.submission_failed(&page, crate::Error::Offline, false);
+            assert_eq!(d.state.unsent_sessions("key-menu", "pi").count(), 0);
         });
     }
     #[gpui::test]

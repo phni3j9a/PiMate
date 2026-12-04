@@ -616,6 +616,10 @@ impl Desktop {
             | Seventh | Eighth | Ninth => {
                 let rows = self.pi_order();
                 let count = rows.len();
+                if c == Attention && !rows.iter().any(|r| r.2) {
+                    w.push_notification("要対応はありません", cx);
+                    return;
+                }
                 if count == 0 {
                     return;
                 }

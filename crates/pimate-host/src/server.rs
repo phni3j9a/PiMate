@@ -151,6 +151,7 @@ fn summaries(list: Vec<Value>) -> Vec<Value> {
                         | "startedAt"
                         | "updatedAt"
                         | "questionTitle"
+                        | "pcOnlyPrompt"
                         | "failureSummary"
                         | "subagents"
                 )

@@ -486,7 +486,7 @@ impl Desktop {
                             row.child(p.caption(if v["failureText"].is_string() {
                                 "失敗"
                             } else {
-                                "入力待ち"
+                                rows.wait_label(&i)
                             }))
                         })
                         .child(icon("chevRight", 14., p.ink4))

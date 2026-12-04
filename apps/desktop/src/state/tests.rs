@@ -81,6 +81,13 @@ async fn machine_ack_journey() {
     let (m, rx) = connected(h).await;
     let mut state = DesktopState::default();
     let old = state.open("test", &m, None);
+    for (op, label) in [
+        (Maintenance::UpdateLatest, "PiMate を更新"),
+        (Maintenance::Restart, "Host を再起動"),
+        (Maintenance::Revoke("one".into()), "端末の登録を取り消す"),
+    ] {
+        assert_eq!(old.confirmation(op).unwrap().label(), label);
+    }
     let pending = tokio::spawn(async move { old.query(MachineQuery::Devices).await });
     notice.await.unwrap();
     state.close_page();
@@ -134,6 +141,10 @@ fn correlated_completion_and_snapshot_do_not_transfer_fork_text() {
     assert_eq!(
         a.receipts.shown("pi", Some(8)).unwrap().outcome(),
         Outcome::Done
+    );
+    assert_eq!(
+        a.receipts.shown("pi", Some(8)).unwrap().description(),
+        "セッションの分岐: 完了"
     );
     a.receipts.dismiss("pi", "r");
     assert!(a.receipts.shown("pi", Some(8)).is_none());

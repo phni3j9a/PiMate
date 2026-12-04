@@ -160,7 +160,11 @@ impl Desktop {
                 let (state, sub, color) = if let Some(msg) = failure {
                     (State::Fail, format!("失敗 · {msg}"), p.fail_ink)
                 } else if wait {
-                    (State::Wait, "入力待ち".into(), p.wait_ink)
+                    (
+                        State::Wait,
+                        self.machines[&h].rows.wait_label(&i).into(),
+                        p.wait_ink,
+                    )
                 } else {
                     (
                         if data["working"] == true {
