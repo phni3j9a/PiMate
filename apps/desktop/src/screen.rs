@@ -6,6 +6,7 @@ mod chat_question;
 mod chat_review;
 pub(crate) mod context;
 mod conversation;
+mod diff_view;
 mod first_step;
 mod github;
 mod inspector;

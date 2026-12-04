@@ -1,16 +1,66 @@
+//! 右ペインの「変更」（mock の `Review`）。差分の解析は状態 API（`page.review`・`Patch::parse`）、
+//! 表示用の行と 1 行の描画は `diff_view.rs`。ここは範囲の切替・ファイルの開閉・行の選択と引用を持つ。
+use super::diff_view::{self, Kind, Metrics, Model, Row};
 use super::*;
-use state::{Page, review::Review};
+use state::{
+    Page,
+    review::{Review, Turn},
+};
+use std::collections::{HashMap, HashSet};
+
+/// 下書きに引用する行。1 つのファイルの中の連続した範囲（`anchor` から `head` まで）。
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Selection {
+    file: usize,
+    anchor: usize,
+    head: usize,
+}
+impl Selection {
+    fn rows(&self) -> std::ops::RangeInclusive<usize> {
+        self.anchor.min(self.head)..=self.anchor.max(self.head)
+    }
+    fn contains(&self, file: usize, row: usize) -> bool {
+        self.file == file && self.rows().contains(&row)
+    }
+}
 #[derive(Default)]
 pub(crate) struct Inspector {
     pub review: Option<Arc<Review>>,
     pub(super) tab: Option<Tab>,
+    /// GitHub でいま開いているもの（一覧か、選んだ Issue・PR の詳細）。
     pub(super) github: Option<Navigation>,
+    /// GitHub の一覧。詳細を開いている間も上に出すために持っておく。
+    pub(super) github_list: Option<Navigation>,
+    /// GitHub の一覧で Issue の側を出しているか（既定はプルリクエスト）。
+    pub(super) github_issues: bool,
     read: Option<Task<()>>,
     error: Option<Error>,
     pub child: Option<state::Child>,
     pub run: Option<String>,
+    /// サブエージェントの「以前の実行」を開いているか。
+    pub(super) older_runs: bool,
+    /// `review` を表示用に直したもの。背景で作り、どの `review` のものかも持つ。
+    diff: Option<(Arc<Review>, Arc<Model>)>,
+    building: Option<Task<()>>,
+    /// 範囲: セッション全体か（false は「このターン」）。
+    session: bool,
+    /// 「このターン」が指すターン。セッション全体に切り替えても覚えておく。
+    this_turn: Option<Turn>,
+    /// 変更のあった最新のターンを追うか（ヘッダーから開いたとき）。会話の「変更」から開いたときは追わない。
+    follow: bool,
+    /// `load` で読んだ内容を、会話が進んだら読み直す。`seen` は最後に見た会話の版。
+    watch: bool,
+    seen: Option<u64>,
+    collapsed: HashSet<SharedString>,
+    selection: Option<Selection>,
+    dragging: bool,
+    scroll: ScrollHandle,
+    /// 長い行を横に送った量（ファイルごと）。
+    pans: HashMap<SharedString, f32>,
 }
 impl Inspector {
+    /// 変更を読んで「変更」のタブを開く。`turn` が `None` で `latest` なら、変更のあった最新のターン
+    /// （mock の「このターン」）、`latest` でなければセッション全体。
     pub(super) fn load(
         &mut self,
         pg: Page,
@@ -19,70 +69,254 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) {
         self.tab = Some(Tab::Review);
-        self.review = None;
+        self.session = turn.is_none() && !latest;
+        if !self.session {
+            self.follow = latest;
+            self.this_turn = turn.clone();
+        }
+        self.watch = true;
+        self.read(pg, turn, latest, false, cx)
+    }
+    /// 範囲の切替（mock のセグメント）。
+    fn scope(&mut self, pg: Page, session: bool, cx: &mut Context<Self>) {
+        if session {
+            self.load(pg, None, false, cx)
+        } else if self.follow || self.this_turn.is_none() {
+            self.load(pg, None, true, cx)
+        } else {
+            self.load(pg, self.this_turn.clone(), false, cx)
+        }
+    }
+    fn read(
+        &mut self,
+        pg: Page,
+        turn: Option<Turn>,
+        latest: bool,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.error = None;
+        // 解析と表示用のデータ作りは背景で。読み終わるまで、前の内容を出したままにする。
         self.read = Some(cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
                 .spawn(async move {
-                    let r = pg.review(turn)?;
-                    if latest && let Some(turn) = r.latest_changed_turn {
-                        return pg.review(Some(turn));
+                    let mut r = pg.review(turn)?;
+                    if latest && let Some(turn) = r.latest_changed_turn.clone() {
+                        r = pg.review(Some(turn))?;
                     }
-                    Ok(r)
+                    let model = Model::build(&r);
+                    Ok((Arc::new(r), Arc::new(model)))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.read = None;
                 match r {
-                    Ok(r) => this.review = Some(Arc::new(r)),
-                    Err(e) => this.error = Some(e),
+                    Ok((review, model)) => this.show(review, model, refresh),
+                    Err(e) => {
+                        this.review = None;
+                        this.diff = None;
+                        this.selection = None;
+                        this.error = Some(e)
+                    }
                 }
                 cx.notify()
             });
         }));
         cx.notify()
     }
+    fn show(&mut self, review: Arc<Review>, model: Arc<Model>, refresh: bool) {
+        if !self.session && review.turn.is_some() {
+            self.this_turn = review.turn.clone();
+        }
+        // 読み直しでは位置を保つ。選んだ行は、同じファイルの中身が変わっていなければ残す。
+        let kept = refresh
+            && self
+                .selection
+                .zip(self.diff.as_ref())
+                .is_some_and(|(s, (_, old))| {
+                    old.files
+                        .get(s.file)
+                        .zip(model.files.get(s.file))
+                        .is_some_and(|(a, b)| a.path == b.path && a.rows.len() == b.rows.len())
+                });
+        if !kept {
+            self.selection = None;
+        }
+        self.dragging = false;
+        if !refresh {
+            self.pans.clear();
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        self.diff = Some((review.clone(), model));
+        self.review = Some(review);
+    }
+    /// いまの `review` の表示用のデータ。まだなければ背景で作り始める（`review` を直接置いたとき）。
+    fn model(&mut self, cx: &mut Context<Self>) -> Option<Arc<Model>> {
+        let review = self.review.clone()?;
+        if let Some((of, model)) = &self.diff
+            && Arc::ptr_eq(of, &review)
+        {
+            return Some(model.clone());
+        }
+        if self.building.is_none() {
+            self.building = Some(cx.spawn(async move |this, cx| {
+                let source = review.clone();
+                let model = cx
+                    .background_executor()
+                    .spawn(async move { Arc::new(Model::build(&source)) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.building = None;
+                    this.selection = None;
+                    this.diff = Some((review, model));
+                    cx.notify()
+                });
+            }));
+        }
+        None
+    }
+    fn press(&mut self, file: usize, row: usize, extend: bool) {
+        self.dragging = true;
+        self.selection = match self.selection {
+            Some(s) if extend && s.file == file => Some(Selection { head: row, ..s }),
+            // 1 行だけ選んでいるその行をもう一度押すと、選択を外す。
+            Some(s) if s.file == file && s.anchor == row && s.head == row => {
+                self.dragging = false;
+                None
+            }
+            _ => Some(Selection {
+                file,
+                anchor: row,
+                head: row,
+            }),
+        };
+    }
+    fn drag(&mut self, file: usize, row: usize) -> bool {
+        match &mut self.selection {
+            Some(s) if self.dragging && s.file == file && s.head != row => {
+                s.head = row;
+                true
+            }
+            _ => false,
+        }
+    }
+    /// 引用・コピーの対象の行。`at` が選択の外なら、その 1 行だけ。
+    fn target<'a>(
+        &self,
+        model: &'a Model,
+        at: Option<(usize, usize)>,
+    ) -> Option<(&'a diff_view::File, Vec<&'a diff_view::Line>)> {
+        let selection = match (self.selection, at) {
+            (Some(s), Some((file, row))) if !s.contains(file, row) => Selection {
+                file,
+                anchor: row,
+                head: row,
+            },
+            (Some(s), _) => s,
+            (None, Some((file, row))) => Selection {
+                file,
+                anchor: row,
+                head: row,
+            },
+            (None, None) => return None,
+        };
+        let file = model.files.get(selection.file)?;
+        let lines: Vec<_> = file
+            .rows
+            .get(selection.rows())?
+            .iter()
+            .filter_map(|r| match r {
+                Row::Line(l) => Some(l),
+                _ => None,
+            })
+            .collect();
+        (!lines.is_empty()).then_some((file, lines))
+    }
 }
-/// ヘッダーの入口に出す変更の件数（ファイル数・追加・削除）。読み込み済みの会話にあるツールの結果から
-/// 数える（セッション全体）。差分を描画のたびに読み直さないよう、会話が変わったときだけ数え直す。
+/// 下書きに入れる引用。1 行目は `パス:行番号`（mock の参照のチップと同じ書き方）、続けて行の中身。
+fn quote(file: &diff_view::File, lines: &[&diff_view::Line]) -> String {
+    // 行番号は変更後を優先し、削除した行だけを選んだときは変更前の番号にする。
+    let new: Vec<u64> = lines.iter().filter_map(|l| l.new).collect();
+    let (numbers, side) = if new.is_empty() {
+        (lines.iter().filter_map(|l| l.old).collect(), "（変更前）")
+    } else {
+        (new, "")
+    };
+    let mut text = match (numbers.first(), numbers.last()) {
+        (Some(a), Some(b)) if a != b => format!("{}:{a}-{b}{side}", file.path),
+        (Some(a), _) => format!("{}:{a}{side}", file.path),
+        _ => file.path.to_string(),
+    };
+    for l in lines {
+        text.push_str(match l.kind {
+            Kind::Add => "\n> +",
+            Kind::Del => "\n> -",
+            Kind::Context => "\n>  ",
+        });
+        text.push_str(&l.text);
+    }
+    text
+}
+
+/// ヘッダーの入口に出す変更の件数（ファイル数・追加・削除）。mock と同じ「このターン」＝変更のあった
+/// 最新のターンのもの。数えるのは背景（`refresh_stats`）で、ここは結果を読むだけ。
+struct Stats {
+    revision: u64,
+    value: Option<(usize, usize, usize)>,
+    task: Option<Task<()>>,
+}
+fn stats(rows: &Rows, w: &mut Window, cx: &mut App) -> Entity<Stats> {
+    w.use_keyed_state(
+        SharedString::from(format!("change-stats:{:p}", Arc::as_ptr(&rows.view_life))),
+        cx,
+        |_, _| Stats {
+            revision: u64::MAX,
+            value: None,
+            task: None,
+        },
+    )
+}
 pub(super) fn change_stats(
     rows: &Rows,
     w: &mut Window,
     cx: &mut App,
 ) -> Option<(usize, usize, usize)> {
-    let memo = w.use_keyed_state(
-        SharedString::from(format!("change-stats:{:p}", Arc::as_ptr(&rows.view_life))),
-        cx,
-        |_, _| (u64::MAX, None),
-    );
-    if memo.read(cx).0 != rows.entry_revision {
-        let mut files = std::collections::HashSet::new();
-        let (mut added, mut removed) = (0, 0);
-        for (_, v) in rows.group("entry") {
-            if v["kind"] != "tool_result" {
-                continue;
-            }
-            let patch = match v["toolName"].as_str() {
-                Some("edit") => &v["details"]["patch"],
-                Some("write") => &v["details"]["pimate"]["patch"],
-                _ => continue,
-            };
-            let Some(patch) = patch.as_str() else {
-                continue;
-            };
-            let patch = state::review::Patch::parse(patch);
-            if !patch.hunks.is_empty() {
-                files.insert(patch.path.unwrap_or_default().to_owned());
-                added += patch.added;
-                removed += patch.removed;
-            }
-        }
-        let stats = (!files.is_empty()).then_some((files.len(), added, removed));
-        let revision = rows.entry_revision;
-        memo.update(cx, |m, _| *m = (revision, stats));
-    }
-    memo.read(cx).1
+    stats(rows, w, cx).read(cx).value
 }
+/// 会話が変わったときだけ、背景で数え直す。会話を描くたびに呼ぶ（`with_inspector`）。
+pub(super) fn refresh_stats(page: &Page, rows: &Rows, w: &mut Window, cx: &mut App) {
+    let memo = stats(rows, w, cx);
+    let revision = rows.entry_revision;
+    if memo.read(cx).revision == revision {
+        return;
+    }
+    let page = page.clone();
+    memo.update(cx, |m, cx| {
+        m.revision = revision;
+        m.task = Some(cx.spawn(async move |this, cx| {
+            let value = cx
+                .background_executor()
+                .spawn(async move {
+                    let turn = page.review(None).ok()?.latest_changed_turn?;
+                    let review = page.review(Some(turn)).ok()?;
+                    let (added, removed) = diff_view::totals(&review);
+                    Some((review.files.len(), added, removed))
+                })
+                .await;
+            let _ = this.update(cx, |m, cx| {
+                m.task = None;
+                if m.value != value {
+                    m.value = value;
+                    cx.notify()
+                }
+            });
+        }));
+    });
+}
+/// ファイルの見出しの高さと、差分の下の余白（css.mjs の fh・diff）。
+const FILE_HEAD: f32 = 34.;
+const FILE_TAIL: f32 = 6.;
 impl Desktop {
     /// ヘッダーの「変更」の入口。件数は呼ぶ側が足す。
     pub(super) fn review_button(
@@ -112,218 +346,640 @@ impl Desktop {
                 }
             }))
     }
+    /// 参照を入れたあと、下書きの末尾に入力位置を置いて、続きをすぐ書けるようにする。
+    pub(super) fn focus_draft(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.bind_editor(w, cx);
+        if let Some((_, input, _)) = &self.input {
+            input.update(cx, |i, cx| {
+                use gpui_component::RopeExt;
+                let end = i.text().offset_to_position(i.text().len());
+                i.set_cursor_position(end, w, cx);
+                i.focus(w, cx);
+            });
+        }
+    }
+    /// 選んだ行（`at` が選択の外ならその 1 行）を下書きに引用する。自動では送信しない。
+    fn quote_lines(
+        &mut self,
+        pg: &Page,
+        ins: &Entity<Inspector>,
+        at: Option<(usize, usize)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !pg.visible(self) {
+            return;
+        }
+        let text = {
+            let s = ins.read(cx);
+            let Some((_, model)) = &s.diff else { return };
+            let Some((file, lines)) = s.target(model, at) else {
+                return;
+            };
+            quote(file, &lines)
+        };
+        match pg.append_reference(self, &text, w, cx) {
+            Ok(()) => {
+                ins.update(cx, |s, cx| {
+                    s.selection = None;
+                    cx.notify()
+                });
+                self.focus_draft(w, cx)
+            }
+            Err(e) => self.notice = format!("入力欄に追加できません: {e}"),
+        }
+        cx.notify()
+    }
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn review_panel(
         &self,
         key: &EditorKey,
         pg: &Page,
         ins: &Entity<Inspector>,
+        width: f32,
+        wide: bool,
         p: &Colors,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut body = div()
-            .id("review-files")
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3();
-        let review = ins.read(cx).review.clone();
-        let error = ins.read(cx).error;
-        let mut controls = div().flex().gap_1().items_center();
-        let pg1 = pg.clone();
-        let ins1 = ins.clone();
-        controls = controls.child(
-            Button::new("all-changes")
-                .small()
-                .label("セッション全体")
-                .on_click(move |_, _, cx| {
-                    ins1.update(cx, |s, cx| s.load(pg1.clone(), None, false, cx))
-                }),
-        );
-        let turns = self.machines[&key.host]
-            .rows
-            .group("entry")
-            .iter()
-            .filter(|(_, e)| e["kind"] == "user");
-        for (i, (id, v)) in turns.enumerate() {
-            let turn = state::review::Turn::User(v["entryId"].as_str().unwrap_or(id).to_owned());
+        // 開いている間に会話が進んだら、同じ範囲で読み直す（作業中のターンの変更が増えていく）。
+        let revision = self.machines[&key.host].rows.entry_revision;
+        if ins.read(cx).watch && ins.read(cx).seen != Some(revision) {
             let pg = pg.clone();
-            let ins = ins.clone();
-            controls = controls.child(
-                Button::new(("turn", i))
-                    .small()
-                    .label(format!("ターン {}", i + 1))
-                    .selected(
-                        review
-                            .as_ref()
-                            .is_some_and(|r| r.turn.as_ref() == Some(&turn)),
-                    )
-                    .on_click(move |_, _, cx| {
-                        ins.update(cx, |s, cx| {
-                            s.load(pg.clone(), Some(turn.clone()), false, cx)
-                        })
-                    }),
-            );
-        }
-        if let Some(r) = &review {
-            if r.files.is_empty() {
-                body = body.child(p.caption("この範囲に読み込み済みの変更はありません"))
-            }
-            for (fi, f) in r.files.iter().enumerate() {
-                let collapsed = w.use_keyed_state(
-                    SharedString::from(format!("collapsed:{}", f.path)),
-                    cx,
-                    |_, _| false,
-                );
-                let closed = *collapsed.read(cx);
-                let mut card = div()
-                    .rounded(px(theme::R_CONTROL))
-                    .border_1()
-                    .border_color(p.line)
-                    .p_3()
-                    .child(
-                        Button::new(("toggle-file", fi))
-                            .ghost()
-                            .label(format!("{} {}", if closed { "▸" } else { "▾" }, f.path))
-                            .on_click(move |_, _, cx| {
-                                collapsed.update(cx, |v, cx| {
-                                    *v = !*v;
-                                    cx.notify()
-                                })
-                            }),
-                    );
-                if closed {
-                    body = body.child(card);
-                    continue;
+            ins.update(cx, |s, cx| {
+                if s.seen.replace(revision).is_some() {
+                    let (turn, latest) = match (s.session, s.follow) {
+                        (true, _) => (None, false),
+                        (false, true) => (None, true),
+                        (false, false) => (s.this_turn.clone(), s.this_turn.is_none()),
+                    };
+                    s.read(pg, turn, latest, true, cx)
                 }
-                for (i, piece) in f.pieces.iter().enumerate() {
-                    if let Some(omitted) = &piece.omitted {
-                        card = card.child(p.caption(omitted.clone()))
-                    }
-                    if let Some(text) = piece.patch.as_ref().or(piece.content.as_ref()) {
-                        let limit = w.use_keyed_state(
-                            SharedString::from(format!("diff:{fi}:{i}:{}", f.path)),
-                            cx,
-                            |_, _| 120usize,
-                        );
-                        let n = *limit.read(cx);
-                        card = card.child(p.caption(if piece.created {
-                            "新しいファイル"
-                        } else {
-                            "変更内容"
-                        }));
-                        let mut lines = text.lines();
-                        for (li, l) in lines.by_ref().take(n).enumerate() {
-                            let page = pg.clone();
-                            let quote = format!("{}\n> {l}", f.path);
-                            card = card.child(
-                                Button::new(SharedString::from(format!("quote:{fi}:{i}:{li}")))
-                                    .ghost()
-                                    .small()
-                                    .justify_start()
-                                    .px_1()
-                                    .tooltip("この行を下書きに引用")
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .mono()
-                                            .bg(if l.starts_with('+') {
-                                                p.add_bg
-                                            } else if l.starts_with('-') {
-                                                p.del_bg
-                                            } else {
-                                                p.panel
-                                            })
-                                            .child(l.to_owned()),
-                                    )
-                                    .on_click(cx.listener(move |app, _, w, cx| {
-                                        if let Err(e) = page.append_reference(app, &quote, w, cx) {
-                                            app.notice = format!("入力欄に追加できません: {e}")
-                                        };
-                                        cx.notify()
-                                    })),
-                            );
-                        }
-                        if lines.next().is_some() {
-                            card = card.child(
-                                Button::new(SharedString::from(format!("more:{fi}:{i}")))
-                                    .small()
-                                    .label("次の120行")
-                                    .on_click(move |_, _, cx| {
-                                        limit.update(cx, |n, cx| {
-                                            *n += 120;
-                                            cx.notify()
-                                        })
-                                    }),
-                            );
-                        }
-                    }
-                }
-                body = body.child(card)
-            }
-        } else if let Some(e) = error {
-            body = body.child(format!("差分を取得できません: {e}"))
-        } else {
-            body = body.child("差分を集計中…")
+            });
         }
+        let model = ins.update(cx, |s, cx| s.model(cx));
+        let m = Metrics::new(self.size / 16.);
+        let (review, error, session) = {
+            let s = ins.read(cx);
+            (s.review.clone(), s.error, s.session)
+        };
+        let files = review.as_ref().map_or(0, |r| r.files.len());
+        let all_closed = model.as_ref().is_some_and(|model| {
+            let s = ins.read(cx);
+            !model.files.is_empty() && model.files.iter().all(|f| s.collapsed.contains(&f.path))
+        });
+        let scope = {
+            let (ins, pg) = (ins.clone(), pg.clone());
+            p.segment(
+                "review-scope",
+                ["このターン", "セッション全体"],
+                usize::from(session),
+                move |i, _, cx| ins.update(cx, |s, cx| s.scope(pg.clone(), i == 1, cx)),
+            )
+        };
+        let fold = {
+            let (ins, model) = (ins.clone(), model.clone());
+            // 状態ごとの id: 開いたツールチップは作り直されないので、押して入れ替わったら閉じる。
+            Button::icon(("review-fold", usize::from(all_closed)), "compact")
+                .tooltip(if all_closed {
+                    "すべて開く"
+                } else {
+                    "すべて畳む"
+                })
+                .disabled(files == 0)
+                .ml(px(2.))
+                .on_click(move |_, _, cx| {
+                    ins.update(cx, |s, cx| {
+                        s.collapsed.clear();
+                        if !all_closed && let Some(model) = &model {
+                            s.collapsed
+                                .extend(model.files.iter().map(|f| f.path.clone()));
+                            s.selection = None;
+                        }
+                        cx.notify()
+                    })
+                })
+        };
+        let toolbar = div()
+            .h(px(44.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .child(scope)
+            .child(div().flex_1())
+            // 幅が足りないときは、ファイル数の文字を先に畳む（+n −m は残す）。
+            .when(files > 0 && width >= 372. * m.scale.max(1.), |d| {
+                d.child(
+                    div()
+                        .f12()
+                        .text_color(p.ink3)
+                        .whitespace_nowrap()
+                        .child(format!("{files} ファイル")),
+                )
+            })
+            .children(
+                model
+                    .as_ref()
+                    .map(|model| diff_view::plus_minus(p, model.added, model.removed)),
+            )
+            .child(fold);
+        let message = |text: SharedString| {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(24.))
+                .f12()
+                .text_color(p.ink3)
+                .child(text)
+        };
+        let body = match (&review, &model, error) {
+            (Some(r), _, _) if r.files.is_empty() => {
+                message("この範囲に読み込み済みの変更はありません".into())
+            }
+            (Some(_), Some(model), _) => self.review_files(model, pg, ins, &m, width, p, w, cx),
+            (None, _, Some(e)) => message(format!("差分を取得できません: {e}").into()),
+            _ => message("差分を集計中…".into()),
+        };
         let ask = ins.clone();
         let page = pg.clone();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(p.line)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child("変更をレビュー"),
-            )
-            .child(
-                div()
-                    .id("review-turns")
-                    .overflow_x_scroll()
-                    .p_2()
-                    .child(controls),
-            )
+            .child(toolbar)
             .child(body)
             .child(
-                div().p_3().child(
-                    Button::new("ask-changes")
-                        .primary()
-                        .debug_selector(|| "ask-changes".into())
-                        .label("この変更について依頼")
-                        .disabled(review.as_ref().is_none_or(|r| r.files.is_empty()))
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            if !page.visible(this) {
-                                return;
-                            }
-                            let outcome = ask
-                                .read(cx)
-                                .review
-                                .clone()
-                                .as_ref()
-                                .map(|r| r.ask_about(this, w, cx));
-                            match outcome {
-                                Some(Ok(())) => ask.update(cx, |s, cx| {
-                                    *s = Inspector::default();
-                                    cx.notify()
-                                }),
-                                Some(Err(e)) => {
-                                    this.notice = format!("入力欄に追加できません: {e}");
-                                    cx.notify()
+                div()
+                    .h(px(52.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(14.))
+                    .pr(px(10.))
+                    .border_t_1()
+                    .border_color(p.line)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .f12()
+                            .text_color(p.ink3)
+                            .child("行を選ぶと、その行を下書きに引用できます"),
+                    )
+                    .child(
+                        Button::new("ask-changes")
+                            .small()
+                            .debug_selector(|| "ask-changes".into())
+                            .label("この変更について依頼")
+                            .disabled(files == 0)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                if !page.visible(this) {
+                                    return;
                                 }
-                                _ => {}
+                                let outcome = ask
+                                    .read(cx)
+                                    .review
+                                    .clone()
+                                    .as_ref()
+                                    .map(|r| r.ask_about(this, w, cx));
+                                match outcome {
+                                    Some(Ok(())) => {
+                                        // 重ねて出しているときは下書きが隠れるので閉じる。並べているときは見比べられるよう残す。
+                                        if !wide {
+                                            ask.update(cx, |s, cx| {
+                                                *s = Inspector::default();
+                                                cx.notify()
+                                            });
+                                        }
+                                        this.focus_draft(w, cx);
+                                        cx.notify()
+                                    }
+                                    Some(Err(e)) => {
+                                        this.notice = format!("入力欄に追加できません: {e}");
+                                        cx.notify()
+                                    }
+                                    _ => {}
+                                }
+                            })),
+                    ),
+            )
+    }
+    /// ファイルの見出しと差分。行の高さは決まっているので、見えている範囲の行だけを作る
+    /// （大きな差分でも、スクロールや幅のドラッグで描き直す量が増えない）。
+    #[allow(clippy::too_many_arguments)]
+    fn review_files(
+        &self,
+        model: &Arc<Model>,
+        pg: &Page,
+        ins: &Entity<Inspector>,
+        m: &Metrics,
+        width: f32,
+        p: &Colors,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (scroll, selection) = {
+            let s = ins.read(cx);
+            (s.scroll.clone(), s.selection)
+        };
+        // 見えている範囲（前後に少し余分に作る）。ペインはウィンドウより高くならない。
+        let top = -f32::from(scroll.offset().y);
+        let (from, to) = (top - 240., top + f32::from(w.viewport_size().height) + 240.);
+        let code_width = (width - diff_view::NUMBER * 2. - diff_view::MARKER).max(1.);
+        let mut content = div()
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .mono()
+            .f(12., 20.)
+            .text_color(p.ink);
+        // 作らなかった行の高さは、まとめて 1 つの空白にする。
+        let mut skipped = 0.;
+        let mut y = 0.;
+        let mut quote_at = None;
+        macro_rules! place {
+            ($height:expr, $element:expr) => {{
+                let height: f32 = $height;
+                if y + height > from && y < to {
+                    if skipped > 0. {
+                        content = content.child(div().h(px(skipped)).flex_none());
+                        skipped = 0.;
+                    }
+                    content = content.child($element);
+                } else {
+                    skipped += height;
+                }
+                y += height;
+            }};
+        }
+        // 畳んだ見出しが続くときは、間の線を 1 本にする（上の見出しの下の線だけ）。
+        let mut after_head = false;
+        for (fi, f) in model.files.iter().enumerate() {
+            let closed = ins.read(cx).collapsed.contains(&f.path);
+            place!(
+                FILE_HEAD,
+                self.file_head(fi, f, closed, !after_head, ins, p)
+            );
+            after_head = closed;
+            if closed {
+                continue;
+            }
+            let start = y;
+            let height = f.height(m);
+            let pan_max = (f.columns as f32 * m.cell() + 12. - code_width).max(0.);
+            let pan = ins
+                .read(cx)
+                .pans
+                .get(&f.path)
+                .copied()
+                .unwrap_or(0.)
+                .min(pan_max);
+            if let Some(s) = selection.filter(|s| s.file == fi) {
+                quote_at = Some(start + f.top(s.rows().end() + 1, m) + 4.);
+            }
+            if start + height > from && start < to && !f.rows.is_empty() {
+                let first = f.row_at(from - start, m);
+                let last = f.row_at(to - start, m);
+                skipped += f.top(first, m);
+                y += f.top(first, m);
+                for (ri, row) in f.rows.iter().enumerate().take(last + 1).skip(first) {
+                    let element = match row {
+                        Row::Hunk(header) => diff_view::hunk(p, header, m),
+                        Row::Note(text) => diff_view::note(p, text, m),
+                        Row::Line(l) => {
+                            let selected = selection.is_some_and(|s| s.contains(fi, ri));
+                            self.review_line(
+                                diff_view::line(p, l, f.lang, m, selected, pan),
+                                (fi, ri),
+                                (f.path.clone(), pan_max),
+                                pg,
+                                ins,
+                                p,
+                                cx,
+                            )
+                        }
+                    };
+                    place!(f.top(ri + 1, m) - f.top(ri, m), element);
+                }
+                skipped += height - f.top(last + 1, m);
+            } else {
+                skipped += height;
+            }
+            y = start + height;
+            // 差分の下の 6px。長い行があるときは、横に送った位置をここに細い帯で示す。
+            place!(
+                FILE_TAIL,
+                div()
+                    .h(px(FILE_TAIL))
+                    .flex_none()
+                    .relative()
+                    .when(pan_max > 0., |d| {
+                        let track = code_width - 12.;
+                        let shown = code_width / (code_width + pan_max);
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(1.5))
+                                .h(px(3.))
+                                .left(px(width - code_width + pan / (code_width + pan_max) * track))
+                                .w(px(shown * track))
+                                .rounded(px(1.5))
+                                .bg(p.ink4.opacity(0.6)),
+                        )
+                    })
+            );
+        }
+        // 最後の行を選んだときも、引用のボタンが下に収まるようにする。
+        skipped += 40.;
+        content = content.child(div().h(px(skipped)).flex_none());
+        if let Some(top) = quote_at {
+            let (pg, ins) = (pg.clone(), ins.clone());
+            content = content.child(
+                // 下の行に押下を通さない（ボタンを押したつもりで、後ろの行を選び直さないように）。
+                div()
+                    .absolute()
+                    .right(px(10.))
+                    .top(px(top))
+                    .occlude()
+                    .child(
+                        Button::new("quote-lines")
+                            .small()
+                            .debug_selector(|| "quote-lines".into())
+                            .h(px(26.))
+                            .px(px(7.))
+                            .gap(px(5.))
+                            // 縁は影（shadow_pop の 1px）に任せる。
+                            .border_color(gpui::transparent_black())
+                            .font(theme::ui_font())
+                            .w6()
+                            .text_color(p.accent_ink)
+                            .shadow(p.shadow_pop())
+                            .child(icon("quote", 13., p.accent_ink))
+                            .child("下書きに引用")
+                            .on_click(cx.listener(move |app, _, w, cx| {
+                                app.quote_lines(&pg, &ins, None, w, cx)
+                            })),
+                    ),
+            );
+        }
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .id("review-files")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(content),
+            )
+            .vertical_scrollbar(&scroll)
+    }
+    /// ファイルの見出し（開閉・状態の札・パス・`+n −m`）。右クリックでパスをコピー。
+    fn file_head(
+        &self,
+        fi: usize,
+        f: &diff_view::File,
+        closed: bool,
+        top_line: bool,
+        ins: &Entity<Inspector>,
+        p: &Colors,
+    ) -> Div {
+        let (dir, name) = f
+            .path
+            .rfind('/')
+            .map_or(("", f.path.as_ref()), |i| f.path.split_at(i + 1));
+        let (badge, bg, fg, line) = if f.created {
+            ("A", p.accent_soft, p.accent_ink, p.accent_line)
+        } else {
+            ("M", p.sunken, p.ink2, p.line)
+        };
+        let ins = ins.clone();
+        let path = f.path.clone();
+        let copy = f.path.to_string();
+        context::on_right_click(
+            div()
+                .h(px(FILE_HEAD))
+                .flex_none()
+                .flex()
+                .items_center()
+                .px(px(4.))
+                .bg(p.raised)
+                .border_b_1()
+                .when(top_line, |d| d.border_t_1())
+                .border_color(p.line)
+                .font(theme::ui_font()),
+            move |menu| menu.item(context::copy("パスをコピー", copy.clone())),
+        )
+        .child(
+            // 見出しの面より 4px 内側に置き、キーボードのフォーカスの枠が切れないようにする。
+            Button::new(("review-file", fi))
+                .row()
+                .h(px(26.))
+                .rounded(px(theme::R_CONTROL))
+                .pl(px(6.))
+                .pr(px(8.))
+                .gap(px(8.))
+                .f12()
+                .on_click(move |_, _, cx| {
+                    ins.update(cx, |s, cx| {
+                        if !s.collapsed.remove(&path) {
+                            s.collapsed.insert(path.clone());
+                            if s.selection.is_some_and(|s| s.file == fi) {
+                                s.selection = None;
                             }
-                        })),
+                        }
+                        cx.notify()
+                    })
+                })
+                .child(icon(
+                    if closed { "chevRight" } else { "chevDown" },
+                    12.,
+                    p.ink3,
+                ))
+                .child(
+                    div()
+                        .size(px(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .bg(bg)
+                        .border_1()
+                        .border_color(line)
+                        .text_color(fg)
+                        .mono()
+                        .f(10., 10.)
+                        .w7()
+                        .child(badge),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .mono()
+                        .child(
+                            div()
+                                .flex_shrink()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(p.ink3)
+                                .child(dir.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w5()
+                                .text_color(p.ink)
+                                .child(name.to_owned()),
+                        ),
+                )
+                .when(f.created, |b| {
+                    b.child(div().flex_none().f11().text_color(p.ink3).child("新規"))
+                })
+                .child(diff_view::plus_minus(p, f.added, f.removed)),
+        )
+    }
+    /// 差分の行に、選ぶ・ドラッグで広げる・右クリック・横に送る動きを付ける。
+    #[allow(clippy::too_many_arguments)]
+    fn review_line(
+        &self,
+        line: Div,
+        (fi, ri): (usize, usize),
+        (path, pan_max): (SharedString, f32),
+        pg: &Page,
+        ins: &Entity<Inspector>,
+        p: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (press, drag, pan) = (ins.clone(), ins.clone(), ins.clone());
+        let (quote_page, quote_ins, copy_ins) = (pg.clone(), ins.clone(), ins.clone());
+        let app = cx.weak_entity();
+        let selected = ins.read(cx).selection.is_some_and(|s| s.contains(fi, ri));
+        let line = line
+            .when(!selected, |d| d.hover(|s| s.bg(p.hover_panel)))
+            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                // 押しても入力欄のフォーカス（変換中の文字）は動かさない。
+                w.prevent_default();
+                press.update(cx, |s, cx| {
+                    s.press(fi, ri, e.modifiers.shift);
+                    cx.notify()
+                })
+            })
+            .on_mouse_move(move |e, _, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    drag.update(cx, |s, cx| {
+                        if s.drag(fi, ri) {
+                            cx.notify()
+                        }
+                    })
+                } else if drag.read(cx).dragging {
+                    drag.update(cx, |s, _| s.dragging = false)
+                }
+            })
+            .when(pan_max > 0., |d| {
+                // 横の動き（トラックパッドの横・Shift＋ホイール）だけを受け、縦のスクロールは親に任せる。
+                d.on_scroll_wheel(move |e, w, cx| {
+                    let delta = e.delta.pixel_delta(w.line_height());
+                    let x = if e.modifiers.shift && delta.x.is_zero() {
+                        delta.y
+                    } else {
+                        delta.x
+                    };
+                    if x.is_zero() || (!e.modifiers.shift && x.abs() < delta.y.abs()) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    pan.update(cx, |s, cx| {
+                        let now = s.pans.get(&path).copied().unwrap_or(0.).min(pan_max);
+                        let next = (now - f32::from(x)).clamp(0., pan_max);
+                        if next != now {
+                            s.pans.insert(path.clone(), next);
+                            cx.notify()
+                        }
+                    })
+                })
+            });
+        context::on_right_click(div().flex_none().child(line), move |menu| {
+            let (page, ins, copy) = (quote_page.clone(), quote_ins.clone(), copy_ins.clone());
+            let app = app.clone();
+            menu.item(
+                gpui_component::menu::PopupMenuItem::new("下書きに引用").on_click(
+                    move |_, w, cx| {
+                        let _ = app.update(cx, |app, cx| {
+                            app.quote_lines(&page, &ins, Some((fi, ri)), w, cx)
+                        });
+                    },
                 ),
             )
+            .item(
+                gpui_component::menu::PopupMenuItem::new("コピー").on_click(move |_, _, cx| {
+                    let s = copy.read(cx);
+                    let Some((_, model)) = &s.diff else { return };
+                    if let Some((_, lines)) = s.target(model, Some((fi, ri))) {
+                        let text = lines
+                            .iter()
+                            .map(|l| l.text.as_ref())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                }),
+            )
+        })
+    }
+}
+#[cfg(test)]
+mod tests {
+    // `use super::*` は gpui の `test` マクロまで持ち込むので、使う名前だけを引く。
+    use super::{Inspector, Model, diff_view, quote, state};
+    #[test]
+    fn selection_toggles_extends_and_quotes_with_line_numbers() {
+        let file = diff_view::File::build(&state::review::ChangedFile {
+            path: "src/greet.ts".into(),
+            pieces: vec![state::review::Piece {
+                call: "1".into(),
+                created: false,
+                patch: Some("@@ -1,2 +1,3 @@\n-old\n+new\n+more\n same\n".into()),
+                content: None,
+                omitted: None,
+            }],
+        });
+        let model = Model {
+            added: file.added,
+            removed: file.removed,
+            files: vec![file],
+        };
+        let mut s = Inspector::default();
+        // 行 2・3（追加の 2 行）をドラッグで選ぶ。
+        s.press(0, 2, false);
+        assert!(s.drag(0, 3) && !s.drag(0, 3) && !s.drag(1, 0));
+        let (file, lines) = s.target(&model, None).unwrap();
+        assert_eq!(quote(file, &lines), "src/greet.ts:1-2\n> +new\n> +more");
+        // 選択の中を右クリックしたら選択の全部、外なら押した 1 行だけ。
+        assert_eq!(s.target(&model, Some((0, 2))).unwrap().1.len(), 2);
+        let (file, lines) = s.target(&model, Some((0, 1))).unwrap();
+        assert_eq!(quote(file, &lines), "src/greet.ts:1（変更前）\n> -old");
+        // Shift で広げる。見出しの行は数えない。
+        s.press(0, 0, true);
+        assert_eq!(s.selection.unwrap().rows(), 0..=2);
+        let (file, lines) = s.target(&model, None).unwrap();
+        assert_eq!(quote(file, &lines), "src/greet.ts:1\n> -old\n> +new");
+        // 1 行だけの選択をもう一度押すと外れる。
+        s.press(0, 4, false);
+        assert_eq!(s.selection.unwrap().rows(), 4..=4);
+        s.press(0, 4, false);
+        assert!(s.selection.is_none() && !s.dragging && s.target(&model, None).is_none());
     }
 }
