@@ -77,8 +77,11 @@ pub(crate) enum RowAction {
     Github,
     Shutdown,
 }
+fn github_supported(rows: &Rows) -> bool {
+    rows.get("host", "info")["github"] == true
+}
 fn github_available(rows: &Rows, host: &str, pi: &str) -> bool {
-    rows.get("host", "info")["github"] == true && rows.editor(host, pi).is_some()
+    github_supported(rows) && rows.editor(host, pi).is_some()
 }
 /// 表示用にホームを `~` に縮める（スマホ版と同じ決め方）。コピーやツールチップには元のパスを使う。
 fn tilde(path: &str) -> String {
@@ -231,7 +234,7 @@ impl Desktop {
         let github = self
             .machines
             .get(&host)
-            .is_some_and(|m| github_available(&m.rows, &host, &pi));
+            .is_some_and(|m| github_supported(&m.rows));
         let row_host = host.clone();
         let row_pi = pi.clone();
         let start = v["startedAt"].as_u64();
@@ -671,6 +674,15 @@ impl Desktop {
         let mut notices = Vec::new();
         if let Some(notice) = self.registration_notice(p, cx) {
             notices.push(notice.mx(px(16.)).mt(px(10.)));
+        }
+        if self.unknown_send() {
+            notices.push(
+                p.caption(UNKNOWN_SEND)
+                    .text_color(p.wait_ink)
+                    .px(px(16.))
+                    .py(px(6.))
+                    .debug_selector(|| "unknown-send".into()),
+            );
         }
         if !self.notice.is_empty() {
             notices.push(
@@ -1913,23 +1925,25 @@ mod key_tests {
                 == Some(state::SheetPage::Resume)
         );
     }
+    fn row_item(c: &str, id: &str, v: serde_json::Value) -> pimate_core::Change {
+        pimate_core::Change::Upsert(pimate_core::Item {
+            collection: c.into(),
+            id: id.into(),
+            position: 1,
+            json: v.to_string(),
+        })
+    }
     #[gpui::test]
     fn palette_review_waits_for_selected_pi(cx: &mut gpui::TestAppContext) {
-        use pimate_core::{Change, Item};
         use serde_json::json;
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
-        let row = |c: &str, id: &str, v: serde_json::Value| {
-            Change::Upsert(Item {
-                collection: c.into(),
-                id: id.into(),
-                position: 1,
-                json: v.to_string(),
-            })
-        };
         app.update(w, |d, cx| {
             d.machines.get_mut("fixture").unwrap().rows.apply(
-                (2, vec![row("instance", "other", json!({"startedAt":2}))]),
+                (
+                    2,
+                    vec![row_item("instance", "other", json!({"startedAt":2}))],
+                ),
                 || panic!(),
             );
             cx.notify();
@@ -1951,8 +1965,8 @@ mod key_tests {
                 (
                     3,
                     vec![
-                        row("view", "instanceId", json!("other")),
-                        row("view", "startedAt", json!(2)),
+                        row_item("view", "instanceId", json!("other")),
+                        row_item("view", "startedAt", json!(2)),
                     ],
                 ),
                 || panic!(),
@@ -2599,6 +2613,63 @@ mod key_tests {
         }
     }
     #[gpui::test]
+    fn inactive_pi_offers_github_before_its_editor_is_ready(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        app.update(w, |d, cx| {
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (
+                    2,
+                    vec![
+                        row_item("host", "info", serde_json::json!({"github":true})),
+                        row_item("instance", "other", serde_json::json!({"startedAt":2})),
+                    ],
+                ),
+                || panic!(),
+            );
+            cx.notify();
+        });
+        let row = wait(w, "context-pi-other");
+        w.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+        press(w, "up up enter");
+        assert!(app.read_with(w, |d, _| d.row_action
+            == Some((
+                "fixture".into(),
+                "other".into(),
+                2,
+                super::RowAction::Github
+            ))
+            && d.editor().is_none()));
+    }
+    #[gpui::test]
+    fn unknown_submission_survives_new_pi_and_select_until_original_conversation_returns(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
+        let page = app.read_with(w, |d, _| d.background_chat().unwrap());
+        press(w, "secondary-n");
+        app.update(w, |d, cx| {
+            d.submission_failed(&page, crate::Error::OutcomeUnknown);
+            cx.notify()
+        });
+        w.run_until_parked();
+        assert!(w.debug_bounds("unknown-send").is_none());
+        press(w, "escape");
+        app.update(w, |d, cx| d.select("key-menu".into(), "other".into(), cx));
+        w.run_until_parked();
+        assert!(w.debug_bounds("unknown-send").is_none());
+        app.update(w, |d, cx| d.select("key-menu".into(), "pi".into(), cx));
+        wait(w, "unknown-send");
+        app.update(w, |d, cx| {
+            d.start_send_notice(&page);
+            cx.notify()
+        });
+        w.run_until_parked();
+        assert!(w.debug_bounds("unknown-send").is_none());
+    }
+    #[gpui::test]
     fn agents_reselect_only_when_the_run_or_child_disappears(cx: &mut gpui::TestAppContext) {
         use pimate_core::{Change, Item};
         let (app, w, _) = tests::open_chat(cx);
@@ -2754,6 +2825,48 @@ mod key_tests {
         w.run_until_parked();
         w.simulate_click(row, Default::default());
         assert!(w.update(|w, cx| input.focus_handle(cx).is_focused(w)));
+        w.update(|w, cx| {
+            input.update(cx, |i, cx| {
+                use gpui::EntityInputHandler;
+                i.replace_text_in_range(None, "に", w, cx)
+            })
+        });
+        let question = serde_json::json!({"kind":"questionnaire","title":"Q","questions":[{"question":"Q","options":[{"label":"A"}]}]});
+        app.update(w, |d, cx| {
+            d.submission_failed(&page, crate::Error::OutcomeUnknown);
+            let m = d.machines.get_mut("key-menu").unwrap();
+            m.rows.apply(
+                (
+                    m.conn.snapshot().revision + 1,
+                    vec![row_item("question", "free", question)],
+                ),
+                || panic!(),
+            );
+            cx.notify();
+        });
+        let answer = wait(w, "custom-choice-0");
+        w.simulate_click(answer, Default::default());
+        let field = w.update(|w, cx| {
+            use gpui_component::WindowExt;
+            w.focused_input(cx).unwrap()
+        });
+        assert_ne!(field, input);
+        assert!(app.read_with(w, |d, _| !d.composing));
+        w.update(|w, cx| {
+            field.update(cx, |i, cx| {
+                use gpui::EntityInputHandler;
+                i.replace_and_mark_text_in_range(None, "にほんご", None, w, cx)
+            })
+        });
+        w.run_until_parked();
+        w.simulate_click(row, Default::default());
+        assert!(w.update(|w, cx| {
+            use gpui::EntityInputHandler;
+            field.focus_handle(cx).is_focused(w)
+                && field.update(cx, |i, cx| i.marked_text_range(w, cx).is_some())
+        }));
+        assert!(w.debug_bounds("unknown-send").is_some());
+        assert!(app.read_with(w, |d, _| d.notice.is_empty()));
         ins.update(w, |s, cx| {
             s.load(page.clone(), None, true, cx);
             assert!(s.review.is_none(), "範囲切替直後の参照は使えない");

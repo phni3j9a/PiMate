@@ -894,7 +894,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.sending = true;
-        self.notice.clear();
+        self.start_send_notice(page);
         let page = page.clone();
         cx.spawn_in(w, async move |this, cx| {
             let result = t.submit().await;
@@ -925,8 +925,7 @@ impl Desktop {
                             this.finish_send_notice(Ok(String::new()));
                         }
                     }
-                    Err(e) if page.visible(this) => this.finish_send_notice(Err(e)),
-                    _ => {}
+                    Err(e) => this.submission_failed(&page, e),
                 };
                 cx.notify();
             });

@@ -24,6 +24,7 @@ pub(crate) struct DesktopState {
     pub sheet: Option<Sheet>,
     pub attachments: Attachments,
     pub settings: Settings,
+    unknown_sends: std::collections::HashMap<EditorKey, Value>,
     pub instructions: Instructions,
 }
 #[derive(Clone)]
@@ -37,6 +38,36 @@ pub(crate) struct Page {
     page: Weak<()>,
 }
 impl Desktop {
+    pub(crate) fn start_send_notice(&mut self, page: &Page) {
+        if let Ok(key) = page.editor() {
+            self.state.unknown_sends.remove(key);
+        }
+        self.notice.clear();
+    }
+    pub(crate) fn submission_failed(&mut self, page: &Page, error: Error) {
+        if Self::known_send_error(error).is_none() {
+            // 配信後に選択や接続が変わっても、同じ登録の元の会話だけに知らせる。
+            if let Ok(key) = page.editor()
+                && self
+                    .machines
+                    .get(&key.host)
+                    .is_some_and(|m| page.conn.ptr_eq(&Arc::downgrade(&m.conn)))
+            {
+                self.state
+                    .unknown_sends
+                    .insert(key.clone(), page.start.clone());
+            }
+        } else if page.visible(self) {
+            self.finish_send_notice(Err(error));
+        }
+    }
+    pub(crate) fn unknown_send(&self) -> bool {
+        !self.state.unknown_sends.is_empty()
+            && self.editor().is_some_and(|key| {
+                self.state.unknown_sends.get(&key)
+                    == Some(self.machines[&key.host].rows.get("view", "startedAt"))
+            })
+    }
     pub(crate) fn open_machine(&mut self, id: &str) -> Result<Page, Error> {
         let machine = self.machines.get(id).ok_or(Error::StaleTarget)?;
         Ok(self.state.open(id, machine, None))
@@ -176,6 +207,7 @@ impl DesktopState {
         host: &str,
         drafts: &mut std::collections::HashMap<EditorKey, String>,
     ) {
+        self.unknown_sends.retain(|k, _| k.host != host);
         self.registration.connection_errors.remove(host);
         self.attachments.forget(host);
         self.instructions.forget(host);
