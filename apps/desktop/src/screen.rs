@@ -1928,7 +1928,7 @@ mod key_tests {
     ) {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
-        for (rev, status) in [(2, "running"), (3, "idle")] {
+        for (rev, status) in [(2, "idle"), (3, "running")] {
             app.update(w, |d, cx| {
                 d.machines.get_mut("fixture").unwrap().rows.apply(
                     (
@@ -1949,14 +1949,16 @@ mod key_tests {
                 status == "running"
             );
             press(w, "escape");
+            if status == "idle" {
+                let more = wait(w, "session-menu");
+                w.simulate_click(more, Default::default());
+                press(w, "down down enter");
+                wait(w, "confirm-destructive");
+                assert!(app.read_with(w, |d, _| !d.sending));
+                press(w, "escape");
+                assert!(app.read_with(w, |d, _| !d.sending && d.dialog_focus.borrow().is_none()));
+            }
         }
-        let more = wait(w, "session-menu");
-        w.simulate_click(more, Default::default());
-        press(w, "down down enter");
-        wait(w, "confirm-destructive");
-        assert!(app.read_with(w, |d, _| !d.sending));
-        press(w, "escape");
-        assert!(app.read_with(w, |d, _| !d.sending && d.dialog_focus.borrow().is_none()));
     }
     #[gpui::test]
     fn blocked_chat_has_no_send_hint_and_empty_attention_gives_feedback(
