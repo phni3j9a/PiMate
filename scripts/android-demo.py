@@ -22,6 +22,8 @@ import time
 import zlib
 
 DESKTOP_REVIEW = os.environ.get("PIMATE_DEMO_DESKTOP_REVIEW") == "1"
+# Opt-in: the right pane of docs/design/desktop (Review, Subagents). The default output is unchanged.
+DESKTOP_INSPECTOR = os.environ.get("PIMATE_DEMO_DESKTOP_INSPECTOR") == "1"
 ROOT = Path(__file__).resolve().parents[1]
 BODY = (
     "## 開発用の会話\n\n| 項目 | 状態 |\n| --- | --- |\n| Android | 接続済み |\n\n"
@@ -46,6 +48,44 @@ PATCH = (
     "+export function greet(name: string, shout = false) {\n+  const text = `Hello, ${name}`;\n"
     "+  return shout ? text.toUpperCase() : text;\n+}\n+\n+export const DEFAULT = 'world';\n"
 )
+TEST_PATCH = "@@ -0,0 +1,18 @@\n" + "+test\n" * 18
+README_PATCH = None
+if DESKTOP_INSPECTOR:
+    PATCH = (
+        "--- a/src/greet.ts\n+++ b/src/greet.ts\n@@ -1,5 +1,9 @@ export function greet\n"
+        "-export function greet(name: string) {\n"
+        "+export function greet(\n+  name: string,\n+  opts: { shout?: boolean } = {},\n+) {\n"
+        "-  return `Hello, ${name}!`;\n"
+        "+  const s = `Hello, ${name}!`;\n+  return opts.shout ? s.toUpperCase() : s;\n"
+        " }\n \n export const VERSION = \"0.2.0\";\n"
+    )
+    TEST_PATCH = "@@ -0,0 +1,18 @@\n" + "".join(
+        f"+{line}\n"
+        for line in [
+            'import { describe, expect, it } from "vitest";',
+            'import { greet } from "./greet";',
+            "",
+            'describe("greet", () => {',
+            '  it("名前を入れてあいさつする", () => {',
+            '    expect(greet("Pi")).toBe("Hello, Pi!");',
+            "  });",
+            "",
+            '  it("--shout で大文字にする", () => {',
+            '    const loud = greet("Pi", { shout: true });',
+            '    expect(loud).toBe("HELLO, PI!");',
+            "  });",
+            "",
+            '  it("shout を省くと元のまま", () => {',
+            '    const quiet = greet("Pi", {});',
+            '    expect(quiet).toBe("Hello, Pi!");',
+            "  });",
+            "});",
+        ]
+    )
+    README_PATCH = (
+        "--- a/README.md\n+++ b/README.md\n@@ -12,3 +12,5 @@ ## 使い方\n"
+        " npx demo Pi\n ```\n \n+`--shout` を付けると大文字で出力します。\n+\n"
+    )
 NOW = int(time.time() * 1000)
 MODEL = dict(provider="anthropic", id="claude-opus-5-5")
 LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"]
@@ -268,7 +308,7 @@ async def pi(
                 pimate=dict(
                     kind="write_diff",
                     existed=False,
-                    patch="@@ -0,0 +1,18 @@\n" + "+test\n" * 18,
+                    patch=TEST_PATCH,
                 )
             ),
         )
@@ -542,7 +582,10 @@ async def pi(
                 elif method == "subagent_transcript":
                     key = (params["runId"], params["childId"])
                     items = [dict(kind="assistant", entryId="analysis", text="期限切れ判定とトークン更新の呼び出しを確認しました。", toolCalls=[])] + instructions.get(key, [])
-                    reply = dict(task="認証の期限切れ判定と、エラー時の処理を調べてください。", items=items[int(params.get("cursor", "0")):], cursor=str(len(items)))
+                    task_text = "認証の期限切れ判定と、エラー時の処理を調べてください。"
+                    if DESKTOP_INSPECTOR:
+                        task_text, items = CHILD_TASK, CHILD_RECORD + instructions.get(key, [])
+                    reply = dict(task=task_text, items=items[int(params.get("cursor", "0")):], cursor=str(len(items)))
                 elif method == "subagent_control":
                     run_info = next(r for r in runs if r["id"] == params["runId"])
                     cid = params.get("childId")
@@ -652,7 +695,7 @@ async def pi(
 pi.keep = []
 
 
-def child(index, agent, title):
+def child(index, agent, title, **more):
     return dict(
         id=str(index),
         index=index,
@@ -661,7 +704,55 @@ def child(index, agent, title):
         state="running",
         hasTranscript=True,
         actions=["steer", "follow_up", "stop_child"],
+        **more,
     )
+
+
+def _calls(prefix, specs):
+    return [dict(id=f"{prefix}-{i}", name=n, args=a) for i, (n, a) in enumerate(specs)]
+
+
+def _results(calls, texts):
+    return [
+        dict(kind="tool_result", entryId=f"{c['id']}-result", toolCallId=c["id"], toolName=c["name"], text=t, isError=False)
+        for c, t in zip(calls, texts)
+    ]
+
+
+# Subagents (docs/design/desktop): the parent's request and the child's work record.
+CHILD_TASK = "`src/auth/` 以下を正しさの観点でレビューしてください。期限切れの判定、トークン更新、エラー時の扱いを重点的に見て、指摘は重要度順に。"
+_FIRST = _calls("c1", [("ls", dict(path="src/auth/")), ("read", dict(path="src/auth/session.ts")), ("read", dict(path="src/auth/refresh.ts")), ("grep", dict(pattern="expiresAt", path="src/"))])
+_SECOND = _calls("c2", [("grep", dict(pattern="refreshPromise", path="src/")), ("read", dict(path="src/api/client.ts"))])
+CHILD_RECORD = [
+    dict(kind="assistant", entryId="c1", text="", thinking="期限の判定とトークン更新の流れを先に読む。", toolCalls=_FIRST),
+    *_results(_FIRST, ["file\n" * 6, "line\n" * 128, "line\n" * 96, "src/auth/session.ts:41: expiresAt\n" * 7]),
+    dict(kind="assistant", entryId="c1-text", text="`session.ts` は期限の判定に端末の時刻を使っています。サーバーと時刻がずれていると、期限切れのトークンを有効と判定するおそれがあります。", toolCalls=[]),
+    dict(kind="user", entryId="c1-steer", text="トークンの更新が同時に走るケースを優先して見て"),
+    dict(kind="assistant", entryId="c2", text="", toolCalls=_SECOND),
+    *_results(_SECOND[:1], ["src/api/client.ts:88: refreshPromise\n" * 3]),
+]
+
+
+INSPECTOR_RUNS = [
+    dict(
+        id="run",
+        backend="pi-subagents",
+        background=True,
+        mode="parallel",
+        state="running",
+        startedAt=NOW - 252_000,
+        children=[
+            child(0, "reviewer", "正しさのレビュー", model="claude-sonnet-5-5", startedAt=NOW - 252_000, activity=dict(tool="read", args="src/api/client.ts", startedAt=NOW - 8_000)),
+            child(1, "reviewer", "テストのレビュー", model="claude-sonnet-5-5", startedAt=NOW - 252_000, activity=dict(tool="bash", args="npm test -- auth", startedAt=NOW - 20_000)),
+            dict(child(2, "reviewer", "複雑さのレビュー", model="claude-sonnet-5-5", startedAt=NOW - 252_000, endedAt=NOW - 92_000), state="complete", actions=[]),
+        ],
+        actions=["stop"],
+    ),
+    dict(id="scout", backend="pi-subagents", background=True, mode="chain", state="complete", stage=dict(index=2, count=3), startedAt=NOW - 40 * 60_000, endedAt=NOW - 36 * 60_000,
+         children=[dict(child(0, "scout", "ログイン処理の調査", startedAt=NOW - 40 * 60_000, endedAt=NOW - 36 * 60_000), state="complete", actions=[])], actions=[]),
+    dict(id="older", backend="example", background=False, mode="single", state="failed", startedAt=NOW - 70 * 60_000, endedAt=NOW - 69 * 60_000,
+         children=[dict(child(0, "worker", "依存の一覧を作る", startedAt=NOW - 70 * 60_000, endedAt=NOW - 69 * 60_000), state="failed", error="npm ls が終了コード 1", hasTranscript=False, actions=[])], actions=[]),
+]
 
 
 async def demo(lab, binary):
@@ -696,6 +787,8 @@ async def demo(lab, binary):
             ]
         )
     ]
+
+    readme = [dict(id="m-readme", name="edit", args=dict(path="README.md"))] if README_PATCH else []
 
     def done(call, text, **more):
         return (
@@ -778,7 +871,7 @@ async def demo(lab, binary):
                     "",
                     dict(
                         thinking="greet.ts の引数を確認する。テストは vitest に合わせる。",
-                        toolCalls=[read, edit, write, bash],
+                        toolCalls=[read, edit, write, *readme, bash],
                         stopReason="toolUse",
                     ),
                 ),
@@ -792,10 +885,11 @@ async def demo(lab, binary):
                         pimate=dict(
                             kind="write_diff",
                             existed=False,
-                            patch="@@ -0,0 +1,18 @@\n" + "+test\n" * 18,
+                            patch=TEST_PATCH,
                         )
                     ),
                 ),
+                *(done(c, "ok", details=dict(patch=README_PATCH)) for c in readme),
             ],
         ),
         await pi(
@@ -861,7 +955,7 @@ async def demo(lab, binary):
                 ("tool_result", "子の結果を集約できませんでした", dict(toolName="subagent", toolCallId=failed_call["id"], isError=True)),
             ] if chat_failure else []),
             age=5 * 60_000,
-            runs=[
+            runs=INSPECTOR_RUNS if DESKTOP_INSPECTOR else [
                 dict(
                     id="run",
                     **({"toolCallId": failed_call["id"]} if chat_failure else {}),
@@ -1007,6 +1101,18 @@ async def demo(lab, binary):
             ],
         ),
     ]
+    # Desktop v2 visual fixtures; never change the shared mobile demo history.
+    if os.environ.get("PIMATE_DEMO_SCREENS") == "chat":
+        servers.append(await pi(run, "failed", "/home/me/work/api", name="依存の更新", seed=[
+            ("user", "依存を更新してテストして", {}),
+            ("assistant", "", dict(toolCalls=[bash], stopReason="toolUse")),
+            ("tool_result", "> vitest run\nDependency conflict: eslint@10\nCommand exited with code 1", dict(toolName="bash", toolCallId=bash["id"], isError=True)),
+            ("assistant", "", dict(stopReason="error", errorMessage="依存の競合でテストが失敗しました。")),
+        ]))
+        servers.append(await pi(run, "rich", "/home/me/code/website", name="表示の確認", seed=[
+            ("user", "この画面を確認して", dict(images=[preview(0)], imageCount=1)),
+            ("assistant", "幅ごとの確認結果です。\n\n| 幅 | 結果 |\n| --- | --- |\n| 1440px | OK |\n| 768px | OK |\n\n```css\n@media (max-width: 768px) {\n  .sidebar { display: none; }\n}\n```\n\n![修正前](out/before.png) ![修正後](out/after.png)", dict(model=MODEL,stopReason="stop")),
+        ]))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -1040,8 +1146,8 @@ async def demo(lab, binary):
         loop.add_signal_handler(signal.SIGUSR2, hooks["attach"][1])
         print(f"pid {os.getpid()}（kill -USR1: edge で PC の /resume、kill -USR2: attach の PC の画面を閉じる）", flush=True)
         if mode := os.environ.get("PIMATE_DEMO_SCREENS"):
-            if mode not in {"list", "empty", "reconnect"}:
-                raise ValueError("PIMATE_DEMO_SCREENS must be list, empty or reconnect")
+            if mode not in {"list", "empty", "reconnect", "chat"}:
+                raise ValueError("PIMATE_DEMO_SCREENS must be list, empty, reconnect or chat")
             fixture = await asyncio.create_subprocess_exec(
                 "node", ROOT / "scripts/android-screen-fixture.cjs", str(port), mode,
                 stdout=asyncio.subprocess.PIPE,

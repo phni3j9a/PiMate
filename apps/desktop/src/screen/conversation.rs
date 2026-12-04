@@ -1,47 +1,181 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-fn tool_subject(name: &str, args: &Value, details: &Value) -> String {
-    let subject = match name {
+/// 開いたツールの出力は、まずこの行数だけ見せる（mock の Failed: 全 42 行のうち 6 行）。
+const OUTPUT_LINES: usize = 12;
+/// 「すべて表示」で出す上限。1 つの文字として描くので、これより長い出力はコピーで全体を取る。
+const OUTPUT_FULL: usize = 2000;
+/// その場の差分に出す行数。超える分は右ペインで開く。
+const DIFF_LINES: usize = 60;
+
+/// ツールの対象（等幅で出す 1 行）と、変更の行数（追加・削除）。
+fn tool_subject(name: &str, args: &Value, details: &Value) -> (String, Option<(usize, usize)>) {
+    let subject = tool_target(name, args)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(100)
+        .collect::<String>();
+    let stats = tool_patch(name, details)
+        .map(state::review::Patch::parse)
+        .filter(|patch| !patch.hunks.is_empty())
+        .map(|patch| (patch.added, patch.removed));
+    (subject, stats)
+}
+/// 見せてよい引数だけ（知らないツールの引数は出さない）。
+fn tool_target<'a>(name: &str, args: &'a Value) -> &'a str {
+    match name {
         "bash" => args["command"].as_str(),
         "edit" | "write" | "read" => args["path"].as_str().or(args["file_path"].as_str()),
         _ => None,
     }
     .unwrap_or("")
-    .lines()
-    .next()
-    .unwrap_or("")
-    .chars()
-    .take(100)
-    .collect::<String>();
-    let patch = if name == "edit" {
-        &details["patch"]
-    } else if name == "write" {
-        &details["pimate"]["patch"]
-    } else {
-        &Value::Null
-    };
-    if let Some(patch) = patch.as_str() {
-        let patch = state::review::Patch::parse(patch);
-        if !patch.hunks.is_empty() {
-            return format!("{subject} +{} −{}", patch.added, patch.removed);
-        }
-    }
-    subject
 }
-fn work_summary(start: Option<u64>, end: Option<u64>, calls: usize) -> String {
+fn tool_patch<'a>(name: &str, details: &'a Value) -> Option<&'a str> {
+    match name {
+        "edit" => details["patch"].as_str(),
+        "write" => details["pimate"]["patch"].as_str(),
+        _ => None,
+    }
+}
+/// ターンのまとめ（mock の sum）: 「18秒 作業 · ツール 4 回 · 2 ファイル編集」。
+fn work_summary(
+    start: Option<u64>,
+    end: Option<u64>,
+    calls: usize,
+    files: usize,
+    read_only: bool,
+) -> String {
     let secs = start
         .zip(end)
         .map_or(0, |(a, b)| b.saturating_sub(a) / 1000);
-    let mut label = if secs > 0 {
-        format!("{secs}秒 作業")
-    } else {
-        "作業".into()
+    let mut label = match secs {
+        0 => "作業".into(),
+        1..60 => format!("{secs}秒 作業"),
+        _ => format!("{}分{:02}秒 作業", secs / 60, secs % 60),
     };
     if calls > 0 {
         label.push_str(&format!(" · ツール {calls} 回"));
     }
+    if files > 0 {
+        label.push_str(&format!(" · {files} ファイル編集"));
+    } else if read_only {
+        label.push_str(" · 読み取りのみ");
+    }
     label
+}
+/// ツールの行の時間（等幅）: 12s・2m08s。
+fn clock(ms: u64) -> String {
+    match ms / 1000 {
+        s @ 0..60 => format!("{s}s"),
+        s => format!("{}m{:02}s", s / 60, s % 60),
+    }
+}
+/// 実行中のターンの経過時間（等幅）: 1:04・1:02:03。
+pub(super) fn elapsed(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+/// トークン数: 210・6.2k・31k・1.2M。
+fn token_count(n: f64) -> String {
+    let short = |v: f64, unit: &str| {
+        if v >= 100. {
+            format!("{v:.0}{unit}")
+        } else {
+            format!("{}{unit}", format!("{v:.1}").trim_end_matches(".0"))
+        }
+    };
+    match n {
+        n if n >= 1e6 => short(n / 1e6, "M"),
+        n if n >= 1e3 => short(n / 1e3, "k"),
+        n => format!("{n:.0}"),
+    }
+}
+/// 回答の下のメタ行（等幅）: いつ（1 時間以上前だけ）・モデル・トークン。費用は出さない。
+fn meta_line(v: &Value, now: u64) -> Option<String> {
+    if v["stopReason"] == "toolUse" {
+        return None;
+    }
+    let mut meta = Vec::new();
+    if let Some(m) = v["model"]["id"].as_str() {
+        meta.push(m.to_owned())
+    }
+    if v["usage"].is_object() {
+        let sum = |keys: &[&str]| keys.iter().filter_map(|k| v["usage"][k].as_f64()).sum();
+        // 入力はキャッシュの読み書きも含む（含めないと、キャッシュが効いた回は数トークンに見える）。
+        meta.push(format!(
+            "{} in",
+            token_count(sum(&["input", "cacheRead", "cacheWrite"]))
+        ));
+        meta.push(format!("{} out", token_count(sum(&["output"]))));
+    }
+    if meta.is_empty() {
+        return None;
+    }
+    if let Some(t) = v["timestamp"]
+        .as_u64()
+        .filter(|t| now.saturating_sub(*t) >= 3_600_000)
+    {
+        let ago = super::ago(now, t);
+        meta.insert(0, if ago == "昨日" { ago } else { ago + "前" });
+    }
+    Some(meta.join(" · "))
+}
+/// 実行中のターンの開始時刻（ms）。確かに分かるときだけ返す。
+///
+/// いまのターンを始めた自分の発言（最後に終わった回答のすぐ後の発言）の時刻を使う。状態の層が
+/// `agent_start` を見ていれば（`view/runningSince`）、早い方を取る。`runningSince` だけでは、途中から
+/// 見始めたときに「見始めた時刻」になるので使わない。自分の発言から始まっていないターン（Extension が
+/// 始めた・古い RC で回答の終わり方が分からない）は None。時刻は Pi 側の時計なので、PC との時計のずれは
+/// そのまま誤差になる（サイドバーの「5分」と同じ）。
+pub(super) fn running_since(rows: &Rows) -> Option<u64> {
+    if !rows.agent_active() {
+        return None;
+    }
+    let entries = rows.group("entry");
+    // 最後に終わった回答（作業の途中の toolUse ではない回答）の次から。
+    let mut after = 0;
+    for (i, (_, v)) in entries.iter().enumerate().rev() {
+        if v["kind"] != "assistant" {
+            continue;
+        }
+        match v["stopReason"].as_str() {
+            Some("toolUse") => continue,
+            Some(_) => {
+                after = i + 1;
+                break;
+            }
+            None => return None,
+        }
+    }
+    // 2 件目の発言は、割り込みと古い toolUse からの分岐を区別できない。
+    if entries[after..]
+        .iter()
+        .filter(|(_, v)| v["kind"] == "user")
+        .nth(1)
+        .is_some()
+    {
+        return None;
+    }
+    let (_, first) = entries[after..]
+        .iter()
+        .find(|(_, v)| v["kind"] != "other")?;
+    let asked = first["timestamp"]
+        .as_u64()
+        .filter(|_| first["kind"] == "user")?;
+    Some(
+        rows.get("view", "runningSince")
+            .as_u64()
+            .map_or(asked, |seen| seen.min(asked)),
+    )
+}
+fn failed_answer(v: &Value) -> bool {
+    v["stopReason"] != "aborted" && (v["stopReason"] == "error" || !v["errorMessage"].is_null())
 }
 fn at_tail(list: &ListState) -> bool {
     let n = list.item_count();
@@ -84,7 +218,9 @@ impl Follow {
         }
     }
 }
-fn parent_tools(rows: &Rows, expanded: &HashSet<String>) -> (Vec<usize>, u64) {
+/// 実行中のツール（親の分）と、見えている出力の中身の印。実行中の行は初めから開いているので、
+/// 閉じた行（`toggled`）の出力が変わっても追従しない。
+fn parent_tools(rows: &Rows, toggled: &HashSet<String>) -> (Vec<usize>, u64) {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut contents = DefaultHasher::new();
     let mut live = Vec::new();
@@ -94,7 +230,7 @@ fn parent_tools(rows: &Rows, expanded: &HashSet<String>) -> (Vec<usize>, u64) {
         }
         live.push(i);
         id.hash(&mut contents);
-        if expanded.contains(&format!("live:{id}")) {
+        if !toggled.contains(&format!("live:{id}")) {
             v["partial"]["content"].hash(&mut contents);
         }
     }
@@ -102,11 +238,11 @@ fn parent_tools(rows: &Rows, expanded: &HashSet<String>) -> (Vec<usize>, u64) {
 }
 fn thought_label(active: bool, ms: Option<u64>) -> String {
     if active {
-        "Thinking…".into()
+        "考えています…".into()
     } else if let Some(ms) = ms.filter(|ms| *ms >= 1000) {
-        format!("Thought for {}s", ms.saturating_add(500) / 1000)
+        format!("{}秒 考えた", ms.saturating_add(500) / 1000)
     } else {
-        "Thought".into()
+        "考えた".into()
     }
 }
 
@@ -117,6 +253,8 @@ struct LayoutRows {
     summaries: HashMap<usize, String>,
     pairs: state::review::ToolPairs,
     folded_answers: HashSet<usize>,
+    /// 各行が属するターンの先頭（自分の発言）の位置。
+    begins: Vec<usize>,
 }
 impl LayoutRows {
     fn new(entries: &[(String, Value)], running: bool, expanded: &HashSet<String>) -> Self {
@@ -132,19 +270,38 @@ impl LayoutRows {
             }
             let turn = layout.pairs.by_result.get(&i).map_or(current, |p| p.start);
             turns.entry(turn).or_default().push(i);
+            layout.begins.push(turn);
         }
         for (begin, rows) in turns {
             let mut calls = 0;
             let mut work = false;
+            let mut files = HashSet::new();
+            let mut read_only = true;
             for &ix in &rows {
                 let v = &entries[ix].1;
-                calls += v["toolCalls"].as_array().map_or(0, Vec::len);
+                for (slot, call) in v["toolCalls"].as_array().into_iter().flatten().enumerate() {
+                    calls += 1;
+                    let name = call["name"].as_str().unwrap_or("");
+                    read_only &= matches!(name, "read" | "ls" | "grep" | "find");
+                    if matches!(name, "edit" | "write")
+                        && let Some(result) = layout.pairs.by_call.get(&(ix, slot))
+                        && entries[*result].1["isError"] != true
+                        && !tool_target(name, &call["args"]).is_empty()
+                    {
+                        files.insert(tool_target(name, &call["args"]));
+                    }
+                }
                 work |= v["kind"] == "tool_result"
                     || v["thinking"].as_str().is_some_and(|t| !t.is_empty());
             }
             let (id, first) = &entries[begin];
-            let summary =
-                first["kind"] == "user" && (work || calls > 0) && (begin != current || !running);
+            let failed = rows.iter().any(|&idx| {
+                entries[idx].1["kind"] == "assistant" && failed_answer(&entries[idx].1)
+            });
+            let summary = !failed
+                && first["kind"] == "user"
+                && (work || calls > 0)
+                && (begin != current || !running);
             if summary {
                 layout.summaries.insert(
                     begin,
@@ -152,6 +309,8 @@ impl LayoutRows {
                         first["timestamp"].as_u64(),
                         entries[*rows.last().unwrap()].1["timestamp"].as_u64(),
                         calls,
+                        files.len(),
+                        calls > 0 && read_only,
                     ),
                 );
             }
@@ -159,7 +318,7 @@ impl LayoutRows {
             for idx in rows {
                 let v = &entries[idx].1;
                 if !show {
-                    if v["kind"] == "tool_result" {
+                    if v["kind"] == "tool_result" && v["isError"] != true {
                         continue;
                     }
                     if v["kind"] == "assistant" {
@@ -177,6 +336,64 @@ impl LayoutRows {
         }
         layout
     }
+    /// このターンに、差分のある編集があるか（失敗の知らせの「変更を見る」）。
+    fn changed(&self, entries: &[(String, Value)], begin: usize) -> bool {
+        self.pairs.by_result.iter().any(|(result, pos)| {
+            pos.start == begin && self.pairs.change_turn(entries, *result).is_some()
+        })
+    }
+    /// 何も描かない回答の行（ツールを呼んだだけ）。前後の行の間隔とレールは、これを飛ばして決める。
+    fn blank(&self, entries: &[(String, Value)], data: &Rows, idx: usize) -> bool {
+        let v = &entries[idx].1;
+        v["kind"] == "assistant"
+            && v["text"].as_str().unwrap_or("").is_empty()
+            && (self.folded_answers.contains(&idx)
+                || v["thinking"].as_str().unwrap_or("").is_empty())
+            && v["errorMessage"].is_null()
+            && !matches!(v["stopReason"].as_str(), Some("aborted" | "error"))
+            && state::images::history_count(v) == 0
+            && meta_line(v, 0).is_none()
+            && self.waiting_calls(v, data, idx).next().is_none()
+    }
+    /// 結果がまだなく、実行中でもない呼び出し（回答の行の中に出す）。
+    fn waiting_calls<'a>(
+        &'a self,
+        v: &'a Value,
+        data: &'a Rows,
+        idx: usize,
+    ) -> impl Iterator<Item = &'a Value> {
+        let shown = !self.folded_answers.contains(&idx);
+        v["toolCalls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(move |(j, c)| {
+                let id = c["id"].as_str().unwrap_or("");
+                shown
+                    && !self.pairs.by_call.contains_key(&(idx, *j))
+                    && !(self
+                        .pairs
+                        .pending
+                        .get(id)
+                        .is_some_and(|pos| (pos.entry, pos.slot) == (idx, *j))
+                        && data.get("tool", id)["status"] == "running")
+            })
+            .map(|(_, c)| c)
+    }
+}
+/// 並んだ行の種類。間隔とツールのレールを、前後の行から決める。
+#[derive(Clone, Copy, PartialEq)]
+enum RowKind {
+    User,
+    Answer,
+    Tool,
+}
+#[derive(Clone, Copy)]
+struct TurnClock {
+    revision: u64,
+    observed: Option<u64>,
+    start: Option<u64>,
 }
 // Both the virtual rows and their measured scroll position belong to the editor, not a panel.
 pub(crate) struct History {
@@ -184,12 +401,14 @@ pub(crate) struct History {
     pub(super) scroll: ListState,
     conversation: Entity<Conversation>,
     _observe: Subscription,
+    since: std::cell::Cell<Option<TurnClock>>,
 }
 impl History {
     pub(super) fn new(key: EditorKey, cx: &mut Context<Desktop>) -> Self {
         let conversation = cx.new(|_| Conversation::default());
         Self {
             key,
+            since: Default::default(),
             scroll: transcript(),
             _observe: cx.observe(&conversation, |_, _, cx| cx.notify()),
             conversation,
@@ -199,7 +418,10 @@ impl History {
 #[derive(Default)]
 struct Conversation {
     documents: markdown::Messages,
-    expanded: HashSet<String>,
+    /// 既定（実行中・失敗は開く、ほかは閉じる）から切り替えたツールの行。
+    toggled: HashSet<String>,
+    /// 「すべて表示」にした出力。
+    full: HashSet<String>,
     turns: HashSet<String>,
     thought: HashMap<String, bool>,
     manual: bool,
@@ -211,8 +433,13 @@ struct Conversation {
     // Increment at completion/replacement, not on deltas or an intervening user row.
     stream_generation: u64,
     stream_tail: Option<(usize, Option<String>)>,
+    /// 会話が表示範囲より短いとき、先頭の行の上に空ける高さ（mock は短い会話を入力欄の側に寄せる）。
+    lead: Pixels,
 }
 impl Conversation {
+    fn open(&self, id: &str, by_default: bool) -> bool {
+        by_default != self.toggled.contains(id)
+    }
     fn prepare(
         &mut self,
         entries: &[(String, Value)],
@@ -298,25 +525,129 @@ impl Conversation {
             list.splice(old.min(n)..old, n.saturating_sub(old));
         }
     }
+    /// 会話が表示範囲に収まるとき、先頭の行の上に空ける高さを測り直す。変わったら true。
+    fn measure_lead(&mut self, list: &ListState) -> bool {
+        let n = list.item_count();
+        // Do not change the first row’s padding under a reader selecting a growing answer.
+        let lead = if self.stream_tail.is_some() {
+            px(0.)
+        } else {
+            match (
+                list.bounds_for_item(0),
+                n.checked_sub(1).and_then(|i| list.bounds_for_item(i)),
+            ) {
+                (Some(first), Some(last)) => {
+                    let content = last.bottom() - first.top() - self.lead;
+                    (list.viewport_bounds().size.height - content).max(px(0.))
+                }
+                _ => px(0.),
+            }
+        };
+        let changed = (lead - self.lead).abs() > px(0.5);
+        if changed {
+            self.lead = lead;
+        }
+        changed
+    }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ToolState {
+    Done,
+    Run,
+    Fail,
+    /// 呼び出したが、まだ実行されていない。
+    Idle,
+}
 struct ToolLine<'a> {
     name: &'a str,
     text: &'a str,
-    state: &'static str,
+    state: ToolState,
+    /// 行に出す対象（1 行に切ったもの）と、コピーする全体。
     subject: String,
+    target: &'a str,
+    stats: Option<(usize, usize)>,
+    patch: Option<&'a str>,
     duration: Option<u64>,
     truncated: bool,
+    /// 左のレールが上・下の行につながるか。
+    rail: (bool, bool),
 }
-fn output_labels(text: &str, truncated: bool) -> (String, &'static str) {
-    let n = text.lines().count();
-    if truncated {
-        (format!("表示分 {n}行・一部省略"), "表示分をコピー")
-    } else {
-        (format!("{n}行"), "出力をコピー")
+/// ツールの印。完了は小さな青い四角、実行中は 2×2 の升、失敗はコーラル。
+fn tool_mark(p: &Colors, state: ToolState) -> Div {
+    match state {
+        ToolState::Run => p.pixel(State::Run),
+        ToolState::Fail => p.pixel(State::Fail),
+        ToolState::Idle => p.pixel(State::Idle),
+        ToolState::Done => div()
+            .size(px(14.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .size(px(6.))
+                    .rounded(px(1.5))
+                    .bg(p.run.opacity(if p.dark { 0.75 } else { 0.7 })),
+            ),
     }
 }
-fn tool_result(
+/// 出力のうち見せる部分と、全体の行数。`tail` は末尾から（コマンドの結果は終わりの方が要る）。
+fn clip(text: &str, limit: usize, tail: bool) -> (&str, usize) {
+    let text = text.trim_end_matches('\n');
+    let total = text.lines().count();
+    if total <= limit {
+        return (text, total);
+    }
+    let shown = if tail {
+        let start = text
+            .rmatch_indices('\n')
+            .nth(limit - 1)
+            .map_or(0, |(i, _)| i + 1);
+        &text[start..]
+    } else {
+        let end = text
+            .match_indices('\n')
+            .nth(limit - 1)
+            .map_or(text.len(), |(i, _)| i);
+        &text[..end]
+    };
+    (shown, total)
+}
+/// 出力の下の 1 行（何行のうち何行か）と、コピーのラベル。
+fn output_labels(
+    total: usize,
+    shown: usize,
+    tail: bool,
+    truncated: bool,
+) -> (String, &'static str) {
+    let mut label = if shown < total {
+        format!(
+            "全 {total} 行のうち{} {shown} 行",
+            if tail { "末尾" } else { "" }
+        )
+    } else {
+        format!("{total} 行")
+    };
+    if truncated {
+        // Pi の側で切られた出力。全体はここにはない。
+        label.push_str("・一部省略");
+        (label, "表示分をコピー")
+    } else {
+        (label, "出力をコピー")
+    }
+}
+/// `bash` の失敗の終了コード（Pi の出力の決まり文句から）。
+fn exit_code(text: &str) -> Option<&str> {
+    let rest = text.rsplit_once("exited with code ")?.1;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    (digits > 0).then(|| &rest[..digits])
+}
+/// ツールの 1 行（mock の tool）と、開いたときの出力・その場の差分。行の左の印はレールでつなぐ。
+fn tool_row(
     conversation: &Entity<Conversation>,
     p: &Colors,
     id: String,
@@ -324,98 +655,252 @@ fn tool_result(
     review: Option<(Entity<super::Inspector>, state::Page, state::review::Turn)>,
     w: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> Div {
     let ToolLine {
         name,
         text,
         state,
         subject,
+        target,
+        stats,
+        patch,
         duration,
         truncated,
+        rail,
     } = line;
-    let (lines, copy_label) = output_labels(text, truncated);
-    let open = conversation.clone();
-    let tool = id.clone();
-    let expanded = open.read(cx).expanded.contains(&tool);
-    let summary = format!(
-        "{}　{name} {subject} · {} · {lines}{}",
-        if expanded { "▾" } else { "▸" },
-        state,
-        duration
-            .map(|ms| format!(" · {:.1}秒", ms as f64 / 1000.))
-            .unwrap_or_default()
-    );
-    let hover_review = review.clone();
-    let copied = text.to_owned();
-    let panel = div()
-        .group("tool")
-        .relative()
-        .px_4()
-        .py_1()
-        .child(
-            Button::new(SharedString::from(format!("tool:{id}")))
-                .ghost()
-                .justify_start()
+    let (live, failed) = (state == ToolState::Run, state == ToolState::Fail);
+    let expandable = state != ToolState::Idle && (patch.is_some() || !text.trim().is_empty());
+    let open = expandable && conversation.read(cx).open(&id, live || failed);
+    let full = conversation.read(cx).full.contains(&id);
+    let toggle = |set: fn(&mut Conversation) -> &mut HashSet<String>| {
+        let (c, key) = (conversation.clone(), id.clone());
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            c.update(cx, |c, cx| {
+                c.manual = true;
+                let set = set(c);
+                if !set.remove(&key) {
+                    set.insert(key.clone());
+                }
+                cx.notify()
+            })
+        }
+    };
+    let open_review =
+        |ins: Entity<super::Inspector>, page: state::Page, turn: state::review::Turn| {
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                // 行そのもの（開閉）には伝えない。
+                cx.stop_propagation();
+                ins.update(cx, |s, cx| {
+                    s.load(page.clone(), Some(turn.clone()), false, cx)
+                })
+            }
+        };
+    // ホバーで出す操作。キーボードでは Shift+F10 のメニューから同じことができるので、Tab では止めない。
+    let mut actions = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .invisible()
+        .group_hover("tool", |s| s.visible());
+    if let Some((ins, page, turn)) = review.clone() {
+        actions = actions.child(
+            Button::new(SharedString::from(format!("diff:{id}")))
+                .link()
+                .tab_stop(false)
+                .label("差分を開く")
+                .on_click(open_review(ins, page, turn)),
+        );
+    }
+    if !target.is_empty() {
+        let copied = target.to_owned();
+        actions = actions.child(
+            Button::icon(SharedString::from(format!("copy-target:{id}")), "copy")
                 .small()
-                .label(summary)
+                .tab_stop(false)
+                .tooltip(if name == "bash" {
+                    "コマンドをコピー"
+                } else {
+                    "パスをコピー"
+                })
                 .on_click(move |_, _, cx| {
-                    open.update(cx, |c, cx| {
-                        c.manual = true;
-                        if !c.expanded.remove(&tool) {
-                            c.expanded.insert(tool.clone());
-                        }
-                        cx.notify()
-                    })
+                    cx.stop_propagation();
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
                 }),
+        );
+    }
+    let mut fact = div().flex().flex_none().items_center().gap(px(8.));
+    if let Some((added, removed)) = stats {
+        fact = fact.child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .when(added > 0, |d| {
+                    d.child(div().text_color(p.add_ink).child(format!("+{added}")))
+                })
+                .when(removed > 0, |d| {
+                    d.child(div().text_color(p.del_ink).child(format!("−{removed}")))
+                }),
+        );
+    } else if failed {
+        fact = fact.child(div().text_color(p.fail_ink).child(match exit_code(text) {
+            Some(code) => format!("終了コード {code}"),
+            None => "失敗".into(),
+        }));
+    } else if state == ToolState::Done && !text.trim().is_empty() {
+        fact = fact.child(format!(
+            "{} 行",
+            text.trim_end_matches('\n').lines().count()
+        ));
+    }
+    if let Some(ms) = duration.filter(|ms| live || *ms >= 1000) {
+        fact = fact.child(clock(ms));
+    }
+    let row = Button::new(SharedString::from(format!("tool:{id}")))
+        .row()
+        .h(px(30.))
+        .gap(px(9.))
+        .pl(px(5.))
+        .pr(px(8.))
+        .rounded(px(theme::R_CONTROL))
+        .mono()
+        .f(12., 18.)
+        .text_color(p.ink3)
+        .child(tool_mark(p, state))
+        .child(
+            div()
+                .flex_none()
+                .w5()
+                .text_color(p.ink)
+                .child(name.to_owned()),
         )
         .child(
             div()
-                .invisible()
-                .absolute()
-                .right_1()
-                .top_0()
-                .bg(p.panel)
-                .group_hover("tool", |s| s.visible())
-                .flex()
-                .gap_1()
-                .child(
-                    Button::new(SharedString::from(format!("copy:{id}")))
-                        .ghost()
-                        .small()
-                        .label(if truncated { copy_label } else { "コピー" })
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                        }),
-                )
-                .when_some(hover_review, |d, (ins, page, turn)| {
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(p.ink2)
+                .child(subject),
+        )
+        .child(actions)
+        .child(fact)
+        .child(if expandable {
+            icon(if open { "chevDown" } else { "chevRight" }, 12., p.ink4).into_any_element()
+        } else {
+            div().size(px(12.)).flex_none().into_any_element()
+        })
+        .when(expandable, |b| b.on_click(toggle(|c| &mut c.toggled)));
+    let foot = |label: String| {
+        div()
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(11.))
+            .pr(px(5.))
+            .border_t_1()
+            .border_color(p.line)
+            .f(11.5, 18.)
+            .text_color(p.ink3)
+            .child(div().flex_1().min_w_0().truncate().child(label))
+    };
+    let frame = || {
+        chat_text::out_frame(p)
+            .ml(px(23.))
+            .mt(px(2.))
+            // 並びの最後の出力は、下に余白を足さない（mock の Main・Failed）。
+            .mb(px(if rail.1 { 6. } else { 0. }))
+            .when(failed, |d| d.border_color(p.fail_line))
+    };
+    let output = text.to_owned();
+    let body = if !open {
+        None
+    } else if let Some(patch) = patch {
+        let (view, total, shown) =
+            chat_text::diff(&format!("diff:{id}"), patch, target, DIFF_LINES, w, cx);
+        Some(frame().child(view).when(shown < total, |d| {
+            d.child(foot(format!("全 {total} 行のうち {shown} 行")).when_some(
+                review.clone(),
+                |d, (ins, page, turn)| {
                     d.child(
-                        Button::new(SharedString::from(format!("diff:{id}")))
-                            .ghost()
-                            .small()
+                        Button::new(SharedString::from(format!("diff-all:{id}")))
+                            .link()
+                            .px(px(6.))
                             .label("差分を開く")
-                            .on_click(move |_, _, cx| {
-                                ins.update(cx, |s, cx| {
-                                    s.load(page.clone(), Some(turn.clone()), false, cx)
-                                })
-                            }),
+                            .on_click(open_review(ins, page, turn)),
+                    )
+                },
+            ))
+        }))
+    } else {
+        let tail = live || name == "bash";
+        let (shown, total) = clip(text, if full { OUTPUT_FULL } else { OUTPUT_LINES }, tail);
+        let lines = shown.lines().count();
+        let (label, copy) = output_labels(total, lines, tail, truncated);
+        let copied = output.clone();
+        Some(
+            frame()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("out-scroll:{id}")))
+                        .flex()
+                        .overflow_x_scroll()
+                        .px(px(11.))
+                        .py(px(8.))
+                        .mono()
+                        .f(12., 19.)
+                        .text_color(p.ink2)
+                        .child(div().flex_none().pr(px(12.)).child(chat_text::pre(
+                            &format!("out:{id}"),
+                            shown.to_owned().into(),
+                            [].into(),
+                            // 実行中の出力は、末尾に入力位置の縦線を出す（1 秒の半分ずつ点滅）。
+                            live.then_some(p.phase < 2),
+                            w,
+                            cx,
+                        ))),
+                )
+                .when(lines < total || full || truncated, |d| {
+                    d.child(
+                        foot(label)
+                            .when(total > OUTPUT_LINES, |d| {
+                                d.child(
+                                    Button::new(SharedString::from(format!("all:{id}")))
+                                        .link()
+                                        .px(px(6.))
+                                        .label(if full { "たたむ" } else { "すべて表示" })
+                                        .on_click(toggle(|c| &mut c.full)),
+                                )
+                            })
+                            .child(
+                                Button::icon(SharedString::from(format!("copy-out:{id}")), "copy")
+                                    .small()
+                                    .tooltip(copy)
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copied.clone(),
+                                        ))
+                                    }),
+                            ),
                     )
                 }),
         )
-        .when(expanded, |panel| {
-            panel.child(
-                div()
-                    .rounded(px(theme::R_CONTROL))
-                    .p_2()
-                    .bg(p.raised)
-                    .child(
-                        conversation
-                            .update(cx, |c, cx| c.documents.view(id, text, false, None, w, cx)),
-                    ),
-            )
+    };
+    // レールは印の上下だけに引く（印の枠 14px と上下 2px は空ける）。開いた出力の横も通る。
+    let rail_line = || div().absolute().left(px(6.5)).w(px(1.)).bg(p.line_strong);
+    let opened = body.is_some();
+    let panel = div()
+        .relative()
+        .child(div().group("tool").ml(px(-5.)).mr(px(-8.)).child(row))
+        .children(body)
+        .when(rail.0, |d| d.child(rail_line().top_0().h(px(6.))))
+        .when(rail.1, |d| d.child(rail_line().top(px(24.)).bottom_0()))
+        .when(!rail.1 && opened, |d| {
+            d.child(rail_line().top(px(24.)).bottom(px(16.)))
         });
-    let output = text.to_owned();
+    let (_, copy) = output_labels(0, 0, false, truncated);
     context::on_right_click(panel, move |m| {
-        m.item(context::copy(copy_label, output.clone())).when_some(
+        m.item(context::copy(copy, output.clone())).when_some(
             review.clone(),
             |m, (ins, page, turn)| {
                 m.item(
@@ -430,10 +915,192 @@ fn tool_result(
             },
         )
     })
-    .into_any_element()
+}
+/// まとめ・考えた時間の 1 行（mock の sum）: 弱い文字と、開閉の矢印。
+fn fold_button(p: &Colors, id: String, label: String, open: bool) -> Button {
+    Button::new(SharedString::from(id))
+        .link()
+        .muted()
+        .h(px(24.))
+        .gap(px(6.))
+        .font_weight(FontWeight::NORMAL)
+        .label(label)
+        .child(icon(
+            if open { "chevDown" } else { "chevRight" },
+            12.,
+            p.ink4,
+        ))
+}
+/// 入力欄の上や会話の中に出す、知らせの 1 行（css.mjs の slip）。
+pub(super) fn slip(p: &Colors, kind: Option<State>) -> Div {
+    let (bg, line, ink) = match kind {
+        Some(State::Wait) => (p.wait_soft, p.wait_line, p.wait_ink),
+        Some(State::Fail) => (p.fail_soft, p.fail_line, p.fail_ink),
+        Some(State::Run) => (p.accent_soft, p.accent_line, p.accent_ink),
+        _ => (p.raised, p.line, p.ink2),
+    };
+    div()
+        .min_h(px(32.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .pl(px(9.))
+        .pr(px(5.))
+        .rounded(px(theme::R_ROW))
+        .bg(bg)
+        .border_1()
+        .border_color(line)
+        .f12()
+        .text_color(ink)
 }
 
 impl Desktop {
+    pub(super) fn turn_elapsed(&self, host: &str, id: &str) -> Option<String> {
+        let r = &self.machines.get(host)?.rows;
+        let h = self.history.as_ref()?;
+        if h.key.host != host
+            || h.key.instance != id
+            || !r.agent_active()
+            || r.editor(host, id).as_ref() != Some(&h.key)
+        {
+            return None;
+        }
+        let observed = r.get("view", "runningSince").as_u64();
+        let since = match h.since.get() {
+            Some(clock) if clock.revision == r.entry_revision && clock.observed == observed => {
+                clock.start
+            }
+            _ => {
+                let since = running_since(r);
+                h.since.set(Some(TurnClock {
+                    revision: r.entry_revision,
+                    observed,
+                    start: since,
+                }));
+                since
+            }
+        }?;
+        let now = chrono::Utc::now().timestamp_millis() as u64;
+        now.checked_sub(since).map(elapsed)
+    }
+    /// 何もない会話の案内（mock の Empty）: コマンド・ファイル・画像の 3 つの入口。
+    fn empty_conversation(&self, key: &EditorKey, p: &Colors) -> AnyElement {
+        let rows = &self.machines[&key.host].rows;
+        let cwd = tilde(
+            rows.get("instance", &key.instance)["cwd"]
+                .as_str()
+                .unwrap_or_default(),
+        );
+        let code = |text: &'static str| div().mono().f(11.5, 18.).child(text);
+        let card = |key: Div, title: &'static str, body: Div| {
+            div()
+                .flex_1()
+                .min_w(px(168.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .pt(px(11.))
+                .px(px(13.))
+                .pb(px(12.))
+                .rounded(px(theme::R_CARD))
+                .border_1()
+                .border_color(p.line)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            key.min_w(px(20.))
+                                .h(px(20.))
+                                .px(px(5.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(theme::R_CHIP))
+                                .bg(p.sunken)
+                                .text_color(p.ink3)
+                                .f(11., 11.)
+                                .w5(),
+                        )
+                        .child(div().f13().w6().text_color(p.ink).child(title)),
+                )
+                .child(body.f12().text_color(p.ink3))
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(24.))
+            .debug_selector(|| "empty-conversation".into())
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(640.))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(ui::mark(p, 34.))
+                    .child(
+                        div()
+                            .mt(px(18.))
+                            .f20()
+                            .w6()
+                            .text_color(p.ink)
+                            .child("何から始めますか？"),
+                    )
+                    .child(
+                        div()
+                            .mt(px(6.))
+                            .flex()
+                            .flex_wrap()
+                            .items_baseline()
+                            .prose()
+                            .f(14., 22.)
+                            .text_color(p.ink2)
+                            .child(div().mono().f(13., 22.).child(cwd))
+                            .child(
+                                "\u{a0}の Pi が待機しています。PC のターミナルの Pi と、同じ会話です。",
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(22.))
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(10.))
+                            .child(card(
+                                div().child("/"),
+                                "コマンド",
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .child(code("/resume"))
+                                    .child("\u{a0}で過去のセッションを開く、")
+                                    .child(code("/tree"))
+                                    .child("\u{a0}で途中へ戻る"),
+                            ))
+                            .child(card(
+                                div().child("@"),
+                                "ファイル",
+                                div().child("ファイル名を書くと、Pi がその中身を読んで答えます"),
+                            ))
+                            .child(card(
+                                div().child(icon("image", 12., p.ink3)),
+                                "画像",
+                                div().child(
+                                    "ドラッグ＆ドロップか貼り付けで、4 枚まで添付できます",
+                                ),
+                            )),
+                    ),
+            )
+            .into_any_element()
+    }
     pub(super) fn conversation(
         &self,
         key: &EditorKey,
@@ -460,7 +1127,7 @@ impl Desktop {
         let stream_reader = w.use_state(cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let old_count = scroll.item_count();
         let at_end = at_tail(scroll);
-        let (live, tools) = parent_tools(rows, &conversation.read(cx).expanded);
+        let (live, tools) = parent_tools(rows, &conversation.read(cx).toggled);
         let content = (
             rows.entry_revision,
             rows.get("stream", "text").as_str().map_or(0, str::len),
@@ -531,11 +1198,7 @@ impl Desktop {
             conversation.update(cx, |c, _| c.follow.pin(scroll));
         }
         if n == 0 {
-            return div()
-                .flex_1()
-                .p_4()
-                .child(p.caption("まだメッセージはありません"))
-                .into_any_element();
+            return self.empty_conversation(key, p);
         }
         let latest = scroll.clone();
         let after = latest.clone();
@@ -548,7 +1211,58 @@ impl Desktop {
             let item = desktop.update(cx, |this, cx| {
                 let data = &this.machines[&k.host].rows;
                 let entries = data.group("entry");
-                let history_len = conversation.read(cx).layout.indices.len();
+                let now = chrono::Utc::now().timestamp_millis() as u64;
+                // 前後の行（何も描かない回答は飛ばす）から、上の間隔とツールのレールを決める。
+                let c = conversation.read(cx);
+                let layout = &c.layout;
+                let history_len = layout.indices.len();
+                let count = history_len + live.len() + usize::from(streaming);
+                let kind_at = |j: usize| match layout.indices.get(j) {
+                    Some(&idx) => match entries.get(idx).map(|(_, v)| v["kind"].as_str()) {
+                        Some(Some("user")) => Some(RowKind::User),
+                        Some(Some("tool_result")) => Some(RowKind::Tool),
+                        Some(_) if !layout.blank(entries, data, idx) => Some(RowKind::Answer),
+                        _ => None,
+                    },
+                    None if j < history_len + live.len() => Some(RowKind::Tool),
+                    None if j < count => Some(RowKind::Answer),
+                    None => None,
+                };
+                let prev = (i.saturating_sub(8)..i)
+                    .rev()
+                    .find_map(|j| Some((j, kind_at(j)?)));
+                let next = (i + 1..count.min(i + 9)).find_map(kind_at);
+                let kind = kind_at(i);
+                let gap = match (kind, prev) {
+                    (None, _) => 0.,
+                    (_, None) => 18.,
+                    (Some(RowKind::User), _) => 26.,
+                    (Some(RowKind::Tool), Some((_, RowKind::Tool))) => 0.,
+                    (Some(RowKind::Tool), _) => 6.,
+                    // まとめの 1 行（ターンをたたんだとき）のすぐ下は詰める。
+                    (Some(RowKind::Answer), Some((j, RowKind::User)))
+                        if layout
+                            .indices
+                            .get(j)
+                            .is_some_and(|idx| layout.summaries.contains_key(idx)) =>
+                    {
+                        4.
+                    }
+                    (Some(RowKind::Answer), Some((_, RowKind::User))) => 14.,
+                    (Some(RowKind::Answer), _) => 10.,
+                };
+                let rail = (
+                    matches!(prev, Some((_, RowKind::Tool))),
+                    next == Some(RowKind::Tool),
+                );
+                let lead = if i == 0 { c.lead } else { px(0.) };
+                let frame = move || {
+                    div()
+                        .w_full()
+                        .px(px(16.))
+                        .pt(lead + px(gap))
+                        .when(i + 1 == count, |d| d.pb(px(18.)))
+                };
                 if let Some(ix) = i.checked_sub(history_len).and_then(|j| live.get(j))
                     && let Some((id, v)) = data.group("tool").get(*ix)
                 {
@@ -560,42 +1274,36 @@ impl Desktop {
                         .collect::<Vec<_>>()
                         .join("\n");
                     let name = v["toolName"].as_str().unwrap_or("ツール");
-                    return tool_result(
-                        &conversation,
-                        &p,
-                        format!("live:{id}"),
-                        ToolLine {
-                            name,
-                            truncated: false,
-                            text: &text,
-                            state: "実行中",
-                            subject: tool_subject(name, &v["args"], &Value::Null),
-                            duration: v["startedAt"].as_u64().map(|t| {
-                                (chrono::Utc::now().timestamp_millis() as u64).saturating_sub(t)
-                            }),
-                        },
-                        None,
-                        w,
-                        cx,
-                    );
+                    return frame()
+                        .child(tool_row(
+                            &conversation,
+                            &p,
+                            format!("live:{id}"),
+                            ToolLine {
+                                name,
+                                text: &text,
+                                state: ToolState::Run,
+                                subject: tool_subject(name, &v["args"], &Value::Null).0,
+                                target: tool_target(name, &v["args"]),
+                                stats: None,
+                                patch: None,
+                                duration: v["startedAt"].as_u64().map(|t| now.saturating_sub(t)),
+                                truncated: false,
+                                rail,
+                            },
+                            None,
+                            w,
+                            cx,
+                        ))
+                        .into_any_element();
                 }
-                let index = conversation
-                    .read(cx)
-                    .layout
-                    .indices
-                    .get(i)
-                    .copied()
-                    .unwrap_or(entries.len());
+                let index = layout.indices.get(i).copied().unwrap_or(entries.len());
                 let row = entries.get(index);
                 let v = row.map(|(_, v)| v).unwrap_or(&Value::Null);
                 let stream = row.is_none();
-                let role = match v["kind"].as_str() {
-                    Some("user") => "あなた",
-                    Some("assistant") => "Pi",
-                    Some("tool_result") => "ツールの結果",
-                    _ if stream => "Pi · 応答中",
-                    _ => "作業",
-                };
+                if !stream && kind.is_none() {
+                    return frame().into_any_element();
+                }
                 let id = row.map_or_else(|| "stream".to_owned(), |(id, _)| format!("entry:{id}"));
                 let text = if stream {
                     data.get("stream", "text").as_str()
@@ -604,13 +1312,15 @@ impl Desktop {
                 }
                 .unwrap_or("");
                 let images = state::images::history_count(v);
+                let fetch = data.get("view", "entryImages") == true;
 
                 let open_run = |call: &str| -> Option<Button> {
                     let run = data.original_run(call)?.to_owned();
                     let ins = inspector.clone();
                     Some(
                         Button::new(SharedString::from(format!("original:{id}:{call}")))
-                            .small()
+                            .link()
+                            .lead("agents")
                             .label("サブエージェントの実行を開く")
                             .on_click(move |_, _, cx| {
                                 ins.update(cx, |s, cx| {
@@ -624,7 +1334,7 @@ impl Desktop {
                 };
                 if v["kind"] == "tool_result" {
                     let cid = v["toolCallId"].as_str().unwrap_or("");
-                    let pairs = &conversation.read(cx).layout.pairs;
+                    let pairs = &layout.pairs;
                     let call = pairs
                         .by_result
                         .get(&index)
@@ -633,11 +1343,8 @@ impl Desktop {
                         .and_then(|c| c["name"].as_str())
                         .or(v["toolName"].as_str())
                         .unwrap_or("ツール");
-                    let subject = tool_subject(
-                        name,
-                        call.map_or(&Value::Null, |c| &c["args"]),
-                        &v["details"],
-                    );
+                    let args = call.map_or(&Value::Null, |c| &c["args"]);
+                    let (subject, stats) = tool_subject(name, args, &v["details"]);
                     let unique = pairs.unique(cid) && call.is_some();
                     let duration = unique
                         .then(|| data.get("tool", cid)["durationMs"].as_u64())
@@ -646,40 +1353,39 @@ impl Desktop {
                         .change_turn(entries, index)
                         .map(|turn| (inspector.clone(), media.page.clone(), turn));
                     let run = unique.then(|| open_run(cid)).flatten();
-                    return div()
-                        .child(tool_result(
-                            &conversation,
-                            &p,
-                            id,
-                            ToolLine {
-                                name,
-                                truncated: v["truncated"] == true,
-                                text,
-                                state: if v["isError"] == true {
-                                    "失敗"
-                                } else {
-                                    "完了"
-                                },
-                                subject,
-                                duration,
-                            },
-                            review,
-                            w,
-                            cx,
-                        ))
-                        .children(run)
+                    let line = ToolLine {
+                        name,
+                        text,
+                        state: if v["isError"] == true {
+                            ToolState::Fail
+                        } else {
+                            ToolState::Done
+                        },
+                        subject,
+                        target: tool_target(name, args),
+                        stats,
+                        patch: tool_patch(name, &v["details"]).filter(|_| stats.is_some()),
+                        duration,
+                        truncated: v["truncated"] == true,
+                        rail,
+                    };
+                    return frame()
+                        .child(tool_row(&conversation, &p, id, line, review, w, cx))
+                        .children(run.map(|b| div().ml(px(23.)).mt(px(2.)).flex().child(b)))
                         .when(images > 0, |b| {
-                            b.child(media.history(
+                            b.child(div().ml(px(23.)).mt(px(4.)).child(media.history(
                                 &row.unwrap().0,
                                 v,
-                                data.get("view", "entryImages") == true,
+                                fetch,
+                                chat_media::TILE_MESSAGE,
                                 w,
                                 cx,
-                            ))
+                            )))
                         })
                         .into_any_element();
                 }
-                let show_work = !conversation.read(cx).layout.folded_answers.contains(&index);
+                let user = v["kind"] == "user";
+                let show_work = !layout.folded_answers.contains(&index);
                 let thinking = if !show_work {
                     &Value::Null
                 } else if stream {
@@ -687,6 +1393,8 @@ impl Desktop {
                 } else {
                     &v["thinking"]
                 };
+                // この先は会話の状態を書き換える（文の組み立て）ので、読んだものを先に取り出す。
+                let stream_generation = c.stream_generation;
                 let thought = thinking.as_str().filter(|s| !s.is_empty()).map(|t| {
                     let active =
                         stream && text.is_empty() && data.get("stream", "thinkingUntil").is_null();
@@ -699,188 +1407,313 @@ impl Desktop {
                         data.get("thinkingMs", &row.unwrap().0).as_u64()
                     };
                     let tid = if stream {
-                        format!("stream:{}", conversation.read(cx).stream_generation)
+                        format!("stream:{stream_generation}")
                     } else {
                         id.clone()
                     };
-                    let open = conversation
-                        .read(cx)
-                        .thought
-                        .get(&tid)
-                        .copied()
-                        .unwrap_or(active);
-                    let c = conversation.clone();
-                    div()
-                        .child(
-                            Button::new(SharedString::from(format!("thought:{id}")))
-                                .ghost()
-                                .small()
-                                .label(format!(
-                                    "{} {}",
-                                    if open { "▾" } else { "▸" },
-                                    thought_label(active, ms)
-                                ))
-                                .on_click(move |_, _, cx| {
-                                    c.update(cx, |s, cx| {
-                                        s.manual = true;
-                                        s.thought.insert(tid.clone(), !open);
-                                        cx.notify()
-                                    })
-                                }),
-                        )
-                        .when(open, |d| d.child(p.caption(t.to_owned())))
+                    (
+                        t,
+                        thought_label(active, ms),
+                        c.thought.get(&tid).copied().unwrap_or(active),
+                        tid,
+                    )
                 });
-                let summary = conversation.read(cx).layout.summaries.get(&index).map(|s| {
-                    let uid = entries[index].0.clone();
-                    let open = conversation.read(cx).turns.contains(&uid);
-                    let c = conversation.clone();
-                    Button::new(SharedString::from(format!("turn:{id}")))
-                        .ghost()
-                        .small()
-                        .label(format!("{} {s}", if open { "▾" } else { "▸" }))
-                        .on_click(move |_, _, cx| {
-                            c.update(cx, |s, cx| {
-                                s.manual = true;
-                                s.layout_version = None;
-                                if !s.turns.remove(&uid) {
-                                    s.turns.insert(uid.clone());
-                                }
-                                cx.notify()
-                            })
+                let summary = layout
+                    .summaries
+                    .get(&index)
+                    .map(|s| (s.clone(), c.turns.contains(&entries[index].0)));
+                let waiting: Vec<_> = if stream {
+                    vec![]
+                } else {
+                    layout
+                        .waiting_calls(v, data, index)
+                        .map(|call| {
+                            let name = call["name"].as_str().unwrap_or("ツール");
+                            (
+                                name.to_owned(),
+                                tool_subject(name, &call["args"], &Value::Null).0,
+                                call["id"]
+                                    .as_str()
+                                    .filter(|id| layout.pairs.unique(id))
+                                    .and_then(open_run),
+                            )
                         })
+                        .collect()
+                };
+                let failed = failed_answer(v);
+                let review = (failed && !stream)
+                    .then(|| layout.begins.get(index).copied())
+                    .flatten()
+                    .filter(|begin| layout.changed(entries, *begin))
+                    .map(|begin| state::review::Turn::at(entries, begin));
+
+                let doc = (!text.is_empty()).then(|| {
+                    conversation.update(cx, |c, cx| {
+                        let answer = if stream { &stream_answer } else { &id };
+                        c.documents
+                            .view(id.clone(), text, stream, Some((&media, answer)), w, cx)
+                    })
                 });
-                let user = role == "あなた";
-                let copy = text.to_owned();
-                let message = div()
-                    .relative()
+                let copy_button = |id: &str| {
+                    let copy = text.to_owned();
+                    Button::icon(SharedString::from(format!("copy-message:{id}")), "copy")
+                        .small()
+                        .tab_stop(false)
+                        .tooltip("コピー")
+                        .invisible()
+                        .group_hover("message", |s| s.visible())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                        })
+                };
+                let toggle_turn = |uid: String| {
+                    let c = conversation.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        c.update(cx, |s, cx| {
+                            s.manual = true;
+                            s.layout_version = None;
+                            if !s.turns.remove(&uid) {
+                                s.turns.insert(uid.clone());
+                            }
+                            cx.notify()
+                        })
+                    }
+                };
+                let message = if user {
+                    // 自分の発言: 右に寄せた札（左上・右上・左下は 12px、右下だけ 3px）。
+                    let bubble = div()
+                        .min_w_0()
+                        .max_w(relative(0.76))
+                        .bg(p.raised)
+                        .border_1()
+                        .border_color(p.line)
+                        .rounded(px(theme::R_COMPOSER))
+                        .rounded_br(px(3.))
+                        .text_color(p.ink)
+                        .prose()
+                        .f(14., 23.)
+                        .map(|d| {
+                            if images > 0 {
+                                d.p(px(7.))
+                            } else {
+                                d.px(px(12.)).py(px(7.))
+                            }
+                        })
+                        .when(images > 0, |d| {
+                            d.child(media.history(
+                                &row.unwrap().0,
+                                v,
+                                fetch,
+                                chat_media::TILE_MESSAGE,
+                                w,
+                                cx,
+                            ))
+                        })
+                        .children(
+                            doc.map(|doc| {
+                                div().when(images > 0, |d| d.pt(px(6.)).px(px(5.))).child(doc)
+                            }),
+                        );
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_end()
+                                .justify_end()
+                                .gap(px(6.))
+                                .when(!text.is_empty(), |d| d.child(copy_button(&id)))
+                                .child(bubble),
+                        )
+                        .children(summary.map(|(label, open)| {
+                            div().mt(px(14.)).flex().child(
+                                fold_button(&p, format!("turn:{id}"), label, open)
+                                    .on_click(toggle_turn(entries[index].0.clone())),
+                            )
+                        }))
+                } else {
+                    let has_thought = thought.is_some();
+                    let meta = (!stream).then(|| meta_line(v, now)).flatten();
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(thought.map(|(thinking, label, open, tid)| {
+                            let c = conversation.clone();
+                            let key = tid.clone();
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .child(
+                                    fold_button(&p, format!("thought:{id}"), label, open)
+                                        .lead("bulb")
+                                        .on_click(move |_, _, cx| {
+                                            c.update(cx, |s, cx| {
+                                                s.manual = true;
+                                                s.thought.insert(key.clone(), !open);
+                                                cx.notify()
+                                            })
+                                        }),
+                                )
+                                .when(open, |d| {
+                                    d.child(
+                                        div()
+                                            .mt(px(2.))
+                                            .mb(px(4.))
+                                            .pl(px(12.))
+                                            .border_l_2()
+                                            .border_color(p.line)
+                                            .f12()
+                                            .text_color(p.ink3)
+                                            .child(chat_text::plain(
+                                                &format!("thinking:{tid}"),
+                                                thinking.to_owned().into(),
+                                                w,
+                                                cx,
+                                            )),
+                                    )
+                                })
+                        }))
+                        .children(doc.map(|doc| {
+                            div()
+                                .when(has_thought, |d| d.mt(px(4.)))
+                                .map(|d| {
+                                    if v["kind"] == "assistant" || stream {
+                                        d.prose().text_color(p.ink)
+                                    } else {
+                                        // Pi の回答ではない記録（圧縮の要約など）は控えめに出す。
+                                        d.f12().text_color(p.ink3)
+                                    }
+                                })
+                                .child(doc)
+                        }))
+                        .children(waiting.into_iter().map(|(name, subject, run)| {
+                            div()
+                                .mt(px(6.))
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .child(
+                                    div()
+                                        .h(px(30.))
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(9.))
+                                        .mono()
+                                        .f(12., 18.)
+                                        .child(tool_mark(&p, ToolState::Idle))
+                                        .child(div().flex_none().w5().text_color(p.ink).child(name))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(p.ink2)
+                                                .child(subject),
+                                        ),
+                                )
+                                .children(run.map(|b| div().ml(px(23.)).child(b)))
+                        }))
+                        .when(v["stopReason"] == "aborted", |d| {
+                            d.child(
+                                slip(&p, None)
+                                    .mt(px(10.))
+                                    .child(icon("stop", 13., p.ink3))
+                                    .child(
+                                        "中断しました。変更は差分で、送信待ちは履歴で確認してください。",
+                                    ),
+                            )
+                        })
+                        .when(failed, |d| {
+                            // 失敗の知らせ（mock の Failed）。変更があれば、そのターンの差分を開ける。
+                            let ins = inspector.clone();
+                            let page = media.page.clone();
+                            d.child(
+                                div()
+                                    .mt(px(14.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .py(px(11.))
+                                    .pl(px(13.))
+                                    .pr(px(11.))
+                                    .rounded(px(theme::R_CARD))
+                                    .bg(p.fail_soft)
+                                    .border_1()
+                                    .border_color(p.fail_line)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .text_color(p.fail_ink)
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(10.))
+                                                    .f13()
+                                                    .w6()
+                                                    .child(p.pixel(State::Fail))
+                                                    .child("このターンは失敗で終わりました"),
+                                            )
+                                            .children(v["errorMessage"].as_str().map(|e| {
+                                                div().pl(px(24.)).f12().child(chat_text::plain(
+                                                    &format!("error:{id}"),
+                                                    e.to_owned().into(),
+                                                    w,
+                                                    cx,
+                                                ))
+                                            })),
+                                    )
+                                    .children(review.map(|turn| {
+                                        Button::new(SharedString::from(format!("failed:{id}")))
+                                            .small()
+                                            .label("変更を見る")
+                                            .on_click(move |_, _, cx| {
+                                                ins.update(cx, |s, cx| {
+                                                    s.load(
+                                                        page.clone(),
+                                                        Some(turn.clone()),
+                                                        false,
+                                                        cx,
+                                                    )
+                                                })
+                                            })
+                                    })),
+                            )
+                        })
+                        .when(images > 0, |d| {
+                            d.child(div().mt(px(8.)).child(media.history(
+                                &row.unwrap().0,
+                                v,
+                                fetch,
+                                chat_media::TILE_ANSWER,
+                                w,
+                                cx,
+                            )))
+                        })
+                        .children(meta.map(|meta| {
+                            div()
+                                .mt(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .mono()
+                                .f(11., 16.)
+                                .text_color(p.ink3)
+                                .child(meta)
+                                .when(!text.is_empty(), |d| d.child(copy_button(&id)))
+                        }))
+                };
+                let message = frame()
                     .group("message")
                     .debug_selector(|| format!("message-{id}"))
-                    .w_full()
                     .when(stream, |d| d.track_focus(&stream_reader))
-                    .px_4()
-                    .py_2()
-                    .flex()
-                    .flex_col()
-                    .when(user, |v| v.items_end())
-                    .children(thought)
-                    .when(!text.is_empty() || images > 0, |d| {
-                        d.child(p.caption(role).mb_1().font_weight(FontWeight::SEMIBOLD))
-                    })
-                    .child(
-                        div()
-                            // 読む文は 14px／行 24px、字詰めなし。自分の発言は持ち上げた面に載せる。
-                            .prose()
-                            .when(user, |v| {
-                                v.max_w(relative(0.76))
-                                    .rounded(px(theme::R_COMPOSER))
-                                    .bg(p.raised)
-                                    .border_1()
-                                    .border_color(p.line)
-                                    .px(px(12.))
-                                    .py(px(7.))
-                            })
-                            .child(conversation.update(cx, |c, cx| {
-                                let answer = if stream { &stream_answer } else { &id };
-                                c.documents.view(
-                                    id.clone(),
-                                    text,
-                                    stream,
-                                    Some((&media, answer)),
-                                    w,
-                                    cx,
-                                )
-                            })),
-                    )
-                    .when(!text.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .right_1()
-                                .top_0()
-                                .invisible()
-                                .group_hover("message", |s| s.visible())
-                                .bg(p.panel)
-                                .child(
-                                    Button::new(SharedString::from(format!("copy-message:{id}")))
-                                        .ghost()
-                                        .small()
-                                        .label("コピー")
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                copy.clone(),
-                                            ))
-                                        }),
-                                ),
-                        )
-                    })
-                    .children(summary.map(|button| div().w_full().child(button)))
-                    .children(
-                        v["toolCalls"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .enumerate()
-                            .filter(|(j, c)| {
-                                let id = c["id"].as_str().unwrap_or("");
-                                let pairs = &conversation.read(cx).layout.pairs;
-                                show_work
-                                    && !pairs.by_call.contains_key(&(index, *j))
-                                    && !(pairs
-                                        .pending
-                                        .get(id)
-                                        .is_some_and(|pos| (pos.entry, pos.slot) == (index, *j))
-                                        && data.get("tool", id)["status"] == "running")
-                            })
-                            .map(|(_, c)| {
-                                div()
-                                    .child(p.caption(format!(
-                                        "{} {}",
-                                        c["name"].as_str().unwrap_or("ツール"),
-                                        tool_subject(
-                                            c["name"].as_str().unwrap_or(""),
-                                            &c["args"],
-                                            &Value::Null
-                                        )
-                                    )))
-                                    .children(
-                                        c["id"]
-                                            .as_str()
-                                            .filter(|id| {
-                                                conversation.read(cx).layout.pairs.unique(id)
-                                            })
-                                            .and_then(open_run),
-                                    )
-                            }),
-                    )
-                    .when(v["stopReason"] == "aborted", |d| {
-                        d.child(p.caption(
-                            "中断しました。変更は差分で、送信待ちは履歴で確認してください。",
-                        ))
-                    })
-                    .children(v["errorMessage"].as_str().map(|e| p.caption(e.to_owned())))
-                    .when(v["kind"] == "assistant", |d| {
-                        let mut meta = Vec::new();
-                        if let Some(m) = v["model"]["id"].as_str() {
-                            meta.push(m.to_owned())
-                        }
-                        if v["usage"].is_object() {
-                            let tokens = ["input", "output", "cacheRead", "cacheWrite"]
-                                .iter()
-                                .filter_map(|k| v["usage"][k].as_f64())
-                                .sum::<f64>();
-                            meta.push(format!("{tokens:.0} トークン"))
-                        }
-                        d.when(!meta.is_empty(), |d| d.child(p.caption(meta.join(" · "))))
-                    })
-                    .when(images > 0, |v| {
-                        v.child(media.history(
-                            &row.unwrap().0,
-                            &row.unwrap().1,
-                            data.get("view", "entryImages") == true,
-                            w,
-                            cx,
-                        ))
-                    });
+                    .child(message);
                 let raw = text.to_owned();
                 let pg = media.page.clone();
                 let app = cx.weak_entity();
@@ -955,19 +1788,27 @@ impl Desktop {
             .min_h_0()
             .track_focus(&reader)
             .on_children_prepainted(move |_, _, cx| {
-                measured.update(cx, |c, _| c.follow.measured(&after))
+                measured.update(cx, |c, cx| {
+                    c.follow.measured(&after);
+                    if c.measure_lead(&after) {
+                        cx.notify()
+                    }
+                })
             })
             .child(list)
             .vertical_scrollbar(scroll)
             .when(!at_end, |d| {
                 d.child(
-                    div().absolute().bottom_2().right_4().child(
-                        Button::new("latest").small().label("最新へ ↓").on_click(
-                            move |_, w, cx| {
+                    div().absolute().bottom(px(10.)).right(px(24.)).child(
+                        Button::new("latest")
+                            .small()
+                            .lead("arrowDown")
+                            .label("最新へ")
+                            .shadow(p.shadow_card())
+                            .on_click(move |_, w, cx| {
                                 resume.update(cx, |c, _| c.follow.pin(&latest));
                                 w.refresh()
-                            },
-                        ),
+                            }),
                     ),
                 )
             })
@@ -1065,24 +1906,55 @@ mod tests {
         let rows = |parent, child| {
             super::Rows::snapshot(Snapshot{revision:1,items:[("p",parent,None),("c",child,Some("p"))].into_iter().map(|(id,text,owner)|Item{collection:"tool".into(),id:id.into(),position:0,json:json!({"status":"running","parentToolCallId":owner,"partial":{"content":[{"text":text}]}}).to_string()}).collect()})
         };
-        let expanded = ["live:p".into()].into();
-        let key = |p, c| super::parent_tools(&rows(p, c), &expanded);
+        // 実行中の行は初めから開いている。閉じた行の出力が変わっても、追従のきっかけにしない。
+        let key = |p, c| super::parent_tools(&rows(p, c), &Default::default());
         assert_ne!(key("a", "a"), key("b", "a"));
         assert_eq!(key("a", "a"), key("a", "b"));
+        let closed = ["live:p".into()].into();
         assert_eq!(
-            super::parent_tools(&rows("a", "x"), &Default::default()),
-            super::parent_tools(&rows("b", "x"), &Default::default())
+            super::parent_tools(&rows("a", "x"), &closed),
+            super::parent_tools(&rows("b", "x"), &closed)
         );
     }
     #[test]
     fn truncated_preview_labels_both_count_and_copy() {
         assert_eq!(
-            super::output_labels("a\nb", true),
-            ("表示分 2行・一部省略".into(), "表示分をコピー")
+            super::output_labels(2, 2, false, true),
+            ("2 行・一部省略".into(), "表示分をコピー")
         );
         assert_eq!(
-            super::output_labels("a\nb", false),
-            ("2行".into(), "出力をコピー")
+            super::output_labels(2, 2, false, false),
+            ("2 行".into(), "出力をコピー")
+        );
+        assert_eq!(
+            super::output_labels(42, 12, true, false).0,
+            "全 42 行のうち末尾 12 行"
+        );
+        assert_eq!(
+            super::output_labels(42, 12, false, false).0,
+            "全 42 行のうち 12 行"
+        );
+    }
+    #[test]
+    fn long_output_shows_its_head_or_tail_on_line_boundaries() {
+        let text = "一\n二\n三\n四\n";
+        assert_eq!(super::clip(text, 4, false), ("一\n二\n三\n四", 4));
+        assert_eq!(super::clip(text, 2, false), ("一\n二", 4));
+        assert_eq!(super::clip(text, 2, true), ("三\n四", 4));
+        assert_eq!(super::clip("", 2, true), ("", 0));
+        assert_eq!(
+            super::exit_code("x\nCommand exited with code 127\n"),
+            Some("127")
+        );
+        assert_eq!(super::exit_code("exited with code ?"), None);
+    }
+    #[test]
+    fn summary_counts_only_successful_file_results() {
+        use serde_json::json;
+        let entries = [json!({"kind":"user"}),json!({"kind":"assistant","toolCalls":[{"name":"edit","id":"fail","args":{"path":"old"}},{"name":"write","id":"success","args":{"file_path":"new"}},{"name":"edit","id":"pending","args":{"path":"other"}}]}),json!({"kind":"tool_result","toolCallId":"fail","isError":true}),json!({"kind":"tool_result","toolCallId":"success","isError":false})].into_iter().enumerate().map(|(i,v)|(i.to_string(),v)).collect::<Vec<_>>();
+        assert!(
+            super::LayoutRows::new(&entries, false, &Default::default()).summaries[&0]
+                .ends_with("1 ファイル編集")
         );
     }
     #[test]
@@ -1097,9 +1969,10 @@ mod tests {
             ("r".into(), json!({"kind":"tool_result","toolCallId":"t"})),
             (
                 "end".into(),
-                json!({"kind":"assistant","stopReason":"aborted"}),
+                json!({"kind":"assistant","stopReason":"aborted","errorMessage":"This operation was aborted"}),
             ),
         ];
+        assert!(!super::failed_answer(&entries[3].1));
         let mut opened = std::collections::HashSet::new();
         let folded = super::LayoutRows::new(&entries, false, &opened);
         assert_eq!(folded.indices, [0, 1, 3]);
@@ -1153,37 +2026,161 @@ mod tests {
     #[test]
     fn tool_subjects_and_turn_caption() {
         use serde_json::json;
-        for (name, args, details, expected) in [
-            ("read", json!({"path":"a.rs"}), json!({}), "a.rs"),
-            ("read", json!({"file_path":"日本語"}), json!({}), "日本語"),
-            ("bash", json!({"command":"pwd\nls"}), json!({}), "pwd"),
-            ("bash", json!({"path":"x"}), json!({}), ""),
+        for (name, args, details, expected, stats) in [
+            ("read", json!({"path":"a.rs"}), json!({}), "a.rs", None),
+            (
+                "read",
+                json!({"file_path":"日本語"}),
+                json!({}),
+                "日本語",
+                None,
+            ),
+            ("bash", json!({"command":"pwd\nls"}), json!({}), "pwd", None),
+            ("bash", json!({"path":"x"}), json!({}), "", None),
             (
                 "edit",
                 json!({"path":"a"}),
                 json!({"patch":"@@ -1 +1,2 @@\n-a\n+b\n+c"}),
-                "a +2 −1",
+                "a",
+                Some((2, 1)),
             ),
-            ("edit", json!({"path":"a"}), json!({"patch":"unknown"}), "a"),
-            ("write", json!({"path":"new"}), json!({}), "new"),
-            ("read", json!(null), json!(null), ""),
+            (
+                "edit",
+                json!({"path":"a"}),
+                json!({"patch":"unknown"}),
+                "a",
+                None,
+            ),
+            ("write", json!({"path":"new"}), json!({}), "new", None),
+            ("read", json!(null), json!(null), "", None),
             (
                 "unknown",
                 json!({"password":"secret","path":"secret"}),
                 json!({}),
                 "",
+                None,
             ),
-            ("write", json!({"path":42}), json!({}), ""),
+            ("write", json!({"path":42}), json!({}), "", None),
         ] {
-            assert_eq!(super::tool_subject(name, &args, &details), expected);
+            assert_eq!(
+                super::tool_subject(name, &args, &details),
+                (expected.to_owned(), stats)
+            );
         }
         assert_eq!(
-            super::work_summary(Some(2000), Some(20000), 4),
+            super::work_summary(Some(2000), Some(20000), 4, 0, false),
             "18秒 作業 · ツール 4 回"
         );
-        assert_eq!(super::thought_label(true, None), "Thinking…");
-        assert_eq!(super::thought_label(false, Some(500)), "Thought");
-        assert_eq!(super::thought_label(false, Some(1600)), "Thought for 2s");
+        assert_eq!(
+            super::work_summary(Some(0), Some(128_000), 4, 1, false),
+            "2分08秒 作業 · ツール 4 回 · 1 ファイル編集"
+        );
+        assert_eq!(
+            super::work_summary(Some(0), Some(52_000), 7, 0, true),
+            "52秒 作業 · ツール 7 回 · 読み取りのみ"
+        );
+        assert_eq!(super::thought_label(true, None), "考えています…");
+        assert_eq!(super::thought_label(false, Some(500)), "考えた");
+        assert_eq!(super::thought_label(false, Some(4400)), "4秒 考えた");
+        assert_eq!(
+            [12_000, 128_000].map(super::clock),
+            ["12s".to_owned(), "2m08s".into()]
+        );
+        assert_eq!(
+            [64_000, 3_723_000].map(super::elapsed),
+            ["1:04".to_owned(), "1:02:03".into()]
+        );
+    }
+    #[test]
+    fn meta_line_has_tokens_without_cost_and_a_time_only_for_old_answers() {
+        use serde_json::json;
+        let hour = 3_600_000;
+        let answer = json!({"kind":"assistant","stopReason":"stop","timestamp":10 * hour,
+            "model":{"id":"claude-opus-5-5"},
+            "usage":{"input":200,"cacheRead":6000,"output":210,"cost":0.04}});
+        assert_eq!(
+            super::meta_line(&answer, 10 * hour + 60_000).as_deref(),
+            Some("claude-opus-5-5 · 6.2k in · 210 out")
+        );
+        assert_eq!(
+            super::meta_line(&answer, 13 * hour).as_deref(),
+            Some("3時間前 · claude-opus-5-5 · 6.2k in · 210 out")
+        );
+        assert!(
+            super::meta_line(&answer, 40 * hour)
+                .unwrap()
+                .starts_with("昨日 · ")
+        );
+        // 作業の途中の回答（ツールを呼んだだけ）には出さない。
+        let mut working = answer.clone();
+        working["stopReason"] = json!("toolUse");
+        assert_eq!(super::meta_line(&working, 0), None);
+        assert_eq!(
+            [210., 6200., 12_000., 18_400., 31_000., 128_000., 1_200_000.].map(super::token_count),
+            ["210", "6.2k", "12k", "18.4k", "31k", "128k", "1.2M"].map(str::to_owned)
+        );
+    }
+    #[test]
+    fn elapsed_time_starts_at_the_prompt_of_the_running_turn_or_is_unknown() {
+        use serde_json::json;
+        let rows = |since: Option<u64>, entries: serde_json::Value| {
+            let mut items = vec![("view", "agentActive".to_owned(), json!(true))];
+            if let Some(since) = since {
+                items.push(("view", "runningSince".into(), json!(since)));
+            }
+            for (i, v) in entries.as_array().unwrap().iter().enumerate() {
+                items.push(("entry", i.to_string(), v.clone()));
+            }
+            super::Rows::snapshot(pimate_core::Snapshot {
+                revision: 1,
+                items: items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (c, id, v))| pimate_core::Item {
+                        collection: c.into(),
+                        id,
+                        position: i as u64,
+                        json: v.to_string(),
+                    })
+                    .collect(),
+            })
+        };
+        let done = json!({"kind":"assistant","stopReason":"stop","timestamp":50});
+        let ask = json!({"kind":"user","timestamp":100});
+        let work = json!({"kind":"assistant","stopReason":"toolUse","timestamp":110});
+        let steer = json!({"kind":"user","timestamp":300});
+        // 途中から見始めた（runningSince は見始めた時刻）: 1件の発言ならその時刻を使う。複数件なら /tree と割り込みを区別できない。
+        let seen_late = rows(Some(900), json!([done, ask, work, steer, work]));
+        assert_eq!(super::running_since(&seen_late), None);
+        assert_eq!(
+            super::running_since(&rows(Some(900), json!([done, ask, work]))),
+            Some(100)
+        );
+        // agent_start を見ていた: 早い方（開始そのもの）。
+        let seen_start = rows(Some(98), json!([done, ask, work]));
+        assert_eq!(super::running_since(&seen_start), Some(98));
+        assert_eq!(super::running_since(&rows(None, json!([ask]))), Some(100));
+        // 自分の発言から始まっていない・終わり方が分からない・時刻がないターンは出さない。
+        assert_eq!(
+            super::running_since(&rows(Some(900), json!([done, work]))),
+            None
+        );
+        let old_rc = json!({"kind":"assistant","timestamp":110});
+        assert_eq!(
+            super::running_since(&rows(Some(900), json!([ask, old_rc, steer]))),
+            None
+        );
+        assert_eq!(
+            super::running_since(&rows(Some(900), json!([{"kind":"user"}]))),
+            None
+        );
+        assert_eq!(super::running_since(&rows(Some(900), json!([]))), None);
+        // 実行中でなければ出さない。
+        let idle = super::Rows::snapshot(pimate_core::Snapshot {
+            revision: 1,
+            items: vec![],
+        });
+        assert_eq!(super::running_since(&idle), None);
     }
     #[gpui::test]
     fn stream_image_identity_survives_interruptions_but_not_the_next_answer(
@@ -1255,7 +2252,7 @@ mod tests {
                     div()
                         .id(("row", i))
                         .debug_selector(|| format!("tool-{i}"))
-                        .child(super::tool_result(
+                        .child(super::tool_row(
                             &c,
                             &super::Colors::new(false),
                             i.to_string(),
@@ -1263,9 +2260,13 @@ mod tests {
                                 name: "read",
                                 truncated: false,
                                 text: "complete output",
-                                state: "完了",
+                                state: super::ToolState::Done,
                                 subject: String::new(),
+                                target: "",
+                                stats: None,
+                                patch: None,
                                 duration: None,
+                                rail: (false, false),
                             },
                             None,
                             w,

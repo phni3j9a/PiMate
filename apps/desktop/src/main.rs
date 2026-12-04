@@ -402,7 +402,7 @@ impl Desktop {
             InputState::new(w, cx)
                 .multi_line(true)
                 .default_value(value)
-                .placeholder("メッセージ")
+                .placeholder("Pi に指示…　/ でコマンド　@ でファイル")
         });
         let shown = key.clone();
         let sub = cx.subscribe(&input, move |this, state, event, cx| {

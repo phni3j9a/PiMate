@@ -1,7 +1,7 @@
 use super::*;
 use pimate_core::path_complete::{match_folders, split_folder_path};
 use pimate_protocol::ModelRef;
-use settings::{group, line};
+use settings::{line, setting_row};
 use state::{MachineQuery, SpawnStatus};
 
 pub(super) struct SpawnDraft {
@@ -39,7 +39,7 @@ fn first_message(w: &mut Window, cx: &mut Context<InputState>) -> InputState {
     // Unlike multiline plain text, AutoGrow leaves Tab / Shift+Tab to the form.
     InputState::new(w, cx)
         .auto_grow(2, 2)
-        .placeholder("Pi への依頼")
+        .placeholder("最初のメッセージ（任意）　起動したらすぐに送ります")
 }
 fn spawn_error(error: Error, submitted: &mut bool) -> &'static str {
     if matches!(
@@ -83,32 +83,91 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        if n.read(cx).spawn.is_none()
-            && !self.palette_open
-            && !self.modal_focus.contains_focused(w, cx)
-        {
-            self.modal_focus.focus(w);
+        let initial_focus = n.read(cx).focus_new_pi;
+        if initial_focus {
+            n.update(cx, |s, _| s.focus_new_pi = false);
         }
         let mut machines = line();
         for h in &self.hosts {
+            let rows = self.machines.get(&h.id).map(|m| &m.rows);
+            let state = connection(h, rows);
+            let selected = id == h.id;
+            let platform = rows.and_then(|r| r.get("host", "info")["platform"].as_str());
             machines = machines.child(
-                self.nav_button(
-                    n,
-                    SharedString::from(format!("spawn-host-{}", h.id)),
-                    self.host_label(h),
-                    Route::New(h.id.clone()),
-                    cx,
-                )
-                .selected(id == h.id)
-                .disabled(n.read(cx).spawn.as_ref().is_some_and(|f| f.submitted)),
+                Button::new(SharedString::from(format!("spawn-host-{}", h.id)))
+                    .on_click({
+                        let n = n.clone();
+                        let id = h.id.clone();
+                        cx.listener(move |app, _, _, cx| {
+                            app.navigate(&n, Route::New(id.clone()), cx);
+                        })
+                    })
+                    .bare()
+                    .min_w(px(144.))
+                    .flex_1()
+                    .h(px(52.))
+                    .p(px(10.))
+                    .gap(px(10.))
+                    .rounded(px(theme::R_ROW))
+                    .border_1()
+                    .border_color(if selected { p.accent } else { p.line })
+                    .child(
+                        div()
+                            .size(px(30.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(theme::R_CONTROL))
+                            .bg(if selected { p.accent_soft } else { p.raised })
+                            .child(icon(
+                                if platform == Some("linux") {
+                                    "server"
+                                } else {
+                                    "laptop"
+                                },
+                                16.,
+                                p.ink2,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().w5().child(self.host_label(h)))
+                            .child(p.caption(
+                                if state == "接続中"
+                                    && rows.is_some_and(|r| r.get("host", "listKnown") == true)
+                                {
+                                    format!(
+                                        "{} · Pi {} 件",
+                                        match platform {
+                                            Some("darwin") => "macOS",
+                                            Some("linux") => "Linux",
+                                            Some(s) => s,
+                                            None => state,
+                                        },
+                                        rows.map_or(0, |r| r.group("instance").len())
+                                    )
+                                } else {
+                                    state.into()
+                                },
+                            )),
+                    )
+                    .when(selected, |b| b.child(icon("check", 15., p.accent_ink)))
+                    .disabled(n.read(cx).spawn.as_ref().is_some_and(|f| f.submitted)),
             );
         }
         let mut v = div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(group("マシン", p).child(machines));
+            .gap(px(22.))
+            .child(block("マシン", p).child(machines));
         if !n.read(cx).page.as_ref().is_some_and(|p| p.visible(self)) {
+            if initial_focus && !self.palette_open {
+                self.modal_focus.focus(w);
+            }
             return v.child("起動先に接続してからマシンを選んでください。");
         };
         if n.read(cx).spawn.is_none() {
@@ -130,7 +189,9 @@ impl Desktop {
                     .placeholder("/path/to/project")
                     .default_value(path)
             });
-            folder.focus_handle(cx).focus(w);
+            if initial_focus && !self.palette_open {
+                folder.focus_handle(cx).focus(w);
+            }
             let message = cx.new(|cx| {
                 first_message(w, cx).default_value(
                     draft
@@ -232,7 +293,6 @@ impl Desktop {
         let f = n.read(cx).spawn.as_ref().unwrap();
         let locked = f.submitted;
         let folder = f.folder.clone();
-        let msg = f.message.clone();
         let path = folder.read(cx).value().to_string();
         let split = (!locked
             && self.machines[id].rows.get("host", "info")["dirs"] == true
@@ -280,40 +340,37 @@ impl Desktop {
             });
         }
         let f = n.read(cx).spawn.as_ref().unwrap();
-        let mut folders = group("フォルダ", p)
-            .child(context::field(&folder, locked).debug_selector(|| "spawn-folder".into()));
-        let mut recent = line().track_focus(&f.choices);
-        for (i, path) in f
-            .folders
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v["path"].as_str())
-            .take(8)
-            .enumerate()
-        {
-            let path = path.to_string();
-            let edit = folder.clone();
-            recent = recent.child(
-                Button::new(("folder", i))
-                    .small()
-                    .label(path.clone())
-                    .disabled(locked)
-                    .on_click(move |_, w, cx| {
-                        edit.update(cx, |i, cx| i.set_value(path.clone(), w, cx))
-                    }),
-            );
-        }
+        let mut folders = block("フォルダ", p).child(
+            context::editor(div(), folder.clone(), locked)
+                .debug_selector(|| "spawn-folder".into())
+                .child(
+                    ui::Field::new(&folder)
+                        .lead("folder")
+                        .mono()
+                        .disabled(locked),
+                ),
+        );
+        let mut recent = p.group().p(px(4.)).track_focus(&f.choices);
+        let mut any = false;
         if let (Some((base, names)), Some((parent, prefix))) = (&f.dirs, split)
             && base == parent
         {
             for (i, name) in match_folders(names.clone(), prefix).into_iter().enumerate() {
+                if !any {
+                    recent = recent.child(p.caption(format!("{parent}　の中")).px(px(10.)));
+                    any = true;
+                }
                 let next = format!("{parent}{name}/");
                 let edit = folder.clone();
                 recent = recent.child(
                     Button::new(("dir", i))
-                        .small()
-                        .label(format!("{name}/"))
+                        .row()
+                        .h(px(34.))
+                        .px(px(10.))
+                        .gap(px(10.))
+                        .mono()
+                        .lead("folder")
+                        .label(format!("{parent}{name}/"))
                         .on_click(move |_, w, cx| {
                             edit.update(cx, |i, cx| {
                                 i.set_value(next.clone(), w, cx);
@@ -323,53 +380,74 @@ impl Desktop {
                 );
             }
         }
+        for (i, (path, running)) in f
+            .folders
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| {
+                Some((
+                    v["path"].as_str()?,
+                    v["running"].as_u64().filter(|n| *n > 0),
+                ))
+            })
+            .take(8)
+            .enumerate()
+        {
+            if i == 0 {
+                if any {
+                    recent = recent.child(p.separator());
+                }
+                recent = recent.child(p.caption("最近使ったフォルダ").px(px(10.)));
+                any = true;
+            }
+            let path = path.to_string();
+            let edit = folder.clone();
+            recent = recent.child(
+                Button::new(("folder", i))
+                    .row()
+                    .h(px(34.))
+                    .px(px(10.))
+                    .gap(px(10.))
+                    .mono()
+                    .lead("folder")
+                    .label(tilde(&path))
+                    .when_some(running, |b, n| {
+                        b.child(p.caption(format!("Pi {n} 件実行中")))
+                    })
+                    .when(known_trust(&f.folders, &f.home, &path), |b| {
+                        b.child(p.caption("信頼済み"))
+                    })
+                    .disabled(locked)
+                    .on_click(move |_, w, cx| {
+                        edit.update(cx, |i, cx| i.set_value(path.clone(), w, cx))
+                    }),
+            );
+        }
         let trusted = f.trusted.as_ref() == Some(&path);
         let nav = n.clone();
         let shown = path.clone();
-        folders = folders
-            .child(recent)
-            .child(
-                Button::new("trust")
-                    .label(if trusted {
-                        "✓ このフォルダを信頼する"
-                    } else {
-                        "このフォルダを信頼する"
-                    })
-                    .selected(trusted)
-                    .disabled(locked || path.trim().is_empty())
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        nav.update(cx, |s, cx| {
-                            let f = s.spawn.as_mut().unwrap();
-                            if f.folder.read(cx).value().as_ref() == shown {
-                                f.trusted = (!trusted).then(|| shown.clone());
-                            }
-                        });
-                        cx.notify();
-                    })),
-            )
-            .child(p.caption("フォルダ内の設定と Extension を読み込みます。オンにすると PC の Pi にも記憶され、次回から確認されません。"));
-        let nav = n.clone();
-        let mut model = group("モデル", p).child(
-            Button::new("pick-model")
-                .justify_start()
-                .label(format!(
-                    "{}　{}",
-                    f.model
-                        .as_ref()
-                        .map(|m| format!("{} · {}", m.id, m.provider))
-                        .unwrap_or_else(|| default_label(&f.catalog)),
-                    if f.expanded { "▴" } else { "▾" }
-                ))
-                .disabled(locked)
+        if any {
+            folders = folders.child(recent);
+        }
+        let mut switches = p.group().child(
+            Button::new("trust")
+                .row()
+                .child(setting_row(p, "このフォルダを信頼する", "フォルダ内の設定と Extension を読み込みます。PC の Pi にも記憶され、次回から確認されません。").child(p.switch(trusted)))
+                .disabled(locked || path.trim().is_empty())
                 .on_click(cx.listener(move |_, _, _, cx| {
-                    nav.update(cx, |s, _| {
+                    nav.update(cx, |s, cx| {
                         let f = s.spawn.as_mut().unwrap();
-                        f.expanded = !f.expanded;
+                        if f.folder.read(cx).value().as_ref() == shown {
+                            f.trusted = (!trusted).then(|| shown.clone());
+                        }
                     });
                     cx.notify();
                 })),
         );
+        let mut model = div().flex().flex_col().gap(px(8.));
         if f.expanded {
+            model = block("モデル", p);
             let models = f.catalog["models"]
                 .as_array()
                 .map(Vec::as_slice)
@@ -395,7 +473,10 @@ impl Desktop {
                 }
             }
             let term = if models.len() > 6 {
-                choices = choices.child(context::field(&f.query, locked));
+                choices = choices.child(
+                    context::editor(div().w_full(), f.query.clone(), locked)
+                        .child(ui::Field::new(&f.query).lead("search").disabled(locked)),
+                );
                 f.query.read(cx).value().trim().to_lowercase()
             } else {
                 String::new()
@@ -494,17 +575,17 @@ impl Desktop {
         }
         let ask = f.ask;
         let nav = n.clone();
-        model = model.child(
+        switches = switches.child(p.separator()).child(
             Button::new("spawn-ask")
-                .small()
-                .ghost()
-                .justify_start()
-                .label(if ask {
-                    "✓ 質問ツール（pimate_ask）　オン"
-                } else {
-                    "質問ツール（pimate_ask）　オフ"
-                })
-                .selected(ask)
+                .row()
+                .child(
+                    setting_row(
+                        p,
+                        "質問ツール　pimate_ask",
+                        "Pi が選択肢つきの質問を出せるようにします。次回の既定にもなります。",
+                    )
+                    .child(p.switch(ask)),
+                )
                 .disabled(locked)
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.state.settings.ask_tool = !ask;
@@ -519,22 +600,17 @@ impl Desktop {
                     cx.notify();
                 })),
         );
-        v = v.child(folders).child(model);
+        v = v.child(folders).child(switches).child(model);
         if f.busy {
             v = v.child(p.caption("候補を取得中…"));
         }
-        v.child(
-            group("最初のメッセージ（任意）", p).child(
-                context::editor(div(), msg.clone(), locked)
-                    .debug_selector(|| "spawn-message".into())
-                    .child(Input::new(&msg).h(rems(3.5)).disabled(locked)),
-            ),
-        )
+        v
     }
     pub(super) fn spawn_footer(
         &self,
         n: &Navigation,
         p: &Colors,
+        w: &Window,
         cx: &Context<Self>,
     ) -> Option<Div> {
         let f = n.read(cx).spawn.as_ref()?;
@@ -544,9 +620,9 @@ impl Desktop {
             || f.folder.read(cx).value().trim().is_empty()
             || self.machines.get(&id)?.rows.get("host", "connection") != "connected";
         let nav = n.clone();
-        let submit = cx.listener(move |app, _, w, cx| {
+        let submit = std::rc::Rc::new(cx.listener(move |app, _: &(), w, cx| {
             let f = nav.read(cx).spawn.as_ref().unwrap();
-            if f.submitted || !page.visible(app) {
+            if disabled || f.submitted || !page.visible(app) {
                 return;
             }
             let path = f.folder.read(cx).value().to_string();
@@ -606,26 +682,112 @@ impl Desktop {
                     n.update(cx, |s, _| s.note = msg.into());
                 },
             );
-        });
-        Some(
-            line()
-                .flex_shrink_0()
-                .justify_between()
-                .px_4()
-                .py_2()
-                .border_t_1()
-                .border_color(p.line)
-                .child(p.caption("起動した Pi はマシン一覧に表示されます。"))
+        }));
+        let by_key = submit.clone();
+        let model = f
+            .model
+            .as_ref()
+            .map(|m| format!("{} · {}", m.id, m.provider))
+            .unwrap_or_else(|| default_label(&f.catalog));
+        let nav = n.clone();
+        let msg = &f.message;
+        let composer = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded(px(theme::R_COMPOSER))
+            .bg(p.panel)
+            .shadow(if msg.focus_handle(cx).is_focused(w) {
+                let mut edges = p.shadow_field_focus();
+                edges.push(theme::edge(1., p.accent));
+                edges
+            } else {
+                p.shadow_card()
+            })
+            .child(
+                context::editor(
+                    div()
+                        .px(px(10.))
+                        .pt(px(7.))
+                        .debug_selector(|| "spawn-message".into()),
+                    msg.clone(),
+                    f.submitted,
+                )
+                .capture_action(move |e: &Enter, w, cx| {
+                    if e.secondary {
+                        by_key(&(), w, cx);
+                        cx.stop_propagation();
+                    }
+                })
                 .child(
-                    Button::new("spawn")
-                        .primary()
-                        .debug_selector(|| "spawn".into())
-                        .label("起動")
-                        .disabled(disabled)
-                        .on_click(submit),
+                    Input::new(msg)
+                        .appearance(false)
+                        .h(rems(3.5))
+                        .disabled(f.submitted),
                 ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .pb(px(6.))
+                    .child(
+                        Button::new("pick-model")
+                            .row()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(6.))
+                            .h(px(28.))
+                            .gap(px(6.))
+                            .lead("chevDown")
+                            .label(model)
+                            .disabled(f.submitted)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                nav.update(cx, |s, _| {
+                                    let f = s.spawn.as_mut().unwrap();
+                                    f.expanded = !f.expanded;
+                                    if f.expanded {
+                                        s.scroll.scroll_to_bottom();
+                                    }
+                                });
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("spawn")
+                            .small()
+                            .primary()
+                            .debug_selector(|| "spawn".into())
+                            .label("起動")
+                            .disabled(disabled)
+                            .child(p.kbd([ui::MOD, "↩"]))
+                            .on_click(move |_, w, cx| submit(&(), w, cx)),
+                    ),
+            );
+        Some(
+            div()
+                .mx_auto()
+                .w_full()
+                .max_w(px(688.))
+                .px(px(24.))
+                .py(px(8.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(composer)
+                .child(div().f11().text_center().text_color(p.ink3).child("起動後は、PC のターミナルで pimate attach を実行すると、同じ Pi の画面につなげます。")),
         )
     }
+}
+fn block(title: &'static str, p: &Colors) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().label(p).child(title))
 }
 fn default_label(c: &Value) -> String {
     let saved = &c["default"];
@@ -724,11 +886,15 @@ mod tests {
                 }
             }
             assert!(w.update(|w, cx| target.focus_handle(cx).is_focused(w)));
-            assert!(
-                w.debug_bounds(selector)
-                    .unwrap()
-                    .is_contained_within(&scroll.bounds())
-            );
+            if selector == "spawn-message" {
+                assert!(w.debug_bounds(selector).unwrap().bottom() <= footer.top());
+            } else {
+                assert!(
+                    w.debug_bounds(selector)
+                        .unwrap()
+                        .is_contained_within(&scroll.bounds())
+                );
+            }
             assert_eq!(w.debug_bounds("spawn").unwrap(), footer);
         }
     }

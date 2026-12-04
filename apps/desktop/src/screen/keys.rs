@@ -160,7 +160,10 @@ pub(crate) fn intercept(w: &mut Window, cx: &mut Context<Desktop>) -> Subscripti
                 && d.navigation
                     .as_ref()
                     .is_some_and(|n| matches!(n.read(cx).route, Route::New(_)));
-        if key == "tab" && modal {
+        if key == "tab"
+            && modal
+            && !(top == Some(Overlay::Route) && d.side_focus.contains_focused(w, cx))
+        {
             d.consumed_keys.insert(key.into(), None);
             w.cycle_focus_within(&d.modal_focus, e.keystroke.modifiers.shift);
             if top == Some(Overlay::Route)
@@ -448,12 +451,12 @@ impl Desktop {
     pub(super) fn command(&mut self, c: Command, w: &mut Window, cx: &mut Context<Self>) {
         use Command::*;
         let top = self.front(w, cx);
-        if (top == Some(Overlay::Sheet)
-            || top == Some(Overlay::Route)
-                && self
-                    .navigation
-                    .as_ref()
-                    .is_some_and(|n| matches!(n.read(cx).route, Route::New(_))))
+        let new_page = top == Some(Overlay::Route)
+            && self
+                .navigation
+                .as_ref()
+                .is_some_and(|n| matches!(n.read(cx).route, Route::New(_)));
+        if (top == Some(Overlay::Sheet) || new_page && !matches!(c, Sidebar | NextPane))
             && !matches!(c, EscapeTop | Search | Keys)
         {
             return;

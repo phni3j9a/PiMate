@@ -27,7 +27,7 @@ if [[ ${1:-} != inner ]]; then
   timeout -k 5 "$limit" unshare --user --map-current-user --pid --fork --kill-child --mount-proc \
     env -i TMPDIR="$home/tmp" HOME="$home" PATH=/usr/bin:/bin USER="$(id -un)" LANG=C.UTF-8 XDG_RUNTIME_DIR="$home/run" \
     XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
-    MONITOR="${MONITOR:-1280x800}" DEMO_SCREENS="${DEMO_SCREENS:-}" \
+    MONITOR="${MONITOR:-1280x800}" DEMO_SCREENS="${DEMO_SCREENS:-}" DEMO_INSPECTOR="${DEMO_INSPECTOR:-}" \
     dbus-run-session -- "$here/linux-session.sh" inner "$1" "$host" "$desktop" "$out"
   exit
 fi
@@ -51,6 +51,8 @@ mkdir lab
 demo=(PIMATE_DEMO_COUNT_PROMPTS=1 PIMATE_DEMO_NAME=Demo54 PIMATE_DEMO_DESKTOP_REVIEW=1)
 # DEMO_SCREENS=list|empty|reconnect: モックに近い一覧の作り物（scripts/android-screen-fixture.cjs）。
 [[ -z $DEMO_SCREENS ]] || demo=(PIMATE_DEMO_NAME=MacBook PIMATE_DEMO_SCREENS="$DEMO_SCREENS")
+# DEMO_INSPECTOR=1: 右ペインのモック（変更・サブエージェント・GitHub）に近い中身を足す。
+[[ -z $DEMO_INSPECTOR ]] || demo+=(PIMATE_DEMO_DESKTOP_INSPECTOR=1)
 env "${demo[@]}" python3 -B - "$root/scripts/android-demo.py" "$host" >demo.log 2>&1 <<'PY' &
 import asyncio, pathlib, runpy, sys
 asyncio.run(runpy.run_path(sys.argv[1])['demo'](pathlib.Path.cwd()/'lab', sys.argv[2]))

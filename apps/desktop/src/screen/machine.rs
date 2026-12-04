@@ -1,5 +1,5 @@
 use super::*;
-use settings::{line, section};
+use settings::{line, section, setting_row};
 use state::{Confirmation, MachineQuery, Maintenance};
 #[derive(Default)]
 pub(super) struct MachineData {
@@ -145,15 +145,7 @@ impl Desktop {
         let latest = c["latest"].as_str().unwrap_or("");
         let cmp = settings::version_cmp(latest, current);
         let available = cmp == Some(std::cmp::Ordering::Greater);
-        let mut maint = section("PC の PiMate", p).child(format!(
-            "現在の版　{}",
-            if current.is_empty() {
-                "未確認"
-            } else {
-                current
-            }
-        ));
-        maint = maint.child(p.caption(if !online {
+        let mut update_status: String = if !online {
             "接続していません".into()
         } else if !upd {
             "この PC では更新を確認できません".into()
@@ -165,9 +157,9 @@ impl Desktop {
             "最新です".into()
         } else {
             "最新版を確認できませんでした".into()
-        }));
+        };
         if online && available && c["canUpdate"] != true {
-            maint = maint.child(p.caption("PC で更新してください。"));
+            update_status.push_str("。PC で更新してください。");
         }
         let conn = self.machines.get(&h.id).map(|m| m.conn.clone());
         let button = |label: &str, op: Option<Maintenance>, target: Option<String>| {
@@ -223,37 +215,62 @@ impl Desktop {
                 .disabled(m.busy)
                 .on_click(handler)
         };
-        let mut actions = line();
-        if upd && c["canUpdate"] == true && available {
-            actions = actions.child(button(
-                "実行時の最新版に更新…",
+        let version = setting_row(
+            p,
+            format!(
+                "バージョン　{}",
+                if current.is_empty() {
+                    "未確認"
+                } else {
+                    current
+                }
+            ),
+            update_status,
+        )
+        .when(upd && c["canUpdate"] == true && available, |row| {
+            row.child(button(
+                "更新…",
                 Some(Maintenance::UpdateLatest),
                 Some(format!("確認時の最新版は {latest} です。実行中の各 Pi は /reload または再起動まで旧版のままです。")),
-            ));
-        }
-        if supports("hostRestart") {
-            actions = actions.child(button("Host を再起動…", Some(Maintenance::Restart), None));
-        }
-        let mut devices = section("ペアリング済みの端末", p);
+            ))
+        });
+        let maint = section("PC の PiMate", p).child(
+            p.group().child(version).child(p.separator()).child(
+                setting_row(
+                    p,
+                    "Host",
+                    if supports("hostRestart") {
+                        "再起動中は接続がいったん切れます。"
+                    } else {
+                        "この接続からは再起動できません。"
+                    },
+                )
+                .when(supports("hostRestart"), |row| {
+                    row.child(button("再起動…", Some(Maintenance::Restart), None))
+                }),
+            ),
+        );
+        let mut devices = p.group();
         if let Some(list) = m.devices.as_array().filter(|_| online) {
             if list.is_empty() {
-                devices = devices.child(p.caption("登録された端末はありません"));
+                devices = devices.child(p.caption("登録された端末はありません").p(px(14.)));
             }
-            for d in list {
+            for (i, d) in list.iter().enumerate() {
                 let name = d["name"].as_str().unwrap_or("端末");
-                let mut row = line().justify_between().child(name.to_string());
-                if let Some(date) = d["lastSeenAt"]
+                let sub = d["lastSeenAt"]
                     .as_i64()
                     .filter(|t| *t > 0)
                     .and_then(chrono::DateTime::from_timestamp_millis)
-                {
-                    row = row.child(p.caption(format!(
-                        "最終接続 {}",
-                        date.with_timezone(&chrono::Local).format("%Y/%m/%d")
-                    )));
-                }
+                    .map(|d| {
+                        format!(
+                            "最終接続 {}",
+                            d.with_timezone(&chrono::Local).format("%Y/%m/%d")
+                        )
+                    })
+                    .unwrap_or_else(|| "最終接続 未確認".into());
+                let mut row = setting_row(p, name.to_owned(), sub);
                 if d["current"] == true {
-                    row = row.child(p.caption("この端末"));
+                    row = row.child(p.tag("この端末"));
                 } else if let Some(id) = d["deviceId"].as_str().filter(|_| dev) {
                     row = row.child(button(
                         "取り消し…",
@@ -261,14 +278,20 @@ impl Desktop {
                         Some(format!("{name}（{id}）")),
                     ));
                 }
-                devices = devices.child(row);
+                devices = devices.when(i > 0, |d| d.child(p.separator())).child(row);
             }
         } else {
-            devices = devices.child(p.caption("端末一覧は未確認です"));
+            devices = devices.child(
+                p.caption(if m.busy {
+                    "確認中…"
+                } else {
+                    "端末一覧は未確認です"
+                })
+                .p(px(14.)),
+            );
         }
         let summary = format!(
-            "{}　·　{}　{}",
-            connection(&h, rows),
+            "{}　{}",
             match caps["platform"].as_str() {
                 Some("darwin") => "macOS",
                 Some("linux") => "Linux",
@@ -280,17 +303,48 @@ impl Desktop {
                 .unwrap_or_default()
         );
         let status = rows.and_then(|r| r.get("host", "connection").as_str());
-        let mut detail = div()
-            .flex()
-            .flex_col()
-            .gap_1()
+        let mut detail = line()
+            .flex_nowrap()
+            .gap(px(14.))
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .f16()
-                    .child(host_label),
+                    .size(px(48.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme::R_CARD))
+                    .bg(p.raised)
+                    .border_1()
+                    .border_color(p.line)
+                    .child(icon(
+                        if caps["platform"] == "linux" {
+                            "server"
+                        } else {
+                            "laptop"
+                        },
+                        22.,
+                        p.ink2,
+                    )),
             )
-            .child(p.caption(format!("{summary}　·　{}", h.address)));
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        line()
+                            .child(div().f(18., 26.).w6().child(host_label))
+                            .child(p.chip(
+                                if online { State::Done } else { State::Off },
+                                connection(&h, rows),
+                                None,
+                            )),
+                    )
+                    .child(p.caption(format!("{summary}　·　{}", h.address)).mono()),
+            );
         if h.needs_pairing || matches!(status, Some("auth_failed" | "revoked" | "invalid_token")) {
             detail =
                 detail.child(self.nav_button(n, "repair", "ペアリングし直す", Route::SetupPc, cx));
@@ -303,61 +357,71 @@ impl Desktop {
                     .on_click(move |_, _, _| conn.retry_now()),
             );
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(detail)
-            .child(maint.child(actions))
+        let login = p
+            .group()
             .child(
-                section("プロバイダー", p).child(
+                setting_row(
+                    p,
+                    "プロバイダー",
+                    "専用の Pi でログイン状態を確認し、認証情報を設定します。",
+                )
+                .child(
                     self.nav_button(
                         n,
                         "providers",
-                        "プロバイダーのログイン　›",
+                        "ログインの管理",
                         Route::Providers(id.clone()),
                         cx,
                     )
+                    .small()
                     .disabled(!online || !provider_supported(caps)),
                 ),
             )
+            .child(p.separator())
             .child(
-                section("GitHub", p)
-                    .child(
-                        line()
-                            .child(icon("github-mark", 16., p.ink))
-                            .child(github_status(if online { &m.github } else { &Value::Null })),
-                    )
-                    .when(
-                        gh && m.github["installed"] == true && m.github["loggedIn"] == false,
-                        |v| {
-                            v.child(
-                                Button::new("copy-gh-login")
-                                    .label("gh auth login をコピー")
-                                    .on_click(|_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            "gh auth login".into(),
-                                        ))
-                                    }),
-                            )
-                        },
-                    ),
-            )
-            .child(devices)
-            .when(m.busy, |v| v.child(p.caption("応答を確認中…")))
-            .child(
-                line()
-                    .child(
-                        self.nav_button(
-                            n,
-                            "refresh-machine",
-                            "状態を再読み込み",
-                            Route::Machine(id),
-                            cx,
+                setting_row(
+                    p,
+                    "GitHub　gh",
+                    github_status(if online { &m.github } else { &Value::Null }),
+                )
+                .when(
+                    gh && m.github["installed"] == true && m.github["loggedIn"] == false,
+                    |r| {
+                        r.child(
+                            Button::new("copy-gh-login")
+                                .small()
+                                .lead("copy")
+                                .label("gh auth login")
+                                .on_click(|_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        "gh auth login".into(),
+                                    ))
+                                }),
                         )
-                        .disabled(online && m.busy),
-                    )
-                    .child(button("このマシンを削除…", None, None)),
+                    },
+                )
+                .child(
+                    self.nav_button(n, "refresh-machine", "再確認", Route::Machine(id), cx)
+                        .small()
+                        .quiet()
+                        .disabled(m.busy),
+                ),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .child(detail)
+            .child(maint)
+            .child(section("ログイン", p).child(login))
+            .child(section("ペアリング済みの端末", p).child(devices))
+            .child(
+                setting_row(
+                    p,
+                    "このマシンを削除",
+                    "PC 側のこの端末の登録を取り消してから、手元の接続情報と下書きを消します。",
+                )
+                .child(button("削除…", None, None)),
             )
     }
     fn confirm_machine(
