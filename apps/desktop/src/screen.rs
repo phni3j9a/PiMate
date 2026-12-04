@@ -271,7 +271,7 @@ impl Desktop {
                     let host = row_host.clone();
                     let pi = row_pi.clone();
                     let nav = new_nav.clone();
-                    gpui_component::menu::PopupMenuItem::new(label)
+                    context::menu_item(label, if shutdown { "power" } else { "diff" }, "")
                         .disabled(start.is_none())
                         .on_click(move |_, w, cx| {
                             let _ = owner.update(cx, |app, cx| {
@@ -300,7 +300,7 @@ impl Desktop {
                         })
                 };
                 m.item(
-                    gpui_component::menu::PopupMenuItem::new("開く")
+                    context::menu_item("開く", "arrowRight", "↩")
                         .on_click(move |e, w, cx| open(e, w, cx)),
                 )
                 .when_some(folder.clone(), |m, path| {
@@ -311,18 +311,20 @@ impl Desktop {
                 })
                 .when_some(folder.clone(), |m, path| {
                     m.item(
-                        gpui_component::menu::PopupMenuItem::new("同じフォルダで新しい Pi…")
-                            .on_click(move |_, w, cx| {
+                        context::menu_item("同じフォルダで新しい Pi…", "plus", "").on_click(
+                            move |_, w, cx| {
                                 let _ = owner.update(cx, |d, cx| {
                                     d.prepare_dialog(w, cx);
                                     if d.navigate(&n, Route::New(host.clone()), cx) {
                                         n.update(cx, |s, _| s.initial_folder = Some(path.clone()));
                                     }
                                 });
-                            }),
+                            },
+                        ),
                     )
                 })
                 .item(on_row("変更をレビュー", false))
+                .separator()
                 .item(on_row("この Pi を終了…", true))
             },
         )
@@ -897,7 +899,7 @@ impl Render for Desktop {
         self.sync_title(w);
         let layout = Layout::of(w.viewport_size().width);
         if self.search.is_none() {
-            let input = cx.new(|cx| InputState::new(w, cx).placeholder("Pi・フォルダを検索"));
+            let input = cx.new(|cx| InputState::new(w, cx).placeholder("Pi・コマンド・設定を検索"));
             let changed = cx.subscribe(&input, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
                     this.palette_index = 0;
@@ -1030,7 +1032,7 @@ impl Render for Desktop {
                 Sidebar => sidebar.take().map(IntoElement::into_any_element),
                 Route => new_pi.take().map(IntoElement::into_any_element),
                 Palette => self
-                    .command_palette(&p, cx)
+                    .command_palette(&p, w.viewport_size(), cx)
                     .map(IntoElement::into_any_element),
                 Pair => self
                     .pair_dialog(&p, w, cx)

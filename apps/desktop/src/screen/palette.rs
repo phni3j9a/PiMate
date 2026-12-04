@@ -17,14 +17,17 @@ impl Desktop {
         .flatten();
         self.push_overlay(crate::screen::keys::Overlay::Palette);
         self.palette_open = true;
+        self.shortcuts_open = shortcuts;
+        w.dismiss_tooltip();
         self.palette_index = 0;
         if let Some((s, _)) = &self.search {
             s.update(cx, |s, cx| {
-                s.set_value(if shortcuts { ">" } else { "" }, w, cx);
+                s.set_value("", w, cx);
                 s.focus(w, cx)
             });
         }
-        if let Some((page, _)) = &self.chat_keys
+        if !shortcuts
+            && let Some((page, _)) = &self.chat_keys
             && page.visible(self)
         {
             let pg = page.clone();
@@ -91,111 +94,183 @@ impl Desktop {
         }
         cx.notify();
     }
-    pub(super) fn command_palette(&self, p: &Colors, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn command_palette(
+        &self,
+        p: &Colors,
+        size: Size<Pixels>,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         if !self.palette_open {
             return None;
         }
         let input = &self.search.as_ref()?.0;
+        let scrim = p.scrim().flex_col().items_center().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, _, w, cx| {
+                app.close_palette(w, cx);
+                cx.notify();
+            }),
+        );
+        if self.shortcuts_open {
+            return Some(
+                scrim
+                    .justify_center()
+                    .child(self.shortcuts(p, size, input, cx)),
+            );
+        }
         let query = input.read(cx).value().trim().to_lowercase();
         let app_only = query.starts_with('>');
         let query = query.trim_start_matches('>').trim();
         let mut items = Vec::new();
         if !app_only {
-            for (h, i, _) in self.pi_order() {
+            for (idx, (h, i, wait)) in self.pi_order().into_iter().enumerate() {
                 let data = self.machines[&h].rows.get("instance", &i);
-                let label = format!(
-                    "{}　{} · {} · {}",
-                    pi_title(data, &i),
-                    data["cwd"].as_str().unwrap_or(""),
-                    self.machines[&h].registration.name,
-                    match data["origin"].as_str() {
-                        Some("grok-bot") => "Grok Bot",
-                        Some("mobile") => "スマホで起動 (mobile)",
-                        _ => "PC で起動",
-                    }
-                );
-                items.push(("Pi", label, Choice::Pi(h, i)));
+                let title = pi_title(data, &i).to_owned();
+                let cwd = data["cwd"].as_str().unwrap_or("");
+                let host = self.machines[&h].registration.name.clone();
+                let failure = data["failureText"].as_str().filter(|s| !s.is_empty());
+                let (state, sub, color) = if let Some(msg) = failure {
+                    (State::Fail, format!("失敗 · {msg}"), p.fail_ink)
+                } else if wait {
+                    (State::Wait, "入力待ち".into(), p.wait_ink)
+                } else {
+                    (
+                        if data["working"] == true {
+                            State::Run
+                        } else {
+                            State::Idle
+                        },
+                        tilde(cwd),
+                        p.ink3,
+                    )
+                };
+                let origin = match data["origin"].as_str() {
+                    Some("grok-bot") => "Grok Bot",
+                    Some("mobile") => "スマホで起動 mobile",
+                    _ => "PC で起動",
+                };
+                if !format!("{title} {cwd} {sub} {origin} {host}")
+                    .to_lowercase()
+                    .contains(query)
+                {
+                    continue;
+                }
+                let row = div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .w_full()
+                    .child(p.pixel(state))
+                    .child(div().max_w(relative(0.46)).truncate().w5().child(title))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .mono()
+                            .f12()
+                            .text_color(color)
+                            .child(sub),
+                    )
+                    .child(p.caption(host))
+                    .when(idx < 9, |r| {
+                        r.child(p.kbd([ui::MOD, &(idx + 1).to_string()]))
+                    });
+                items.push((if wait { "要対応" } else { "Pi" }, row, Choice::Pi(h, i)));
             }
-            if let Some((pg, _)) = &self.chat_keys {
-                for (name, v) in self.machines[pg.host()].rows.group("command") {
+        }
+        let cmd_row = |lead, title: String, sub: String| {
+            div()
+                .flex()
+                .w_full()
+                .items_center()
+                .gap(px(10.))
+                .child(icon(lead, 15., p.ink3))
+                .child(div().w5().child(title))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .f12()
+                        .text_color(p.ink3)
+                        .child(sub),
+                )
+        };
+        for &(c, key, label) in SHORTCUTS {
+            if c != Command::EscapeTop
+                && c != Command::Search
+                && format!("{label} {key}").to_lowercase().contains(query)
+            {
+                let row = cmd_row(
+                    match c {
+                        Command::NewPi => "plus",
+                        Command::Review => "diff",
+                        Command::Model => "bulb",
+                        Command::Preferences => "settings",
+                        _ => "keyboard",
+                    },
+                    label.into(),
+                    String::new(),
+                )
+                .child(key_caps(p, key));
+                items.push(("コマンド", row, Choice::App(c)));
+            }
+        }
+        if !app_only && let Some((pg, _)) = &self.chat_keys {
+            for (name, v) in self.machines[pg.host()].rows.group("command") {
+                let desc = v["description"].as_str().unwrap_or("");
+                let title = format!("/{name}");
+                if format!("{title} {desc}").to_lowercase().contains(query) {
                     items.push((
                         "この Pi のコマンド",
-                        format!("/{name}　{}", v["description"].as_str().unwrap_or("")),
+                        cmd_row("terminal", title, desc.into()),
                         Choice::Slash(pg.clone(), name.clone()),
                     ));
                 }
             }
         }
-        for &(c, key, label) in SHORTCUTS {
-            if c != Command::EscapeTop && c != Command::Search {
-                items.push((
-                    "アプリ",
-                    format!(
-                        "{label}　{}",
-                        key.replace(
-                            "secondary-",
-                            if cfg!(target_os = "macos") {
-                                "⌘ "
-                            } else {
-                                "Ctrl "
-                            }
-                        )
-                    ),
-                    Choice::App(c),
-                ));
-            }
-        }
-        items.retain(|(_, label, _)| label.to_lowercase().contains(query));
         let n = items.len();
         let ix = self.palette_index.min(n.saturating_sub(1));
         let mut group = "";
         let mut list = div()
             .id("palette-list")
             .overflow_y_scroll()
-            .max_h(rems(22.))
+            .max_h((size.height - px(176.)).min(px(445.)))
+            .px(px(6.))
             .track_scroll(&self.palette_scroll);
         let mut active_row = ix;
         let mut section_count = 0;
-        for (i, (section, label, choice)) in items.iter().enumerate() {
-            if *section != group {
+        let choice = items.get(ix).map(|i| i.2.clone());
+        for (i, (section, row, choice)) in items.into_iter().enumerate() {
+            if section != group {
                 group = section;
                 section_count += 1;
-                list = list.child(p.pop_label(*section));
+                list = list.child(p.pop_label(section));
             }
             if i == ix {
                 active_row = ix + section_count;
             }
-            let choice = choice.clone();
+
             list = list.child(
                 Button::new(("palette-choice", i))
                     .row()
                     .selected(ix == i)
                     .h(px(34.))
                     .px(px(10.))
-                    .label(label.clone())
+                    .child(row)
                     .on_click(cx.listener(move |app, _, w, cx| app.choose(&choice, w, cx))),
             );
         }
-        let choice = items.get(ix).map(|i| i.2.clone());
         Some(
-            p.scrim()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|app, _, w, cx| {
-                        app.close_palette(w, cx);
-                        cx.notify();
-                    }),
-                )
+            scrim
+                .justify_start()
+                .pt((size.height * 0.11).min(px(96.)))
                 .child(
                     p.dialog()
                         .id("palette")
                         .debug_selector(|| "command-palette".into())
-                        .w(px(600.))
+                        .w(px(640.))
                         .max_w(relative(0.95))
-                        .p(px(8.))
-                        .gap(px(4.))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .key_context("Palette Picker")
                         .on_action(cx.listener(move |app, _: &keys::PickUp, w, cx| {
@@ -221,18 +296,183 @@ impl Desktop {
                             }
                         }))
                         .child(
-                            super::context::editor(div(), input.clone(), false)
-                                .child(Input::new(input).appearance(false)),
+                            super::context::editor(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .h(px(52.))
+                                    .px(px(16.))
+                                    .gap(px(10.))
+                                    .border_b_1()
+                                    .border_color(p.line),
+                                input.clone(),
+                                false,
+                            )
+                            .child(icon("search", 18., p.ink3))
+                            .child(div().flex_1().child(Input::new(input).appearance(false)))
+                            .child(p.kbd(["esc"])),
                         )
                         .child(list)
                         .when(n == 0, |d| d.child(p.caption("一致する項目はありません")))
-                        .child(p.caption("↑↓ 選ぶ　 Enter 実行　 Esc 閉じる")),
+                        .child(
+                            p.dialog_foot()
+                                .h(px(40.))
+                                .justify_start()
+                                .child(p.kbd(["↑", "↓"]))
+                                .child(p.caption("移動"))
+                                .child(p.kbd(["↩"]))
+                                .child(p.caption("開く"))
+                                .child(div().flex_1())
+                                .child(p.caption("名前・フォルダ・コマンド名で絞り込めます")),
+                        ),
                 ),
         )
+    }
+    fn shortcuts(
+        &self,
+        p: &Colors,
+        size: Size<Pixels>,
+        input: &Entity<InputState>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let group = |name, rows: &[(&str, &[&str])]| {
+            let mut group = div()
+                .flex_1()
+                .min_w_0()
+                .child(div().label(p).mb(px(4.)).child(name));
+            for &(label, keys) in rows {
+                group = group.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(30.))
+                        .gap(px(4.))
+                        .child(div().flex_1().truncate().child(label.to_owned()))
+                        .children(keys.iter().map(|k| key_caps(p, k))),
+                );
+            }
+            group
+        };
+        let pair = |a, b| {
+            div()
+                .flex()
+                .gap(px(28.))
+                .when(size.width < px(660.), |d| d.flex_col().gap(px(14.)))
+                .child(a)
+                .child(b)
+        };
+        let chat = group(
+            "会話",
+            &[
+                (
+                    "送信",
+                    &[if self.ctrl_enter {
+                        "secondary-enter"
+                    } else {
+                        "enter"
+                    }],
+                ),
+                ("改行", &["shift-enter"]),
+                ("停止（作業中）", &["escape"]),
+                ("入力欄へ", &["secondary-l"]),
+                ("会話の末尾へ", &["secondary-end"]),
+            ],
+        );
+        let nav = group(
+            "移動",
+            &[
+                ("Pi・コマンドを検索", &["secondary-k"]),
+                ("新しい Pi", &["secondary-n"]),
+                ("前の Pi ／ 次の Pi", &["secondary-up", "secondary-down"]),
+                ("番号で Pi を選ぶ", &["secondary-1", "secondary-9"]),
+                ("次の要対応へ", &["secondary-shift-a"]),
+            ],
+        );
+        let pane = group(
+            "右ペイン",
+            &[
+                ("変更", &["secondary-shift-d"]),
+                ("サブエージェント", &["secondary-shift-s"]),
+                ("GitHub", &["secondary-shift-g"]),
+                ("モデル・Thinking", &["secondary-shift-m"]),
+                ("手前の面を閉じる", &["escape"]),
+            ],
+        );
+        let window = group(
+            "ウィンドウ",
+            &[
+                ("サイドバーを出す／隠す", &["secondary-b"]),
+                ("次のペインへ", &["f6"]),
+                ("文字を大きく／小さく", &["secondary-+", "secondary--"]),
+                ("設定", &["secondary-,"]),
+                ("この一覧", &["secondary-/"]),
+            ],
+        );
+        let close = Button::icon("close-keys", "x")
+            .tooltip("閉じる")
+            .on_click(cx.listener(|app, _, w, cx| {
+                app.close_palette(w, cx);
+                cx.notify()
+            }));
+        let head = div()
+            .px(px(18.))
+            .h(px(52.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(p.line)
+            .child(p.dialog_title("キーボードショートカット"))
+            .child(close);
+        let body = div()
+            .id("key-list")
+            .overflow_y_scroll()
+            .min_h_0()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .child(pair(chat, nav))
+            .child(pair(pane, window));
+        let foot=p.dialog_foot().justify_start().child(p.caption("日本語の変換中の ↩ は確定だけで、送信しません。送信のキーは「設定 → 一般」で変えられます。"));
+        p.dialog()
+            .w(px(760.))
+            .max_w(relative(0.96))
+            .max_h(size.height - px(24.))
+            .track_focus(&input.focus_handle(cx))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(head)
+            .child(body)
+            .child(foot)
     }
 }
 fn input_marked(app: &Desktop, w: &mut Window, cx: &mut Context<Desktop>) -> bool {
     app.search
         .as_ref()
         .is_some_and(|(input, _)| input.update(cx, |s, cx| s.marked_text_range(w, cx).is_some()))
+}
+
+fn key_caps(p: &Colors, key: &str) -> Div {
+    let mut keys = Vec::new();
+    let mut tail = key;
+    if let Some(k) = tail.strip_prefix("secondary-") {
+        keys.push(ui::MOD);
+        tail = k;
+    }
+    if let Some(k) = tail.strip_prefix("shift-") {
+        keys.push("⇧");
+        tail = k;
+    }
+    let last = match tail {
+        "escape" => "esc".into(),
+        "up" => "↑".into(),
+        "down" => "↓".into(),
+        "enter" => "↩".into(),
+        "end" => "End".into(),
+        "-" => "−".into(),
+        k => k.to_uppercase(),
+    };
+    keys.push(&last);
+    p.kbd(keys)
 }

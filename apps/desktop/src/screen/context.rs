@@ -6,9 +6,42 @@ pub(crate) struct OpenMenu {
     menu: Entity<PopupMenu>,
     _dismiss: Subscription,
 }
+pub(super) fn menu_item(
+    label: impl Into<SharedString>,
+    lead: &'static str,
+    cmd: &'static str,
+) -> gpui_component::menu::PopupMenuItem {
+    let label = label.into();
+    PopupMenuItem::element(move |_, cx| {
+        let p = Colors::of(cx);
+        div()
+            .w_full()
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .when(lead == "power", |d| d.text_color(p.fail_ink))
+            .f13()
+            .child(icon(
+                lead,
+                15.,
+                if lead == "power" { p.fail_ink } else { p.ink3 },
+            ))
+            .child(div().flex_1().truncate().child(label.clone()))
+            .child(div().mono().f11().text_color(p.ink3).child(cmd))
+    })
+}
 pub(crate) fn copy(label: &'static str, text: String) -> PopupMenuItem {
-    PopupMenuItem::new(label)
-        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())))
+    menu_item(
+        label,
+        match label {
+            "フォルダのパスをコピー" => "folder",
+            "pimate attach をコピー" => "terminal",
+            _ => "copy",
+        },
+        "",
+    )
+    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())))
 }
 // One popup per window: a code block nested inside a message must not open two menus.
 pub(crate) fn on_right_click(row: Div, build: impl Fn(PopupMenu) -> PopupMenu + 'static) -> Div {
@@ -22,8 +55,13 @@ pub(crate) fn on_right_click(row: Div, build: impl Fn(PopupMenu) -> PopupMenu + 
             };
             cx.stop_propagation();
             let previous = w.focused(cx);
-            let menu = PopupMenu::build(w, cx, |m, _, _| {
-                build(m.when_some(previous, |m, focus| m.action_context(focus)))
+            let menu = PopupMenu::build(w, cx, |m, w, _| {
+                build(
+                    m.min_w(px(248.))
+                        .max_h(w.viewport_size().height - px(16.))
+                        .scrollable(true)
+                        .when_some(previous, |m, focus| m.action_context(focus)),
+                )
             });
             app.update(cx, |app, cx| app.show_context(menu, position, w, cx));
         },
@@ -92,22 +130,25 @@ pub(super) fn editor(row: Div, input: Entity<InputState>, disabled: bool) -> Div
         let owner = app.downgrade();
         let menu = PopupMenu::build(w, cx, |m, _, _| {
             use gpui_component::input::*;
-            m.action_context(focus.clone())
+            m.min_w(px(200.))
+                .action_context(focus.clone())
                 .menu_with_enable("切り取り", Box::new(Cut), selected && !disabled)
                 .menu_with_enable("コピー", Box::new(Copy), selected)
-                .item(PopupMenuItem::new("貼り付け").disabled(disabled).on_click(
-                    move |_, w, cx| {
-                        let _ = owner.update(cx, |d, cx| {
-                            if d.front(w, cx) != Some(keys::Overlay::Menu) {
-                                return;
-                            }
-                            d.context_menu = None;
-                            focus.focus(w);
-                            w.dispatch_action(Box::new(Paste), cx);
-                            cx.notify();
-                        });
-                    },
-                ))
+                .item(
+                    menu_item("貼り付け", "copy", "")
+                        .disabled(disabled)
+                        .on_click(move |_, w, cx| {
+                            let _ = owner.update(cx, |d, cx| {
+                                if d.front(w, cx) != Some(keys::Overlay::Menu) {
+                                    return;
+                                }
+                                d.context_menu = None;
+                                focus.focus(w);
+                                w.dispatch_action(Box::new(Paste), cx);
+                                cx.notify();
+                            });
+                        }),
+                )
                 .separator()
                 .menu("すべてを選択", Box::new(SelectAll))
         });
