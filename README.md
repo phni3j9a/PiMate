@@ -387,7 +387,7 @@ UI を変更したら [Devin VM](docs/devin-macos.md) で `devin-mac ios ui Clas
 
 ### デスクトップ配布版（macOS・Linux）
 
-既存の 0.3.0・0.3.1 の配布物は Linux の tar.gz のままです。以下は新形式の手順です。CI の成果物と公開版は区別してください。版の正本は `apps/desktop/Cargo.toml` の `package.version`、タグは `desktop-vX.Y.Z` です。設定では公開版と比較できます。自動で更新はしません。
+0.4.0 から Linux は .deb、macOS は .dmg で配布します（0.3.x は Linux の tar.gz のみ）。CI の成果物と公開版は区別してください。版の正本は `apps/desktop/Cargo.toml` の `package.version`、タグは `desktop-vX.Y.Z` です。設定では公開版と比較できます。自動で更新はしません。
 
 - **macOS:** `PiMate-Desktop-<版>-macos-{arm64,x86_64}.dmg`。Apple Silicon / Intel ともネイティブ runner で Metal を含めてビルドし、不要なもう一方のバイナリを配らないため universal にはしません。dmg を開き、`PiMate Desktop.app` を隣の「Applications（アプリケーション）」にドラッグしてからディスクを取り出します。開発版 `PiMate RS.app` を置換せず LaunchServices が区別できる名前と ID（配布版 `dev.pimate.desktop`、開発版 `dev.pimate.rs.desktop`）です。バンドルを区別しても通常起動の登録・設定の保存先は共通です。
 - **署名の確認:** ad-hoc は改変検出用で発行元の本人確認にはなりません。ブラウザから取得した未公証の `.app` は Gatekeeper に拒否される場合があります。出所と成果物を確認し、信頼できる場合だけ、一度開いて警告を閉じ「システム設定 → プライバシーとセキュリティ → このまま開く」で**そのアプリだけ**許可します（[Apple の手順](https://support.apple.com/102445)）。Gatekeeper 自体を切らず、隔離属性を一括削除しません。
