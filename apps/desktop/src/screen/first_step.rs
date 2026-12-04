@@ -24,13 +24,77 @@ fn bridge(p: &Colors) -> Div {
         .child("···")
         .child(chip("PC"))
 }
+pub(super) fn connected_mark(p: &Colors, size: f32) -> Div {
+    let device = |name, accent| {
+        div()
+            .size(px(size))
+            .rounded(px(theme::R_CARD))
+            .border_1()
+            .border_color(if accent { p.accent_line } else { p.line })
+            .bg(if accent { p.accent_soft } else { p.raised })
+            .flex()
+            .justify_center()
+            .items_center()
+            .child(icon(
+                name,
+                size / 2.,
+                if accent { p.accent_ink } else { p.ink2 },
+            ))
+    };
+    line()
+        .gap(px(10.))
+        .child(device("monitor", false))
+        .child(
+            div()
+                .flex()
+                .gap(px(4.))
+                .children((0..5).map(|_| div().size(px(4.)).rounded(px(1.)).bg(p.run))),
+        )
+        .child(device("laptop", true))
+}
+fn example_qr(p: &Colors) -> Div {
+    // ペアリング用の情報は含まない、PC の表示例（pages.mjs の模様）。
+    let cells = (0..21).map(|r| {
+        div().flex().children((0..21).map(|c| {
+            let (rr, cc) = (r % 14, c % 14);
+            let finder = (r < 7 && !(7..14).contains(&c)) || (r >= 14 && c < 7);
+            let on = if finder {
+                rr == 0
+                    || rr == 6
+                    || cc == 0
+                    || cc == 6
+                    || ((2..=4).contains(&rr) && (2..=4).contains(&cc))
+            } else {
+                (r * 7 + c * 13 + (r * c % 5) * 3 + (r ^ c)) % 3 == 0
+            };
+            div().size(px(5.)).when(on, |d| d.bg(p.ink))
+        }))
+    });
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(px(theme::R_CONTROL))
+        .p(px(10.))
+        .bg(p.panel)
+        .children(cells)
+}
+pub(super) fn pair_intro(p: &Colors) -> Div {
+    let term = Colors::new(true);
+    div().flex().flex_col().child(ui::mark(p,40.)).child(div().mt(px(26.)).f(30.,40.).w6().child("PC の Pi とつなぐ"))
+    .child(div().mt(px(10.)).f(15.,26.).text_color(p.ink2).child("PC で動いている Pi を、このアプリから見て、指示できます。Pi はいつもどおり PC のターミナルで動き続けます。"))
+    .child(div().mt(px(32.)).flex().flex_col().rounded(px(theme::R_DIALOG)).bg(term.panel).border_1().border_color(term.line).shadow(p.shadow_card()).child(div().px(px(12.)).py(px(6.)).border_b_1().border_color(term.line).mono().f11().text_color(term.ink3).child("pi — ~/code/demo"))
+    .child(div().flex().p(px(18.)).gap(px(16.)).items_start().child(example_qr(p)).child(div().flex_1().min_w_0().flex().flex_col().f12().text_color(term.ink2).child(div().w6().text_color(term.ink).child("PiMate とペアリング")).child("スマホは「QR コードを読み取る」、デスクトップはこのリンクを貼り付け:").child(div().mt(px(8.)).p(px(5.)).rounded(px(theme::R_CHIP)).mono().truncate().bg(term.accent_soft).text_color(term.accent_ink).child("pimate://pair?h=100.64.0.12…")).child(div().mt(px(8.)).f11().text_color(term.ink3).child("10 分間・1 回だけ使えます")))))
+    .child(p.caption("PC の Pi で /pimate setup を実行すると、この画面が出ます。").mt(px(12.)))
+}
 impl Desktop {
     /// マシンが1台もないときの最初の画面。案内を中央に1つだけ置く。
     pub(super) fn first_screen(
         &self,
         n: &Navigation,
         p: &Colors,
-        cx: &Context<Self>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let step = |number: &'static str, body: Div| {
             div()
@@ -77,6 +141,21 @@ impl Desktop {
                         }),
                 )
         };
+        let input = w.use_keyed_state("pair-link", cx, |w, cx| {
+            cx.observe_window_activation(w, |i: &mut InputState, w, cx| {
+                if w.is_window_active()
+                    && i.value().is_empty()
+                    && let Some(link) = cx.read_from_clipboard().and_then(|v| v.text())
+                    && pimate_protocol::parse_pairing_link(link.trim()).is_some()
+                {
+                    i.set_value(link.trim().to_owned(), w, cx);
+                }
+            })
+            .detach();
+            InputState::new(w, cx)
+                .masked(true)
+                .placeholder("pimate://pair?…")
+        });
         let go = |id: &'static str, label: &'static str, route: Route| {
             let n = n.clone();
             Button::new(id)
@@ -89,58 +168,107 @@ impl Desktop {
         };
         let warned =
             self.state.registration.error.is_some() || self.state.registration.save_unknown;
+        let wide = Layout::of(w.viewport_size().width) == Layout::Wide;
+        let field = input.clone();
+        let submit = std::rc::Rc::new(cx.listener(move |app, _: &(), w, cx| {
+            if app.pairing {
+                return;
+            }
+            let value = input.read(cx).value();
+            if value.trim().is_empty() {
+                app.paste(cx);
+                return;
+            }
+            if let Some(link) = pimate_protocol::parse_pairing_link(value.trim()) {
+                app.state.registration.pair_message.clear();
+                app.push_overlay(keys::Overlay::Pair);
+                app.confirmation = Some((
+                    value.trim().to_owned(),
+                    format!("{} · {}", link.host_name, link.address),
+                ));
+                input.update(cx, |i, cx| i.set_value("", w, cx));
+            } else {
+                app.state.registration.pair_message =
+                    "有効なペアリングリンクを貼り付けてください".into();
+            }
+            cx.notify();
+        }));
+        let enter = submit.clone();
         let body = div()
             .w(px(560.))
             .max_w_full()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(26.))
             .debug_selector(|| "first-screen".into())
-            .child(
-                div().f20().w6().child("PC の Pi とつなぐ"),
-            )
-            .child(div().text_color(p.ink3).child(
-                "Pi を動かしている PC（この PC でも別の PC でも）と、このアプリをペアリングします。",
+            .when(!wide, |d| d.child(pair_intro(p)))
+            .child(step(
+                "1",
+                div()
+                    .child(div().f14().w6().child("PC に PiMate を入れる"))
+                    .child(command("install-cmd", "$", "pi install npm:@phni3j9a/pimate"))
+                    .child(p.caption("Pi を動かしている PC のターミナルで実行します。")),
             ))
             .child(step(
-                "01",
+                "2",
                 div()
-                    .child("別の PC とつなぐときは、両方を同じアカウントの Tailscale に入れる")
+                    .child(div().f14().w6().child("Pi の入力欄で setup を実行する"))
+                    .child(command("setup-cmd", "›", "/pimate setup"))
+                    .child(p.caption("常駐の登録を聞かれます（任意）。最後にリンクが表示されます。")),
+            ))
+            .child(step(
+                "3",
+                div()
+                    .child(div().f14().w6().child("表示されたリンクを貼り付ける"))
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
                             .items_center()
                             .gap(px(8.))
-                            .child(p.caption("この PC の Pi とつなぐだけなら不要です。"))
-                            .child(go("setup", "Tailscale の入れ方", Route::Tailscale)),
-                    ),
-            ))
-            .child(step(
-                "02",
-                div()
-                    .child("Pi を動かす PC のターミナルで PiMate を入れ、Pi を起動する")
-                    .child(command("install-cmd", "$", "pi install npm:@phni3j9a/pimate"))
-                    .child(command("pi-cmd", "$", "pi"))
-                    // シェルのコマンドではないので、どこに打つかを分けて示す。
-                    .child("起動した Pi の入力欄で実行する")
-                    .child(command("setup-cmd", ">", "/pimate setup")),
-            ))
-            .child(step(
-                "03",
-                div()
-                    .child("表示されたリンクをコピーして、ここに貼り付ける")
-                    .child(
-                        div().flex().child(
-                            Button::new("paste").primary()
-                                .label("リンクを貼り付ける")
-                                .disabled(self.pairing)
-                                .on_click(cx.listener(|this, _, _, cx| this.paste(cx))),
-                        ),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .capture_action(move |_: &Enter, w, cx| {
+                                        enter(&(), w, cx);
+                                        cx.stop_propagation();
+                                    })
+                                    .child(
+                                        ui::Field::new(&field)
+                                            .mono()
+                                            .lead("link")
+                                            .disabled(self.pairing),
+                                    ),
+                            )
+                            .child(
+                                Button::new("paste")
+                                    .primary()
+                                    .label("つなぐ")
+                                    .disabled(self.pairing)
+                                    .on_click(move |_, w, cx| submit(&(), w, cx)),
+                            ),
                     )
-                    .child(p.caption("接続先を確認してから登録します。"))
+                    .child(p.caption("クリップボードにリンクがあれば、このウィンドウに戻ったときに自動で入ります。"))
                     .children(self.registration_notice(p, cx)),
             ))
+            .child(p.separator())
+            .child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .child(icon("globe", 16., p.ink3))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(div().w5().child("別の PC とつなぐとき"))
+                            .child(p.caption("この PC と相手の PC を、同じアカウントの Tailscale に入れてください。PiMate はインターネットには公開しません。この PC の Pi とつなぐだけなら不要です。"))
+                            .child(go("setup", "Tailscale の入れ方", Route::Tailscale)),
+                    ),
+            )
             .child(
                 div()
                     .flex()
@@ -162,7 +290,7 @@ impl Desktop {
             .items_center()
             .px_6()
             // 上下の余白を auto にして中央へ。低いウィンドウでは上から読める。
-            .child(div().my_auto().py_6().max_w_full().child(body))
+            .child(div().my_auto().py_6().flex_none().max_w_full().child(body))
     }
     pub(super) fn guide(&self, n: &Navigation, p: &Colors, pc: bool, cx: &Context<Self>) -> Div {
         let root = div().flex().flex_col().gap_3().child(p.caption(if pc {
@@ -241,19 +369,27 @@ impl Desktop {
             }
             _ => {}
         }
-        v = v.child(group("接続完了", p).child(div().f16().w6().child(format!(
-            "{} とつながりました",
-            host.map(|h| self.host_label(h)).unwrap_or_default()
-        ))));
+        v = v
+            .child(connected_mark(p, 40.))
+            .child(div().mt(px(6.)).f(22., 30.).w6().child(format!(
+                "{} とつながりました",
+                host.map(|h| self.host_label(h)).unwrap_or_default()
+            )))
+            .child(
+                div()
+                    .f14()
+                    .text_color(p.ink2)
+                    .child("開く Pi を選ぶか、新しい Pi を起動します。"),
+            );
         if phase == FirstStep::Empty {
-            v = v.child(bridge(p)).child(
+            v = v.child(
                 group("まだ起動中の Pi はありません", p)
                     .child("この端末から PC のフォルダを選んで、新しい Pi を起動できます。")
                     .child(div().p_3().bg(p.raised).mono().child("$ pi"))
                     .child(p.caption("PC のターミナルで起動した Pi も、ここに表示されます。")),
             );
         } else if let Some(rows) = rows {
-            let mut list = group("起動中の Pi　·　選ぶと会話を開きます", p);
+            let mut list = p.group();
             for (i, v) in rows.group("instance") {
                 let id = id.to_string();
                 let i = i.clone();
@@ -261,8 +397,8 @@ impl Desktop {
                 list = list.child(
                     Button::new(SharedString::from(format!("first-{i}")))
                         .row()
-                        .min_h(px(36.))
-                        .px(px(9.))
+                        .min_h(px(54.))
+                        .px(px(14.))
                         .gap(px(8.))
                         .child(p.pixel(if v["failureText"].is_string() {
                             State::Fail
@@ -273,11 +409,19 @@ impl Desktop {
                         } else {
                             State::Idle
                         }))
-                        .child(div().flex_1().truncate().child(format!(
-                            "{}　·　{}",
-                            pi_title(v, &i),
-                            v["cwd"].as_str().unwrap_or("")
-                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().w5().truncate().child(pi_title(v, &i).to_owned()))
+                                .child(
+                                    p.caption(v["cwd"].as_str().unwrap_or("").to_owned())
+                                        .mono()
+                                        .truncate(),
+                                ),
+                        )
                         .when(v["working"] == true, |row| row.child(p.caption("作業中")))
                         .when(v["section"] == "waiting", |row| {
                             row.child(p.caption(if v["failureText"].is_string() {
@@ -286,6 +430,7 @@ impl Desktop {
                                 "入力待ち"
                             }))
                         })
+                        .child(icon("chevRight", 14., p.ink4))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.navigate(&nav, Route::Home, cx) {
                                 this.select(id.clone(), i.clone(), cx);
@@ -293,14 +438,24 @@ impl Desktop {
                         })),
                 );
             }
-            v = v.child(list);
+            v = v
+                .child(div().label(p).mt(px(8.)).child("起動中の Pi"))
+                .child(list);
         }
-        v.child(self.nav_button(
-            n,
-            "first-new",
-            "＋ 新しい Pi を起動",
-            Route::New(id.to_string()),
-            cx,
-        ))
+        v.child(
+            line()
+                .child(
+                    self.nav_button(
+                        n,
+                        "first-new",
+                        "新しい Pi を起動",
+                        Route::New(id.to_string()),
+                        cx,
+                    )
+                    .primary()
+                    .lead("plus"),
+                )
+                .child(p.caption("PC のターミナルで起動した Pi も、左の一覧に出ます。")),
+        )
     }
 }

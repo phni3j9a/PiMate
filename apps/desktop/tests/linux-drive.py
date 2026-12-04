@@ -138,9 +138,9 @@ pixels = image.load()
 bar = [(x, y) for y in range(800) for x in range(1280) if pixels[x, y] in BASE.values()]
 x = min(x for x, y in bar)
 y = min(y for x, y in bar)
-# First screen: the only filled button is step 03 "リンクを貼り付ける"; "登録を読み直す" sits below its right.
+# Pair page: the only filled button is step 3 "つなぐ"; "登録を読み直す" sits below the Tailscale guide.
 paste_x, paste_y, _ = blob(image, ACCENT)
-RELOAD = (372, 67)  # 「登録を読み直す」: 貼り付けボタンの中心から
+RELOAD = (-52, 222)  # 「登録を読み直す」: 貼り付けボタンの中心から
 
 
 def confirm():

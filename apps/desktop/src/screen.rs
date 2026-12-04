@@ -753,18 +753,15 @@ impl Desktop {
                     cx.notify()
                 }
             }))
-            .w(px(400.))
+            .w(px(420.))
             .max_w(relative(0.9))
             .debug_selector(|| "pair-dialog".into())
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
-                    .p(px(16.))
-                    .child(p.dialog_title("接続先を確認"))
-                    .child(div().mt(px(6.)).w6().child(name.to_owned()))
-                    .child(p.caption(address.to_owned()).mono()),
+                    .p(px(20.)).child(first_step::connected_mark(p,36.)).child(p.dialog_title("この PC とつなぎますか？").mt(px(14.))).child(div().f13().text_color(p.ink2).mt(px(6.)).child("つなぐと、この PC で動いている Pi の会話を読み、指示を送れるようになります。"))
+                    .child(p.group().mt(px(14.)).children([("名前",name),("アドレス",address)].into_iter().enumerate().map(|(i,(key,value))|div().flex().items_center().h(px(40.)).px(px(14.)).gap(px(12.)).when(i>0,|d|d.border_t_1().border_color(p.line)).child(p.caption(key).w(px(64.))).child(div().min_w_0().flex_1().truncate().when(i>0,|d|d.mono()).child(value.to_owned()))))),
             )
             .child(
                 p.dialog_foot()
@@ -781,7 +778,7 @@ impl Desktop {
                         ring(&accept).child(
                             Button::new("pair")
                                 .primary()
-                                .label("この接続先を登録")
+                                .label("この PC を登録")
                                 .disabled(self.pairing)
                                 .on_click(cx.listener(|this, _, w, cx| {
                                     this.pair(cx);
@@ -953,12 +950,39 @@ impl Render for Desktop {
             .h_full();
         let is_new = matches!(nav.read(cx).route, Route::New(_));
         let panel = self.other_panel(&nav, &p, w, cx);
-        let (new_pi, panel) = if is_new { (panel, None) } else { (None, panel) };
+        // 新しい Pi から戻ったとき、会話と右ペインのページ世代・選択を復元する。
+        // GPUI の keyed state は連続するフレームだけ有効。裏の要素は配置も描画もしない。
+        if is_new && let Some(key) = editor.clone() {
+            self.chat_area(div(), key, question.clone(), &p, w, cx);
+        }
         let stage = if let Some(panel) = panel {
-            main.child(panel)
+            main.child(panel.when(is_new, |d| {
+                d.track_focus(&self.modal_focus)
+                    .debug_selector(|| "new-pi-page".into())
+            }))
         } else if first {
-            main.child(self.page_header(None, &p, w, cx))
-                .child(self.first_screen(&nav, &p, cx))
+            let panel = main
+                .child(self.page_header(None, &p, w, cx))
+                .child(self.first_screen(&nav, &p, w, cx));
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .when(layout == Layout::Wide, |d| {
+                    d.child(
+                        div()
+                            .id("pair-intro")
+                            .overflow_y_scroll()
+                            .w(relative(0.417))
+                            .max_w(px(600.))
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .px(px(48.))
+                            .child(first_step::pair_intro(&p).my_auto().flex_none().py(px(24.))),
+                    )
+                })
+                .child(panel)
         } else if let Some(key) = editor {
             self.chat_area(main, key, question, &p, w, cx)
         } else if let Some(hint) = self.reconnect_hint() {
@@ -999,17 +1023,6 @@ impl Render for Desktop {
             }),
         );
         let (panes, mut sidebar) = self.panes(layout, side, stage, &p, cx);
-        let mut new_pi = new_pi.map(|panel| {
-            p.scrim().items_center().justify_center().child(
-                p.dialog()
-                    .id("new-pi-dialog")
-                    .debug_selector(|| "new-pi-dialog".into())
-                    .track_focus(&self.modal_focus)
-                    .w(px(560.))
-                    .h(relative(0.86))
-                    .child(panel),
-            )
-        });
         let stack = self.overlay_stack(w, cx).clone();
         let mut root = keys::listeners(root, cx)
             .relative()
@@ -1028,7 +1041,7 @@ impl Render for Desktop {
                     .editor()
                     .map(|k| self.sheet_overlay(&k, &p, w, cx).into_any_element()),
                 Sidebar => sidebar.take().map(IntoElement::into_any_element),
-                Route => new_pi.take().map(IntoElement::into_any_element),
+                Route => None,
                 Palette => self
                     .command_palette(&p, cx)
                     .map(IntoElement::into_any_element),
@@ -2442,7 +2455,7 @@ mod key_tests {
             w.simulate_input("/tmp/project");
             w.run_until_parked();
             let button = w.debug_bounds("spawn").unwrap();
-            let dialog = w.debug_bounds("new-pi-dialog").unwrap();
+            let dialog = w.debug_bounds("new-pi-page").unwrap();
             assert!(dialog.bottom() <= px(height) && button.is_contained_within(&dialog));
             let scroll = nav.read_with(w, |n, _| n.scroll.clone());
             assert!(scroll.bounds().bottom() <= button.top());
