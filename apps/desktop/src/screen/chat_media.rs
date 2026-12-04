@@ -867,6 +867,10 @@ impl Viewer {
         )
     }
 }
+fn image_count_error(count: usize, room: Option<usize>, limit: usize) -> Option<String> {
+    room.filter(|room| count > *room)
+        .map(|_| format!("画像は {limit} 枚までです。"))
+}
 pub(super) enum ImageInput {
     Files(Vec<std::path::PathBuf>),
     Clipboard(ClipboardImageReader),
@@ -882,18 +886,17 @@ impl Desktop {
         if self.overlay_open(w, cx) || !page.visible(self) {
             return;
         }
+        let count = match &source {
+            ImageInput::Files(paths) => paths.len(),
+            ImageInput::Clipboard(_) => 1,
+        };
         if let Ok(key) = page.editor()
-            && let Some(room) = self.image_room(key)
+            && let Some(reason) =
+                image_count_error(count, self.image_room(key), self.image_limit(key))
         {
-            let count = match &source {
-                ImageInput::Files(paths) => paths.len(),
-                ImageInput::Clipboard(_) => 1,
-            };
-            if count > room {
-                self.notice = format!("画像は {} 枚までです。", self.image_limit(key));
-                cx.notify();
-                return;
-            }
+            self.notice = reason;
+            cx.notify();
+            return;
         }
         let ticket = match self.start_picker(page) {
             Ok(t) => t,
@@ -953,6 +956,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Button {
         let room = self.image_room(key);
+        let limit = self.image_limit(key);
         let pg = page.clone();
         Button::icon("pick-images", "plus")
             .debug_selector(|| "pick-images".into())
@@ -980,12 +984,21 @@ impl Desktop {
                 });
                 let pg = pg.clone();
                 cx.spawn(async move |this, cx| {
+                    let mut limit_error = None;
                     let result = match paths.await {
-                        Ok(Ok(Some(paths))) => cx
-                            .background_executor()
-                            .spawn(async move { ticket.encode(&paths).map(|v| (ticket, v)) })
-                            .await
-                            .map(Some),
+                        Ok(Ok(Some(paths))) => {
+                            limit_error = image_count_error(paths.len(), room, limit);
+                            if limit_error.is_some() {
+                                Err(Error::Blocked)
+                            } else {
+                                cx.background_executor()
+                                    .spawn(
+                                        async move { ticket.encode(&paths).map(|v| (ticket, v)) },
+                                    )
+                                    .await
+                                    .map(Some)
+                            }
+                        }
                         Ok(Ok(None)) => Ok(None),
                         _ => Err(Error::Unsupported),
                     };
@@ -995,7 +1008,8 @@ impl Desktop {
                                 r.map_or(Ok(()), |(ticket, v)| this.finish_picker(ticket, v))
                             })
                         {
-                            this.notice = format!("画像を追加できません: {e}")
+                            this.notice =
+                                limit_error.unwrap_or_else(|| format!("画像を追加できません: {e}"))
                         }
                         cx.notify()
                     });
