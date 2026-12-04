@@ -1007,6 +1007,18 @@ async def demo(lab, binary):
             ],
         ),
     ]
+    # Desktop v2 visual fixtures; never change the shared mobile demo history.
+    if os.environ.get("PIMATE_DEMO_SCREENS") == "chat":
+        servers.append(await pi(run, "failed", "/home/me/work/api", name="依存の更新", seed=[
+            ("user", "依存を更新してテストして", {}),
+            ("assistant", "", dict(toolCalls=[bash], stopReason="toolUse")),
+            ("tool_result", "> vitest run\nDependency conflict: eslint@10\nCommand exited with code 1", dict(toolName="bash", toolCallId=bash["id"], isError=True)),
+            ("assistant", "", dict(stopReason="error", errorMessage="依存の競合でテストが失敗しました。")),
+        ]))
+        servers.append(await pi(run, "rich", "/home/me/code/website", name="表示の確認", seed=[
+            ("user", "この画面を確認して", dict(images=[preview(0)], imageCount=1)),
+            ("assistant", "幅ごとの確認結果です。\n\n| 幅 | 結果 |\n| --- | --- |\n| 1440px | OK |\n| 768px | OK |\n\n```css\n@media (max-width: 768px) {\n  .sidebar { display: none; }\n}\n```\n\n![修正前](out/before.png) ![修正後](out/after.png)", dict(model=MODEL,stopReason="stop")),
+        ]))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -1040,8 +1052,8 @@ async def demo(lab, binary):
         loop.add_signal_handler(signal.SIGUSR2, hooks["attach"][1])
         print(f"pid {os.getpid()}（kill -USR1: edge で PC の /resume、kill -USR2: attach の PC の画面を閉じる）", flush=True)
         if mode := os.environ.get("PIMATE_DEMO_SCREENS"):
-            if mode not in {"list", "empty", "reconnect"}:
-                raise ValueError("PIMATE_DEMO_SCREENS must be list, empty or reconnect")
+            if mode not in {"list", "empty", "reconnect", "chat"}:
+                raise ValueError("PIMATE_DEMO_SCREENS must be list, empty, reconnect or chat")
             fixture = await asyncio.create_subprocess_exec(
                 "node", ROOT / "scripts/android-screen-fixture.cjs", str(port), mode,
                 stdout=asyncio.subprocess.PIPE,

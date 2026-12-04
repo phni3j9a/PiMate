@@ -98,14 +98,15 @@ impl Desktop {
         if req.read(cx).task.is_none() {
             load(&req, page.clone(), cx)
         }
-        let mut list = div()
+        let mut list = p
+            .popover()
             .id("command-candidates")
             .overflow_y_scroll()
-            .max_h(rems(9.))
+            .max_h(rems(14.))
             .flex()
             .flex_col()
-            .px_4()
-            .py_1();
+            .w(px(520.))
+            .max_w_full();
         match req.read(cx).result {
             None => return (Some(list.child(p.caption("コマンド候補を取得中…"))), None),
             Some(Err(e)) => {
@@ -175,15 +176,62 @@ impl Desktop {
                 });
             list = list.child(
                 Button::new(("candidate", i))
-                    .row()
+                    .menu()
+                    .flex_none()
+                    .h(px(34.))
                     .selected(ix == i)
                     .debug_selector(|| format!("command-choice-{i}"))
-                    .label(format!("/{name}　{description}"))
+                    .child(
+                        div()
+                            .mono()
+                            .f(12.5, 18.)
+                            .w(px(132.))
+                            .truncate()
+                            .child(format!("/{name}")),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .f12()
+                            .text_color(p.ink3)
+                            .child(description.to_owned()),
+                    )
+                    .child(
+                        div().flex_none().f11().text_color(p.ink3).child(
+                            match value["source"].as_str() {
+                                Some("builtin") | None => "組み込み",
+                                Some("skill") => "Skill",
+                                Some("extension") => "Extension",
+                                Some(other) => other,
+                            }
+                            .to_owned(),
+                        ),
+                    )
                     .on_click(cx.listener(move |app, _, w, cx| {
                         shared.accept(app, &shared.names[i], w, cx)
                     })),
             );
         }
-        (Some(list), Some(candidates))
+        (
+            Some(
+                list.child(p.separator()).child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .items_center()
+                        .f11()
+                        .text_color(p.ink3)
+                        .child(p.kbd(["↑", "↓"]))
+                        .child("選ぶ")
+                        .child(p.kbd(["Tab", "↩"]))
+                        .child("補完")
+                        .child(div().flex_1())
+                        .child("選んでも自動送信しません"),
+                ),
+            ),
+            Some(candidates),
+        )
     }
 }

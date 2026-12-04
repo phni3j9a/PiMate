@@ -117,7 +117,10 @@ fn meta_line(v: &Value, now: u64) -> Option<String> {
     if meta.is_empty() {
         return None;
     }
-    if let Some(t) = v["timestamp"].as_u64().filter(|t| now >= t + 3_600_000) {
+    if let Some(t) = v["timestamp"]
+        .as_u64()
+        .filter(|t| now.saturating_sub(*t) >= 3_600_000)
+    {
         let ago = super::ago(now, t);
         meta.insert(0, if ago == "昨日" { ago } else { ago + "前" });
     }
@@ -276,8 +279,13 @@ impl LayoutRows {
                     || v["thinking"].as_str().is_some_and(|t| !t.is_empty());
             }
             let (id, first) = &entries[begin];
-            let summary =
-                first["kind"] == "user" && (work || calls > 0) && (begin != current || !running);
+            let failed = rows
+                .iter()
+                .any(|&idx| entries[idx].1["stopReason"] == "error");
+            let summary = !failed
+                && first["kind"] == "user"
+                && (work || calls > 0)
+                && (begin != current || !running);
             if summary {
                 layout.summaries.insert(
                     begin,
@@ -294,7 +302,7 @@ impl LayoutRows {
             for idx in rows {
                 let v = &entries[idx].1;
                 if !show {
-                    if v["kind"] == "tool_result" {
+                    if v["kind"] == "tool_result" && v["isError"] != true {
                         continue;
                     }
                     if v["kind"] == "assistant" {
@@ -365,18 +373,26 @@ enum RowKind {
     Answer,
     Tool,
 }
+#[derive(Clone, Copy)]
+struct TurnClock {
+    revision: u64,
+    observed: Option<u64>,
+    start: Option<u64>,
+}
 // Both the virtual rows and their measured scroll position belong to the editor, not a panel.
 pub(crate) struct History {
     pub(super) key: EditorKey,
     pub(super) scroll: ListState,
     conversation: Entity<Conversation>,
     _observe: Subscription,
+    since: std::cell::Cell<Option<TurnClock>>,
 }
 impl History {
     pub(super) fn new(key: EditorKey, cx: &mut Context<Desktop>) -> Self {
         let conversation = cx.new(|_| Conversation::default());
         Self {
             key,
+            since: Default::default(),
             scroll: transcript(),
             _observe: cx.observe(&conversation, |_, _, cx| cx.notify()),
             conversation,
@@ -496,15 +512,20 @@ impl Conversation {
     /// 会話が表示範囲に収まるとき、先頭の行の上に空ける高さを測り直す。変わったら true。
     fn measure_lead(&mut self, list: &ListState) -> bool {
         let n = list.item_count();
-        let lead = match (
-            list.bounds_for_item(0),
-            n.checked_sub(1).and_then(|i| list.bounds_for_item(i)),
-        ) {
-            (Some(first), Some(last)) => {
-                let content = last.bottom() - first.top() - self.lead;
-                (list.viewport_bounds().size.height - content).max(px(0.))
+        // Do not change the first row’s padding under a reader selecting a growing answer.
+        let lead = if self.stream_tail.is_some() {
+            px(0.)
+        } else {
+            match (
+                list.bounds_for_item(0),
+                n.checked_sub(1).and_then(|i| list.bounds_for_item(i)),
+            ) {
+                (Some(first), Some(last)) => {
+                    let content = last.bottom() - first.top() - self.lead;
+                    (list.viewport_bounds().size.height - content).max(px(0.))
+                }
+                _ => px(0.),
             }
-            _ => px(0.),
         };
         let changed = (lead - self.lead).abs() > px(0.5);
         if changed {
@@ -918,6 +939,34 @@ pub(super) fn slip(p: &Colors, kind: Option<State>) -> Div {
 }
 
 impl Desktop {
+    pub(super) fn turn_elapsed(&self, host: &str, id: &str) -> Option<String> {
+        let r = &self.machines.get(host)?.rows;
+        let h = self.history.as_ref()?;
+        if h.key.host != host
+            || h.key.instance != id
+            || !r.agent_active()
+            || r.editor(host, id).as_ref() != Some(&h.key)
+        {
+            return None;
+        }
+        let observed = r.get("view", "runningSince").as_u64();
+        let since = match h.since.get() {
+            Some(clock) if clock.revision == r.entry_revision && clock.observed == observed => {
+                clock.start
+            }
+            _ => {
+                let since = running_since(r);
+                h.since.set(Some(TurnClock {
+                    revision: r.entry_revision,
+                    observed,
+                    start: since,
+                }));
+                since
+            }
+        }?;
+        let now = chrono::Utc::now().timestamp_millis() as u64;
+        now.checked_sub(since).map(elapsed)
+    }
     /// 何もない会話の案内（mock の Empty）: コマンド・ファイル・画像の 3 つの入口。
     fn empty_conversation(&self, key: &EditorKey, p: &Colors) -> AnyElement {
         let rows = &self.machines[&key.host].rows;

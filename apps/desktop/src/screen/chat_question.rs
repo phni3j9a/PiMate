@@ -105,17 +105,36 @@ impl Desktop {
             .id("question-card")
             .key_context("QuestionCard")
             .debug_selector(|| "question-card".into())
-            .max_h(rems(18.))
+            .max_h(w.viewport_size().height * 0.46)
             .overflow_y_scroll()
             .mx_4()
-            .py_3()
-            .px_4()
+            .my(px(6.))
+            .p(px(7.))
             .bg(p.raised)
-            .rounded(px(theme::R_ROW))
-            .child(p.caption("Pi からの質問").text_color(p.wait_ink))
+            .rounded(px(theme::R_CARD))
+            .shadow(p.shadow_card())
             .child(
                 div()
-                    .font_weight(FontWeight::BOLD)
+                    .px(px(10.))
+                    .mt(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(p.pixel(State::Wait))
+                    .child(
+                        div()
+                            .f12()
+                            .w6()
+                            .text_color(p.wait_ink)
+                            .child("Pi からの質問"),
+                    ),
+            )
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(7.))
+                    .f15()
+                    .w6()
                     .child(q["title"].as_str().unwrap_or("入力待ち").to_owned()),
             );
         let kind = q["kind"].as_str().unwrap_or("");
@@ -208,52 +227,58 @@ impl Desktop {
                         let name = &names[j];
                         let checked =
                             selected.contains(name) && (!custom || multiple || text.is_empty());
-                        let label = format!("{}  {name}", j + 1);
                         let select = choose_at.clone();
                         let target = focus.clone();
-                        let app = cx.weak_entity();
-                        let click = move |_: &bool, w: &mut Window, cx: &mut App| {
-                            let _ = app.update(cx, |app, cx| {
-                                select(app, j, true, w, cx);
-                                w.focus(&target);
-                            });
-                        };
-                        let id = SharedString::from(format!("answer:{i}:{j}"));
-                        let opt = if multiple {
-                            gpui_component::checkbox::Checkbox::new(id)
-                                .tab_stop(false)
-                                .checked(checked)
-                                .small()
-                                .label(label)
-                                .disabled(form.read(cx).busy)
-                                .on_click(click)
-                                .into_any_element()
-                        } else {
-                            gpui_component::radio::Radio::new(id)
-                                .checked(checked)
-                                .small()
-                                .tab_stop(false)
-                                .label(label)
-                                .disabled(form.read(cx).busy)
-                                .on_click(click)
-                                .into_any_element()
-                        };
+                        let cursor =
+                            focus.contains_focused(w, cx) && form.read(cx).cursor[i] == Some(j);
                         options = options.child(
-                            div()
+                            Button::new(SharedString::from(format!("answer:{i}:{j}")))
+                                .row()
+                                .tab_stop(false)
+                                .disabled(form.read(cx).busy)
                                 .debug_selector(move || format!("choice-{i}-{j}-{checked}"))
-                                .py_1()
-                                .px_2()
-                                .when(
-                                    focus.contains_focused(w, cx)
-                                        && form.read(cx).cursor[i] == Some(j),
-                                    |d| d.bg(p.sel_panel),
+                                .w_full()
+                                .px(px(10.))
+                                .py(px(6.))
+                                .gap(px(10.))
+                                .items_start()
+                                .rounded(px(theme::R_ROW))
+                                .when(checked || cursor, |b| {
+                                    b.bg(p.panel).shadow(vec![theme::edge(1., p.accent)])
+                                })
+                                .child(if multiple {
+                                    div()
+                                        .mt(px(2.))
+                                        .size(px(15.))
+                                        .rounded(px(3.))
+                                        .border_1()
+                                        .border_color(if checked {
+                                            p.accent
+                                        } else {
+                                            p.line_strong
+                                        })
+                                        .when(checked, |d| {
+                                            d.bg(p.accent).child(icon("check", 12., p.on_accent))
+                                        })
+                                } else {
+                                    div().mt(px(2.)).child(p.radio(checked))
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(div().f13().w5().child(name.clone()))
+                                        .children(
+                                            o["description"]
+                                                .as_str()
+                                                .map(|d| p.caption(d.to_owned())),
+                                        ),
                                 )
-                                .child(opt)
-                                .children(
-                                    o["description"]
-                                        .as_str()
-                                        .map(|d| p.caption(d.to_owned()).pl_5()),
-                                ),
+                                .when(j < 9, |b| b.child(p.kbd([&(j + 1).to_string()[..]])))
+                                .on_click(cx.listener(move |app, _, w, cx| {
+                                    select(app, j, true, w, cx);
+                                    w.focus(&target);
+                                })),
                         );
                     }
                     card = card.child(options);
@@ -272,7 +297,17 @@ impl Desktop {
                     .into_any_element();
             }
         }
-        let mut actions = div().mt_2().flex().gap_2();
+        let mut actions = div()
+            .mt_2()
+            .px(px(6.))
+            .pb(px(4.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(matches!(kind, "select" | "questionnaire"), |d| {
+                d.child(p.kbd(["↑", "↓"])).child(p.caption("選ぶ"))
+            })
+            .child(div().flex_1());
         for yes in [false, true] {
             let f = form.clone();
             let pg = page.clone();
@@ -368,9 +403,9 @@ impl Desktop {
             }
             actions = actions.child(
                 (if yes {
-                    Button::new("answer").primary()
+                    Button::new("answer").primary().small()
                 } else {
-                    Button::new("cancel-answer")
+                    Button::new("cancel-answer").quiet().small()
                 })
                 .label(match (yes, label_kind.as_str()) {
                     (true, "confirm") => "はい",
@@ -378,6 +413,7 @@ impl Desktop {
                     (true, _) => "回答する",
                     _ => "キャンセル",
                 })
+                .when(yes, |b| b.child(p.kbd([ui::MOD, "↩"])))
                 .disabled(form.read(cx).busy || (yes && !valid))
                 .on_click(cx.listener(move |this, _, w, cx| respond(this, w, cx))),
             );
@@ -397,18 +433,7 @@ impl Desktop {
                     .collect::<Vec<_>>()
             },
         );
-        let hint = if cfg!(target_os = "macos") {
-            "⌘+Enter で回答"
-        } else {
-            "Ctrl+Enter で回答"
-        };
-        card.child(p.caption(if matches!(kind, "select" | "questionnaire") {
-            format!("数字・↑↓ で選択　{hint}")
-        } else {
-            hint.into()
-        }))
-        .child(actions)
-        .into_any_element()
+        card.child(actions).into_any_element()
     }
 }
 #[cfg(test)]

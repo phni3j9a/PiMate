@@ -6,6 +6,7 @@ use state::{
     images::{Source, history_count, history_source},
 };
 use std::io::Cursor;
+type OnViewerClose = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// タイルの高さ（mock の Rich）。幅は画像の縦横比で決める。
 pub(crate) const TILE_ANSWER: f32 = 116.;
@@ -582,7 +583,7 @@ impl Viewer {
     pub(super) fn photo(
         viewer: &Entity<Self>,
         focus: &FocusHandle,
-        closed: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
+        closed: OnViewerClose,
         p: &Colors,
         w: &mut Window,
         cx: &mut App,

@@ -25,7 +25,7 @@ use super::*;
 pub(crate) use chat_review::Inspector;
 pub(crate) use conversation::History;
 use gpui_component::{
-    Disableable, Sizable, WindowExt,
+    WindowExt,
     input::{Enter, Input},
     scroll::ScrollableElement,
 };
@@ -207,7 +207,8 @@ impl Desktop {
         };
         let sub = div()
             .flex()
-            .child(status.min_w_0().truncate())
+            .flex_wrap()
+            .child(status.min_w_0().max_w_full().truncate())
             .children(match v["origin"].as_str() {
                 Some("mobile") => Some(note("スマホで起動".into(), p.ink3)),
                 Some("grok-bot") => Some(note("Grok Bot".into(), p.ink3)),
@@ -243,7 +244,8 @@ impl Desktop {
                 state,
                 pi_title(v, id).to_owned(),
                 if state == State::Run {
-                    "作業中".into()
+                    self.turn_elapsed(&h.id, id)
+                        .unwrap_or_else(|| "作業中".into())
                 } else {
                     v["updatedAt"]
                         .as_u64()
@@ -962,7 +964,7 @@ impl Render for Desktop {
                 .child(self.first_screen(&nav, &p, cx))
         } else if let Some(key) = editor {
             self.chat_area(main, key, question, &p, w, cx)
-        } else if let Some(hint) = self.reconnect_hint() {
+        } else if let Some(hint) = self.reconnect_hint(&p) {
             main.child(self.page_header(None, &p, w, cx))
                 .children(self.notices(&p, cx))
                 .child(hint)
@@ -1566,6 +1568,25 @@ mod key_tests {
         });
         w.run_until_parked();
     }
+    // Composer shortcuts require an editable conversation; open_chat also serves waiting-card tests.
+    fn finish_question(app: &gpui::Entity<super::Desktop>, w: &mut gpui::VisualTestContext) {
+        app.update(w, |app, cx| {
+            let id = &app.selected.as_ref().unwrap().0;
+            let m = app.machines.get_mut(id).unwrap();
+            m.rows.apply(
+                (
+                    m.conn.snapshot().revision.max(1) + 1,
+                    vec![pimate_core::Change::Remove {
+                        collection: "question".into(),
+                        id: "q".into(),
+                    }],
+                ),
+                || unreachable!(),
+            );
+            cx.notify();
+        });
+        w.run_until_parked();
+    }
     fn press(w: &mut gpui::VisualTestContext, keys: &str) {
         for key in keys.split_whitespace() {
             w.simulate_keystrokes(key);
@@ -1995,6 +2016,7 @@ mod key_tests {
     fn inspector_keeps_composer_and_marked_text(cx: &mut gpui::TestAppContext) {
         use gpui::EntityInputHandler;
         let (app, w, _) = tests::open_chat(cx);
+        finish_question(&app, w);
         w.update(|_, cx| keys::init(cx));
         w.simulate_keystrokes("secondary-l d");
         let input = app.read_with(w, |d, _| d.input.as_ref().unwrap().1.clone());
@@ -2179,6 +2201,7 @@ mod key_tests {
     #[gpui::test]
     fn focused_composer_replaced_by_review_still_receives_pane_keys(cx: &mut gpui::TestAppContext) {
         let (app, w, _) = tests::open_chat(cx);
+        finish_question(&app, w);
         w.update(|_, cx| keys::init(cx));
         w.simulate_keystrokes("secondary-l secondary-shift-d f6");
         assert!(w.update(|w, cx| app.read(cx).side_focus.is_focused(w)));
@@ -2692,6 +2715,7 @@ mod key_tests {
     #[gpui::test]
     fn pairing_confirmation_keeps_enter_off_the_composer(cx: &mut gpui::TestAppContext) {
         let (app, w, _) = tests::open_chat(cx);
+        finish_question(&app, w);
         w.update(|_, cx| keys::init(cx));
         w.simulate_keystrokes("secondary-l d");
         app.update(w, |d, cx| {
@@ -2782,6 +2806,7 @@ mod key_tests {
                 .unwrap()
         });
         assert_eq!(second.as_deref(), Some("abort"));
+        finish_question(&app, w);
         w.simulate_keystrokes("secondary-l shift-enter");
         assert_eq!(
             app.read_with(w, |d, cx| d
