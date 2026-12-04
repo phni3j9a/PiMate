@@ -35,6 +35,102 @@ pub(super) enum State {
     Off,
 }
 
+#[derive(IntoElement)]
+struct Spinner;
+
+#[derive(Default)]
+pub(super) struct SpinnerClock {
+    tick: Option<Task<()>>,
+    caret: bool,
+    pub(super) phase: u8,
+}
+impl RenderOnce for Spinner {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        w.use_state(cx, |_, cx| cx.new(|_| SpinnerClock::default()))
+            .read(cx)
+            .clone()
+    }
+}
+impl Render for SpinnerClock {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let phase = self.phase;
+        let clock = cx.entity();
+        if self.caret {
+            let color = Colors::of(cx).accent;
+            return canvas(
+                |_, _, _| (),
+                move |_, _, w, cx| {
+                    let visible: Vec<_> = w
+                        .marked_paint_bounds(OUTPUT_CARET)
+                        .filter(|h| h.allows_animation(w))
+                        .cloned()
+                        .collect();
+                    if !visible.is_empty() {
+                        clock.update(cx, |c, cx| c.schedule(500, cx));
+                    }
+                    if phase.is_multiple_of(2) {
+                        for h in visible {
+                            w.with_content_mask(Some(h.content_mask), |w| {
+                                w.paint_quad(fill(h.bounds, color).corner_radii(px(1.)))
+                            });
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element();
+        }
+        let color = Colors::of(cx).run;
+        canvas(
+            |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, w, cx| {
+                if hitbox.allows_animation(w) {
+                    clock.update(cx, |clock, cx| clock.schedule(250, cx));
+                }
+                for (i, (x, y)) in [(0., 0.), (6., 0.), (6., 6.), (0., 6.)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let alpha = [1., 0.34, 0.56, 0.78][(4 + i - usize::from(phase)) % 4];
+                    w.paint_quad(
+                        fill(
+                            Bounds::new(bounds.origin + point(px(x), px(y)), size(px(4.), px(4.))),
+                            color.opacity(alpha),
+                        )
+                        .corner_radii(px(1.)),
+                    );
+                }
+            },
+        )
+        .size(px(10.))
+        .into_any_element()
+    }
+}
+pub(super) const OUTPUT_CARET: &str = "tool-output-caret";
+impl SpinnerClock {
+    pub(super) fn caret() -> Self {
+        Self {
+            caret: true,
+            ..Default::default()
+        }
+    }
+    pub(super) fn schedule(&mut self, ms: u64, cx: &mut Context<Self>) {
+        if self.tick.is_some() {
+            return;
+        }
+        self.tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(ms))
+                .await;
+            let _ = this.update(cx, |clock, cx| {
+                clock.tick = None;
+                clock.phase = (clock.phase + 1) % 4;
+                cx.notify();
+            });
+        }));
+    }
+}
 // ── 印・メーター ────────────────────────────────────────
 #[allow(dead_code)] // メーター・スイッチなどは段階2以降の画面で使う（見本は --gallery）。
 impl Colors {
@@ -76,24 +172,7 @@ impl Colors {
             .justify_center();
         let square = |size: f32, radius: f32| div().size(px(size)).rounded(px(radius));
         match state {
-            State::Run => {
-                // 升は時計回りに 左上0 → 右上1 → 右下2 → 左下3。いちばん明るい升が位相ごとに 1 つ進む。
-                const TRAIL: [f32; 4] = [1., 0.34, 0.56, 0.78];
-                let cell = |turn: u8| {
-                    square(4., 1.).bg(self
-                        .run
-                        .opacity(TRAIL[usize::from((turn + 4 - self.phase % 4) % 4)]))
-                };
-                let row = |a, b| div().flex().gap(px(2.)).child(cell(a)).child(cell(b));
-                frame.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(row(0, 1))
-                        .child(row(3, 2)),
-                )
-            }
+            State::Run => frame.child(Spinner),
             State::Wait => frame.child(square(8., 2.).bg(self.wait)),
             State::Fail => frame.child(square(8., 2.).bg(self.fail)),
             State::Done => frame.child(square(8., 2.).bg(self.run)),
@@ -653,6 +732,7 @@ pub(crate) struct Button {
     on_click: Option<Click>,
     tab_stop: bool,
     show_focus: bool,
+    focus: Option<FocusHandle>,
 }
 type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 #[allow(dead_code)] // 種類の一部は段階2以降の画面で使う（見本は --gallery）。
@@ -678,6 +758,7 @@ impl Button {
             on_click: None,
             tab_stop: true,
             show_focus: false,
+            focus: None,
         }
     }
     /// アイコンだけのボタン（28px）。意味が分かるよう `.tooltip()` を必ず付ける。
@@ -766,6 +847,10 @@ impl Button {
         self.disabled = disabled;
         self
     }
+    pub(super) fn persistent_focus(mut self, f: FocusHandle) -> Self {
+        self.focus = Some(f);
+        self
+    }
     /// false にすると Tab で止まらない（入力欄の横の送信など）。
     pub(super) fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
@@ -803,10 +888,11 @@ impl InteractiveElement for Button {
 impl RenderOnce for Button {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = Colors::of(cx);
-        let focus = w
-            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let focus = self.focus.unwrap_or_else(|| {
+            w.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
         let (kind, on, off) = (self.kind, self.selected, self.disabled);
         let clear = gpui::transparent_black();
         let hover = p.hover(self.on_base);
@@ -1190,4 +1276,30 @@ pub(super) fn window_controls(p: &Colors, w: &Window) -> Option<Div> {
             )
             .child(button("window-close", "x", "閉じる").on_click(|_, w, _| w.remove_window())),
     )
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::SpinnerClock;
+    use gpui::prelude::*;
+    #[gpui::test]
+    fn spinner_schedules_only_one_tick_per_visible_paint(cx: &mut gpui::TestAppContext) {
+        let clock = cx.new(|_| SpinnerClock::default());
+        clock.update(cx, |clock, cx| {
+            clock.schedule(250, cx);
+            clock.schedule(250, cx);
+        });
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(249));
+        clock.read_with(cx, |c, _| assert_eq!(c.phase, 0));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(1));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        clock.read_with(cx, |c, _| {
+            assert_eq!(c.phase, 1);
+            assert!(c.tick.is_none());
+        });
+    }
 }

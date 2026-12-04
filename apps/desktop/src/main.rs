@@ -1,4 +1,5 @@
 mod markdown;
+mod markdown_chunks;
 mod model;
 mod screen;
 pub(crate) mod state;
@@ -28,8 +29,7 @@ struct Desktop {
     state: state::DesktopState,
     core: Arc<Core>,
     reload_task: Option<Task<()>>,
-    spinner_tick: Option<Task<()>>,
-    spinner_phase: u8,
+    stream_repaint: Option<Task<()>>,
     hosts: Vec<Host>,
     machines: BTreeMap<String, Machine>,
     selected: Option<(String, String)>,
@@ -115,8 +115,7 @@ impl Desktop {
             core,
             state: Default::default(),
             reload_task: None,
-            spinner_tick: None,
-            spinner_phase: 0,
+            stream_repaint: None,
             hosts: vec![],
             machines: Default::default(),
             selected: None,
@@ -290,6 +289,10 @@ impl Desktop {
                         if !generation.ptr_eq(&Arc::downgrade(&m.conn)) {
                             return;
                         }
+                        let text_only = batch.1.iter().all(|change| {
+                            matches!(change, pimate_core::Change::Upsert(item)
+                                if item.collection == "stream" && matches!(item.id.as_str(), "text" | "thinking"))
+                        });
                         m.apply(batch, &mut this.state.instructions);
                         this.state.reconcile_notices(&id, &m.rows);
                         if old != this.editor() {
@@ -297,7 +300,22 @@ impl Desktop {
                             this.notice.clear();
                             this.input = None;
                         }
-                        cx.notify()
+                        if text_only {
+                            if this.stream_repaint.is_none() {
+                                this.stream_repaint = Some(cx.spawn(async |this, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(100))
+                                        .await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.stream_repaint = None;
+                                        cx.notify();
+                                    });
+                                }));
+                            }
+                        } else {
+                            this.stream_repaint = None;
+                            cx.notify();
+                        }
                     })
                     .is_err()
                 {

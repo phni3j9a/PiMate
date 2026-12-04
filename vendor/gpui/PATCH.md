@@ -61,3 +61,12 @@ Linux の `ShapedGlyph.position` は advance による論理座標とし、GPOS 
 `open_type.rs` はタグと数値の所有者を辞書生成まで保持する。`as_CFTypeRef` は借用で、解放は Rust の所有者に任せる。辞書が retain した Create 規則の配列は生成側の参照を解放する。
 
 透明なタイトルバーだけではその下のカスタムヘッダー全体を移動に使えない。`MacWindow::start_window_move` は [performWindowDragWithEvent:](https://developer.apple.com/documentation/appkit/nswindow/performdrag(with:)) に元の押下イベントを渡す。ダブルクリックには既存の `titlebar_double_click` を使い、macOS の設定に従う。
+
+## 可視のアニメーション（#130）
+
+`Hitbox::allows_animation` は paint 時に prepaint 済みの hitbox 順とクリップを参照する。後から重なる入力を遮断する不透明なパネル（透明な scrim は除く）の下で、状態印・出力カーソルのタイマーを再予約しない。
+
+`Window::register_tab_stop` は仮想化で要素を組み立てないフレームでも、元の paint 順に既存の FocusHandle を登録する。フォーカスが移ると実際の要素を復元するのは呼び出し側の責任。
+
+角丸パネルは、描画用にクランプした最大角半径を使い、縦または横だけを縮めた2つの矩形で完全遮蔽を判定する。直線の縁に隠れた印は停止し、角付近の見える印は停止させない。
+`mark_paint_bounds` と `marked_paint_bounds` は、そのフレームに再利用した本文を含め、クリップ付きの位置を兄弟オーバーレイへ渡す。出力カーソルの通知を本文の祖先に送らずに点滅を描くために使用する。

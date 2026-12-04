@@ -2,6 +2,7 @@
 //! Markdown のブロック。色・文字・角丸はトークン（theme.rs）だけを使う。
 use super::chat_media::{Gallery, Media, Viewer};
 use super::*;
+use crate::markdown_chunks::{GROUP, Measurement};
 use pimate_markdown::{Block, Content, Inline};
 use std::{ops::Range, rc::Rc};
 
@@ -98,8 +99,8 @@ struct RichText {
     marks: Marks,
     chips: Vec<Range<usize>>,
     selected: Range<usize>,
-    /// 末尾の縦線。`Some(false)` は点滅の消えている間。
-    caret: Option<bool>,
+    /// 見えている間だけ点滅する出力末尾の縦線。
+    caret: bool,
     inner: Option<StyledText>,
     p: Colors,
 }
@@ -192,10 +193,24 @@ impl Element for RichText {
         _: &mut (),
         w: &mut Window,
         cx: &mut App,
-    ) {
-        if let Some(inner) = &mut self.inner {
-            inner.prepaint(None, None, bounds, &mut (), w, cx)
+    ) -> Self::PrepaintState {
+        let Some(inner) = self.inner.as_mut() else {
+            return;
+        };
+        inner.prepaint(None, None, bounds, &mut (), w, cx);
+        if !self.caret {
+            return;
         }
+        let layout = inner.layout();
+        let Some(end) = layout.position_for_index(self.text.len()) else {
+            return;
+        };
+        let h = px(13.);
+        let rect = Bounds::new(
+            end + point(px(6.), (layout.line_height() - h) / 2.),
+            size(px(2.), h),
+        );
+        w.mark_paint_bounds(ui::OUTPUT_CARET, rect);
     }
     fn paint(
         &mut self,
@@ -203,7 +218,7 @@ impl Element for RichText {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
-        _: &mut (),
+        _: &mut Self::PrepaintState,
         w: &mut Window,
         cx: &mut App,
     ) {
@@ -231,21 +246,6 @@ impl Element for RichText {
             }
         }
         inner.paint(None, None, bounds, &mut (), &mut (), w, cx);
-        if self.caret == Some(true)
-            && let Some(end) = layout.position_for_index(self.text.len())
-        {
-            let height = px(13.);
-            w.paint_quad(
-                fill(
-                    Bounds::new(
-                        end + point(px(6.), (line - height) / 2.),
-                        size(px(2.), height),
-                    ),
-                    self.p.accent,
-                )
-                .corner_radii(px(1.)),
-            );
-        }
     }
 }
 /// 範囲が占める行ごとの (行の上端, 左, 右)。折り返しをまたぐ範囲は行ごとに分ける。
@@ -282,7 +282,7 @@ fn selectable(
     marks: Marks,
     chips: Vec<Range<usize>>,
     links: Vec<(Range<usize>, String)>,
-    caret: Option<bool>,
+    live: bool,
     w: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -407,7 +407,7 @@ fn selectable(
             marks,
             chips,
             selected,
-            caret,
+            caret: live,
             inner: Some(styled),
             p,
         })
@@ -419,19 +419,19 @@ pub(super) fn pre(
     id: &str,
     text: SharedString,
     marks: Marks,
-    caret: Option<bool>,
+    live: bool,
     w: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     div()
         .whitespace_nowrap()
-        .child(selectable(id, text, marks, vec![], vec![], caret, w, cx))
+        .child(selectable(id, text, marks, vec![], vec![], live, w, cx))
         .into_any_element()
 }
 
 /// 飾りのない文（考えた内容・失敗の理由）。折り返し、選択してコピーできる。
 pub(super) fn plain(id: &str, text: SharedString, w: &mut Window, cx: &mut App) -> AnyElement {
-    selectable(id, text, [].into(), vec![], vec![], None, w, cx)
+    selectable(id, text, [].into(), vec![], vec![], false, w, cx)
 }
 fn line(id: &str, spans: &[Inline], w: &mut Window, cx: &mut App) -> AnyElement {
     let p = Colors::of(cx);
@@ -510,7 +510,7 @@ fn line(id: &str, spans: &[Inline], w: &mut Window, cx: &mut App) -> AnyElement 
             links.push((start..text.len(), url.to_string()));
         }
     }
-    selectable(id, text.into(), marks.into(), chips, links, None, w, cx)
+    selectable(id, text.into(), marks.into(), chips, links, false, w, cx)
 }
 
 fn rich_line(
@@ -662,6 +662,7 @@ pub(super) fn out_frame(p: &Colors) -> Div {
 }
 fn code_block(
     id: &str,
+    control: Option<&markdown::BlockControl>,
     text: &str,
     language: Option<&str>,
     w: &mut Window,
@@ -690,6 +691,7 @@ fn code_block(
                     .child(div().flex_1())
                     .child(
                         Button::new(SharedString::from(format!("copy-code:{id}")))
+                            .when_some(control, |b, c| b.persistent_focus(c.focus.clone()))
                             .ghost()
                             .h(px(24.))
                             .px(px(6.))
@@ -704,6 +706,7 @@ fn code_block(
             .child(
                 div()
                     .id(SharedString::from(format!("code-scroll:{id}")))
+                    .when_some(control, |d, c| d.track_scroll(&c.scroll))
                     .flex()
                     .overflow_x_scroll()
                     .px(px(11.))
@@ -711,7 +714,7 @@ fn code_block(
                     .mono()
                     .f(12., 20.)
                     .text_color(p.ink)
-                    .child(div().flex_none().child(pre(id, shown, marks, None, w, cx))),
+                    .child(div().flex_none().child(pre(id, shown, marks, false, w, cx))),
             ),
         move |m| m.item(context::copy("コードをコピー", menu.to_string())),
     )
@@ -720,6 +723,7 @@ fn code_block(
 pub(crate) fn block(
     parent: &str,
     b: &Block,
+    control: Option<&markdown::BlockControl>,
     viewer: Option<&Entity<Viewer>>,
     media: Option<(&Media, &Gallery)>,
     w: &mut Window,
@@ -741,18 +745,28 @@ pub(crate) fn block(
             .child(rich_line(&id, spans, media, w, cx))
             .into_any_element(),
         Content::Rule => div().h(px(1.)).my(px(4.)).bg(p.line).into_any_element(),
-        Content::Code { text, language } => code_block(&id, text, language.as_deref(), w, cx),
+        Content::Code { text, language } => {
+            code_block(&id, control, text, language.as_deref(), w, cx)
+        }
         Content::Quote(children) => col
             .gap(px(6.))
             .pl(px(12.))
             .border_l_2()
             .border_color(p.line_strong)
             .text_color(p.ink2)
-            .children(children.iter().map(|c| block(&id, c, viewer, media, w, cx)))
+            .children(
+                children
+                    .iter()
+                    .map(|c| block(&id, c, None, viewer, media, w, cx)),
+            )
             .into_any_element(),
         Content::Item { children, .. } => col
             .gap(px(2.))
-            .children(children.iter().map(|c| block(&id, c, viewer, media, w, cx)))
+            .children(
+                children
+                    .iter()
+                    .map(|c| block(&id, c, None, viewer, media, w, cx)),
+            )
             .into_any_element(),
         Content::List { start, items } => col
             .gap(px(2.))
@@ -792,39 +806,82 @@ pub(crate) fn block(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(block(&id, c, viewer, media, w, cx)),
+                            .child(block(&id, c, None, viewer, media, w, cx)),
                     )
             }))
             .into_any_element(),
-        Content::Table(t) => col
-            .gap(px(4.))
-            .child(table(&id, t, media, w, cx))
-            .when_some(viewer, |c, viewer| {
-                let viewer = viewer.clone();
-                let t = t.clone();
-                let g = media.map(|(_, g)| g.clone());
-                c.child(
-                    Button::new(SharedString::from(format!("expand:{id}")))
-                        .link()
-                        .muted()
-                        .lead("expand")
-                        .label("表を開く")
-                        .debug_selector(|| "open-markdown-table".into())
-                        .on_click(move |_, _, cx| {
-                            viewer.update(cx, |v, cx| {
-                                v.table = Some((t.clone(), g.clone()));
-                                cx.notify()
-                            })
-                        }),
-                )
-            })
-            .into_any_element(),
+        Content::Table(t) => {
+            let cached = w.use_keyed_state(
+                SharedString::from(format!("table-data:{id}")),
+                cx,
+                |_, _| TableData::new(t),
+            );
+            if cached.read(cx).table.as_ref() != t {
+                cached.update(cx, |data, _| *data = TableData::new(t));
+            }
+            let data = cached.read(cx).clone();
+            col.gap(px(4.))
+                .child(table(&id, &data, control.map(|c| &c.scroll), media, w, cx))
+                .when_some(viewer, |c, viewer| {
+                    let viewer = viewer.clone();
+                    let t = data.clone();
+                    let g = media.map(|(_, g)| g.clone());
+                    c.child(
+                        Button::new(SharedString::from(format!("expand:{id}")))
+                            .when_some(control, |b, c| b.persistent_focus(c.focus.clone()))
+                            .link()
+                            .muted()
+                            .lead("expand")
+                            .label("表を開く")
+                            .debug_selector(|| "open-markdown-table".into())
+                            .on_click(move |_, _, cx| {
+                                viewer.update(cx, |v, cx| {
+                                    v.table = Some((t.clone(), g.clone()));
+                                    cx.notify()
+                                })
+                            }),
+                    )
+                })
+                .into_any_element()
+        }
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct TableData {
+    pub table: Rc<pimate_markdown::Table>,
+    natural: Rc<[u64]>,
+    linked: Rc<[bool]>,
+}
+impl TableData {
+    fn new(t: &pimate_markdown::Table) -> Self {
+        let mut natural = vec![0; t.header.len()];
+        for row in std::iter::once(&t.header).chain(&t.rows) {
+            natural.resize(natural.len().max(row.len()), 0);
+            for (n, cell) in natural.iter_mut().zip(row) {
+                *n = (*n).max(pimate_markdown::cell_width(cell));
+            }
+        }
+        Self {
+            table: Rc::new(t.clone()),
+            natural: natural.into(),
+            linked: (0..=t.rows.len())
+                .step_by(GROUP)
+                .map(|start| {
+                    (start..(start + GROUP).min(t.rows.len() + 1)).any(|r| {
+                        (if r == 0 { &t.header } else { &t.rows[r - 1] })
+                            .iter()
+                            .any(|cell| crate::markdown::linked(cell))
+                    })
+                })
+                .collect(),
+        }
+    }
+}
 pub(crate) fn table(
     id: &str,
-    t: &pimate_markdown::Table,
+    data: &TableData,
+    offset: Option<&ScrollHandle>,
     media: Option<(&Media, &Gallery)>,
     w: &mut Window,
     cx: &mut App,
@@ -836,58 +893,94 @@ pub(crate) fn table(
         |_, _| px(0.),
     );
     let available = f32::from(*measured.read(cx));
-    let mut natural = vec![0; t.header.len()];
-    for row in std::iter::once(&t.header).chain(&t.rows) {
-        natural.resize(natural.len().max(row.len()), 0);
-        for (n, cell) in natural.iter_mut().zip(row) {
-            *n = (*n).max(pimate_markdown::cell_width(cell));
-        }
-    }
+    let natural = &data.natural;
     // 幅の計算はセルの余白を左右 8px と見ている。ここは 12px なので、その差を列ごとに足す。
     const EXTRA: f32 = 8.;
     let widths = pimate_markdown::table_widths(
-        &natural,
+        natural,
         (available - 2. - EXTRA * natural.len() as f32).max(0.) as f64,
         f32::from(w.rem_size()) as f64 / 16.,
     );
-    let scroll = div()
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .id(SharedString::from(format!("table:{id}")))
-        .overflow_x_scroll()
-        .border_1()
-        .border_color(p.line)
-        .rounded(px(theme::R_ROW))
-        .children(
-            std::iter::once(&t.header)
-                .chain(&t.rows)
-                .enumerate()
-                .map(|(r, row)| {
-                    div()
-                        .flex()
-                        .map(|v| {
-                            if r == 0 {
-                                v.bg(p.raised)
-                                    .rounded_t(px(theme::R_ROW - 1.))
-                                    .f(12., 18.)
-                                    .w6()
-                                    .text_color(p.ink2)
-                            } else {
-                                v.f13().text_color(p.ink).border_t_1().border_color(p.line)
-                            }
-                        })
-                        .children(row.iter().enumerate().map(|(k, s)| {
-                            div()
-                                .flex_none()
-                                .w(px(widths[k] as f32 + EXTRA))
-                                .px(px(12.))
-                                .py(px(7.))
-                                .child(rich_line(&format!("{id}/{r}/{k}"), s, media, w, cx))
-                        }))
+    let cache = w.use_keyed_state(
+        SharedString::from(format!("table-rows:{id}")),
+        cx,
+        |_, _| (data.table.clone(), Vec::<Measurement>::new(), -1.),
+    );
+    let heights = cache.update(cx, |(source, heights, width), _| {
+        if !Rc::ptr_eq(source, &data.table) || *width != available {
+            *source = data.table.clone();
+            *width = available;
+            *heights = (0..(data.table.rows.len() + 1).div_ceil(GROUP))
+                .map(|_| Measurement::default())
+                .collect();
+        }
+        heights.clone()
+    });
+    let grid_width: f32 = widths.iter().map(|n| *n as f32 + EXTRA).sum();
+    let scroll =
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .id(SharedString::from(format!("table:{id}")))
+            .when_some(offset, |d, offset| d.track_scroll(offset))
+            .overflow_x_scroll()
+            .border_1()
+            .border_color(p.line)
+            .rounded(px(theme::R_ROW))
+            .child(div().flex_none().min_w(px(grid_width)).children(
+                heights.iter().enumerate().map(|(i, h)| {
+                    let t = data.table.clone();
+                    let id = id.to_owned();
+                    let media = media.map(|(m, g)| (m.clone(), g.clone()));
+                    let widths = widths.clone();
+                    let render = move |w: &mut Window, cx: &mut App| {
+                        let media = media.as_ref().map(|(m, g)| (m, g));
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .children((i * GROUP..((i + 1) * GROUP).min(t.rows.len() + 1)).map(
+                                |r| {
+                                    let row = if r == 0 { &t.header } else { &t.rows[r - 1] };
+                                    div()
+                                        .flex()
+                                        .map(|v| {
+                                            if r == 0 {
+                                                v.bg(p.raised)
+                                                    .rounded_t(px(theme::R_ROW - 1.))
+                                                    .f(12., 18.)
+                                                    .w6()
+                                                    .text_color(p.ink2)
+                                            } else {
+                                                v.f13()
+                                                    .text_color(p.ink)
+                                                    .border_t_1()
+                                                    .border_color(p.line)
+                                            }
+                                        })
+                                        .children(row.iter().enumerate().map(|(k, s)| {
+                                            div()
+                                                .flex_none()
+                                                .w(px(widths[k] as f32 + EXTRA))
+                                                .px(px(12.))
+                                                .py(px(7.))
+                                                .child(rich_line(
+                                                    &format!("{id}/{r}/{k}"),
+                                                    s,
+                                                    media,
+                                                    w,
+                                                    cx,
+                                                ))
+                                        }))
+                                },
+                            ))
+                            .into_any_element()
+                    };
+                    h.render(heights.len() > 1 && !data.linked[i], render)
                 }),
-        )
-        .w_full();
+            ))
+            .w_full();
     div()
         .w_full()
         .min_w_0()
@@ -1124,7 +1217,7 @@ pub(super) fn diff(
                     div()
                         .flex_none()
                         .pr(px(12.))
-                        .child(pre(id, text, marks, None, w, cx)),
+                        .child(pre(id, text, marks, false, w, cx)),
                 ),
         )
         .into_any_element();
@@ -1447,5 +1540,125 @@ mod tests {
             cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
             Some("a b c\u{2004}d")
         );
+    }
+    #[gpui::test]
+    fn output_caret_ticks_only_when_end_is_uncovered(cx: &mut gpui::TestAppContext) {
+        struct Output {
+            renders: usize,
+            scroll: ScrollHandle,
+            cover: Option<Hsla>,
+            radius: Pixels,
+        }
+        impl Render for Output {
+            fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.renders += 1;
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("viewport")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(pre(
+                                "probe",
+                                ("line\n".repeat(50) + "tail").into(),
+                                [].into(),
+                                true,
+                                w,
+                                cx,
+                            )),
+                    )
+                    .when_some(self.cover, |d, color| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .rounded(self.radius)
+                                .bg(color),
+                        )
+                    })
+            }
+        }
+        cx.update(gpui_component::init);
+        struct Host(Entity<Output>, Entity<ui::SpinnerClock>);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(
+                        AnyView::from(self.0.clone())
+                            .cached(StyleRefinement::default().size_full()),
+                    )
+                    .child(self.1.clone())
+            }
+        }
+        let (host, w) = cx.add_window_view(|_, cx| {
+            Host(
+                cx.new(|_| Output {
+                    renders: 0,
+                    scroll: ScrollHandle::new(),
+                    cover: None,
+                    radius: px(0.),
+                }),
+                cx.new(|_| ui::SpinnerClock::caret()),
+            )
+        });
+        let (root, clock) = host.read_with(w, |h, _| (h.0.clone(), h.1.clone()));
+        w.simulate_resize(size(px(200.), px(100.)));
+        w.run_until_parked();
+        let tick = |w: &mut gpui::VisualTestContext| {
+            w.executor()
+                .advance_clock(std::time::Duration::from_millis(500));
+            w.run_until_parked();
+            clock.read_with(w, |c, _| c.phase)
+        };
+        let initial = tick(w);
+        assert_eq!(tick(w), initial);
+        root.update(w, |r, cx| {
+            r.scroll.scroll_to_bottom();
+            cx.notify();
+        });
+        w.run_until_parked();
+        let renders = root.read_with(w, |r, _| r.renders);
+        assert_ne!(
+            tick(w),
+            initial,
+            "the heading is not needed to drive the caret"
+        );
+        assert_eq!(renders, root.read_with(w, |r, _| r.renders));
+        root.update(w, |r, cx| {
+            r.cover = Some(gpui::white());
+            cx.notify();
+        });
+        w.run_until_parked();
+        let hidden = tick(w);
+        assert_eq!(tick(w), hidden);
+        root.update(w, |r, cx| {
+            r.radius = px(16.);
+            cx.notify()
+        });
+        w.run_until_parked();
+        assert_eq!(
+            tick(w),
+            hidden,
+            "the straight bottom edge of a rounded panel is opaque"
+        );
+        root.update(w, |r, cx| {
+            r.radius = px(50.);
+            cx.notify()
+        });
+        w.run_until_parked();
+        assert_ne!(tick(w), hidden, "the rounded edge is not guaranteed opaque");
+        let hidden = tick(w);
+        root.update(w, |r, cx| {
+            r.radius = px(0.);
+            r.cover = Some(gpui::transparent_black());
+            cx.notify();
+        });
+        w.run_until_parked();
+        assert_ne!(tick(w), hidden, "a transparent event blocker is not opaque");
     }
 }

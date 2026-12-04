@@ -533,9 +533,36 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
+    opaque_inset: Option<Pixels>,
+    marker: Option<&'static str>,
 }
 
 impl Hitbox {
+    /// During paint, should an animation inside this hitbox run? Respect clipping and
+    /// suspend motion under a later opaque blocking panel.
+    pub fn allows_animation(&self, window: &Window) -> bool {
+        let visible = self.bounds.intersect(&self.content_mask.bounds);
+        !visible.is_empty()
+            && !window
+                .next_frame
+                .hitboxes
+                .iter()
+                .rev()
+                .take_while(|b| b.id != self.id)
+                .any(|b| {
+                    b.opaque_inset.is_some_and(|inset| {
+                        let clip = visible.intersect(&b.content_mask.bounds);
+                        if clip != visible || b.bounds.intersect(&visible) != visible {
+                            return false;
+                        }
+                        (visible.left() >= b.bounds.left() + inset
+                            && visible.right() <= b.bounds.right() - inset)
+                            || (visible.top() >= b.bounds.top() + inset
+                                && visible.bottom() <= b.bounds.bottom() - inset)
+                    })
+                })
+    }
+
     /// Checks if the hitbox is currently hovered. Except when handling `ScrollWheelEvent`, this is
     /// typically what you want when determining whether to handle mouse events or paint hover
     /// styles.
@@ -2806,6 +2833,13 @@ impl Window {
         }
     }
 
+    /// Retain a virtualized control's place in keyboard navigation during paint.
+    /// Its owner must mount the actual control when the handle gains focus.
+    pub fn register_tab_stop(&mut self, handle: &FocusHandle) {
+        self.invalidator.debug_assert_paint();
+        self.next_frame.tab_stops.insert(handle);
+    }
+
     /// Executes the given closure within the context of a tab group.
     #[inline]
     pub fn with_tab_group<R>(&mut self, index: Option<isize>, f: impl FnOnce(&mut Self) -> R) -> R {
@@ -3374,6 +3408,29 @@ impl Window {
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
+        self.insert_panel_hitbox(bounds, behavior, None)
+    }
+
+    /// Mark geometry for a sibling overlay. Cached subtrees replay these hitboxes too.
+    pub fn mark_paint_bounds(&mut self, tag: &'static str, bounds: Bounds<Pixels>) {
+        self.insert_hitbox(bounds, HitboxBehavior::Normal);
+        self.next_frame.hitboxes.last_mut().unwrap().marker = Some(tag);
+    }
+
+    /// Current-frame markers in prepaint order, including their original clip masks.
+    pub fn marked_paint_bounds(&self, tag: &'static str) -> impl Iterator<Item = &Hitbox> {
+        self.next_frame
+            .hitboxes
+            .iter()
+            .filter(move |h| h.marker == Some(tag))
+    }
+
+    pub(crate) fn insert_panel_hitbox(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        behavior: HitboxBehavior,
+        opaque_inset: Option<Pixels>,
+    ) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
         let content_mask = self.content_mask();
@@ -3384,6 +3441,8 @@ impl Window {
             bounds,
             content_mask,
             behavior,
+            opaque_inset,
+            marker: None,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
