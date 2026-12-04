@@ -551,11 +551,14 @@ impl Hitbox {
                 .take_while(|b| b.id != self.id)
                 .any(|b| {
                     b.opaque_inset.is_some_and(|inset| {
-                        b.bounds
-                            .inset(inset)
-                            .intersect(&b.content_mask.bounds)
-                            .intersect(&visible)
-                            == visible
+                        let clip = visible.intersect(&b.content_mask.bounds);
+                        if clip != visible || b.bounds.intersect(&visible) != visible {
+                            return false;
+                        }
+                        (visible.left() >= b.bounds.left() + inset
+                            && visible.right() <= b.bounds.right() - inset)
+                            || (visible.top() >= b.bounds.top() + inset
+                                && visible.bottom() <= b.bounds.bottom() - inset)
                     })
                 })
     }

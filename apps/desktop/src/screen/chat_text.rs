@@ -1637,6 +1637,16 @@ mod tests {
         let hidden = tick(w);
         assert_eq!(tick(w), hidden);
         root.update(w, |r, cx| {
+            r.radius = px(16.);
+            cx.notify()
+        });
+        w.run_until_parked();
+        assert_eq!(
+            tick(w),
+            hidden,
+            "the straight bottom edge of a rounded panel is opaque"
+        );
+        root.update(w, |r, cx| {
             r.radius = px(50.);
             cx.notify()
         });

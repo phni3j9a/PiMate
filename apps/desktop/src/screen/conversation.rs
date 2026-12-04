@@ -951,24 +951,38 @@ struct Transcript {
     key: EditorKey,
     media: chat_media::Media,
     inspector: Entity<super::chat_review::Inspector>,
+    reader: FocusHandle,
 }
 impl Render for Transcript {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = self
             .desktop
             .update(cx, |desktop, cx| {
-                desktop.transcript_body(
-                    &self.key,
-                    &Colors::of(cx),
-                    self.media.clone(),
-                    self.inspector.clone(),
-                    w,
-                    cx,
-                )
+                desktop.transcript_body(self, &Colors::of(cx), w, cx)
             })
             .ok();
         div().size_full().flex().flex_col().children(body)
     }
+}
+// Keep foreground controls above the caret even when only its overlay repaints.
+fn transcript_layers(
+    body: impl IntoElement,
+    caret: impl IntoElement,
+    scroll: &ListState,
+    latest: Option<impl IntoElement>,
+) -> Div {
+    div()
+        .relative()
+        .child(body)
+        .child(caret)
+        .vertical_scrollbar(scroll)
+        .children(latest.map(|button| {
+            div()
+                .absolute()
+                .bottom(px(10.))
+                .right(px(24.))
+                .child(button)
+        }))
 }
 impl Desktop {
     pub(super) fn turn_elapsed(&self, host: &str, id: &str) -> Option<String> {
@@ -1120,19 +1134,21 @@ impl Desktop {
     pub(super) fn conversation(
         &self,
         key: &EditorKey,
-        _: &Colors,
+        p: &Colors,
         media: super::chat_media::Media,
         inspector: Entity<super::chat_review::Inspector>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let desktop = cx.entity();
-        let identity = self.history.as_ref().unwrap().conversation.entity_id();
+        let history = self.history.as_ref().unwrap();
+        let identity = history.conversation.entity_id();
         let holder = w.use_keyed_state(("transcript", identity), cx, |_, cx| {
             cx.new(|cx| {
                 cx.observe(&desktop, |_, _, cx| cx.notify()).detach();
                 Transcript {
                     desktop: desktop.downgrade(),
+                    reader: cx.focus_handle(),
                     key: key.clone(),
                     media: media.clone(),
                     inspector: inspector.clone(),
@@ -1149,24 +1165,41 @@ impl Desktop {
             .use_state(cx, |_, cx| cx.new(|_| ui::SpinnerClock::caret()))
             .read(cx)
             .clone();
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(AnyView::from(view).cached(StyleRefinement::default().size_full()))
-            .child(carets)
-            .into_any_element()
+        let latest = (!at_tail(&history.scroll)).then(|| {
+            let latest = history.scroll.clone();
+            let resume = history.conversation.clone();
+            Button::new("latest")
+                .small()
+                .lead("arrowDown")
+                .label("最新へ")
+                .shadow(p.shadow_card())
+                .on_click(move |_, w, cx| {
+                    resume.update(cx, |c, _| c.follow.pin(&latest));
+                    w.refresh()
+                })
+        });
+        transcript_layers(
+            AnyView::from(view.clone()).cached(StyleRefinement::default().size_full()),
+            carets,
+            &history.scroll,
+            latest,
+        )
+        .track_focus(&view.read(cx).reader)
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .into_any_element()
     }
     fn transcript_body(
         &self,
-        key: &EditorKey,
+        transcript: &Transcript,
         p: &Colors,
-        media: super::chat_media::Media,
-        inspector: Entity<super::chat_review::Inspector>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let key = &transcript.key;
+        let media = transcript.media.clone();
+        let inspector = transcript.inspector.clone();
         let rows = &self.machines[&key.host].rows;
         let entries = rows.group("entry");
         let streaming = ["text", "thinking"].iter().any(|k| {
@@ -1180,7 +1213,6 @@ impl Desktop {
             .expect("history is bound before rendering chat");
         let conversation = history.conversation.clone();
         let scroll = &history.scroll;
-        let reader = w.use_state(cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let stream_reader = w.use_state(cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let old_count = scroll.item_count();
         let at_end = at_tail(scroll);
@@ -1201,7 +1233,7 @@ impl Desktop {
             new_content,
             at_end,
             conversation.read(cx).manual,
-            reader.contains_focused(w, cx),
+            transcript.reader.contains_focused(w, cx),
         );
         conversation.update(cx, |c, _| {
             c.manual = false;
@@ -1257,10 +1289,8 @@ impl Desktop {
         if n == 0 {
             return self.empty_conversation(key, p);
         }
-        let latest = scroll.clone();
-        let after = latest.clone();
+        let after = scroll.clone();
         let measured = conversation.clone();
-        let resume = conversation.clone();
         let p = *p;
         let desktop = cx.entity();
         let k = key.clone();
@@ -1843,7 +1873,6 @@ impl Desktop {
             .relative()
             .flex_1()
             .min_h_0()
-            .track_focus(&reader)
             .on_children_prepainted(move |_, _, cx| {
                 measured.update(cx, |c, cx| {
                     c.follow.measured(&after);
@@ -1853,22 +1882,6 @@ impl Desktop {
                 })
             })
             .child(list)
-            .vertical_scrollbar(scroll)
-            .when(!at_end, |d| {
-                d.child(
-                    div().absolute().bottom(px(10.)).right(px(24.)).child(
-                        Button::new("latest")
-                            .small()
-                            .lead("arrowDown")
-                            .label("最新へ")
-                            .shadow(p.shadow_card())
-                            .on_click(move |_, w, cx| {
-                                resume.update(cx, |c, _| c.follow.pin(&latest));
-                                w.refresh()
-                            }),
-                    ),
-                )
-            })
             .into_any_element()
     }
 }
@@ -1877,6 +1890,45 @@ impl Desktop {
 mod tests {
     use super::transcript;
     use gpui::{Context, ListOffset, ListState, Window, div, list, point, prelude::*, px, size};
+    #[gpui::test]
+    fn latest_button_paints_after_the_caret(cx: &mut gpui::TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+        type Paint = (&'static str, gpui::Bounds<gpui::Pixels>);
+        struct Layers(Rc<RefCell<Vec<Paint>>>);
+        impl Render for Layers {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let layer = |name| {
+                    let log = self.0.clone();
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, _, _| log.borrow_mut().push((name, bounds)),
+                    )
+                };
+                super::transcript_layers(
+                    layer("list").size_full(),
+                    layer("caret")
+                        .absolute()
+                        .bottom(px(14.))
+                        .right(px(30.))
+                        .w(px(2.))
+                        .h(px(13.)),
+                    &transcript(),
+                    Some(layer("latest").size(px(40.))),
+                )
+                .size_full()
+            }
+        }
+        cx.update(gpui_component::init);
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (_, w) = cx.add_window_view(|_, _| Layers(log.clone()));
+        w.run_until_parked();
+        let log = log.borrow();
+        let [("list", list), ("caret", caret), ("latest", latest)] = &log[log.len() - 3..] else {
+            panic!("unexpected paint order: {log:?}")
+        };
+        assert_eq!(list.intersect(caret), *caret);
+        assert_eq!(latest.intersect(caret), *caret);
+    }
     #[gpui::test]
     fn follows_through_delayed_height_but_not_reader_movement(cx: &mut gpui::TestAppContext) {
         use std::{cell::Cell, rc::Rc};
