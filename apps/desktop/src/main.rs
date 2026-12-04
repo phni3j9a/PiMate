@@ -66,6 +66,8 @@ struct Desktop {
     media_keys: Option<Entity<screen::chat_media::Viewer>>,
     palette_scroll: ScrollHandle,
     palette_open: bool,
+    // 一覧を開く操作と、パレットに「>」を入力する検索は別の表示。
+    shortcuts_open: bool,
     palette_index: usize,
     epoch: u64,
     size: f32,
@@ -151,6 +153,7 @@ impl Desktop {
             media_keys: None,
             palette_scroll: ScrollHandle::new(),
             palette_open: false,
+            shortcuts_open: false,
             palette_index: 0,
             epoch: 0,
             size: 16.,

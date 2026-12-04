@@ -29,7 +29,7 @@ fn label(kind: S) -> &'static str {
     match kind {
         S::Model => "モデル",
         S::Usage => "使用状況",
-        S::Resume => "過去のセッション",
+        S::Resume => "過去のセッションを開く",
         S::Fork => "分岐元を選択",
         S::Tree => "セッションツリー",
         S::Commands => "コマンド",
@@ -59,19 +59,61 @@ fn toggle_favorite(reply: Option<&Value>, model: &ModelRef, was_favorite: bool) 
     }
     Some(A::Favorites(current))
 }
+/// Host の models 応答がまだないときだけ ID に戻す（同じ ID の別プロバイダーを区別）。
+pub(super) fn model_display_name<'a>(rows: &'a Rows, model: &'a Value) -> Option<&'a str> {
+    let id = model["id"].as_str()?;
+    rows.group("model")
+        .iter()
+        .find(|(_, v)| v["provider"] == model["provider"] && v["id"] == id)
+        .and_then(|(_, v)| v["name"].as_str())
+        .filter(|s| !s.is_empty())
+        .or(Some(id))
+}
+fn compact_number(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{}M", n as f64 / 1_000_000.)
+    } else if n >= 1000 {
+        format!("{}K", (n as f64 / 1000.).round())
+    } else {
+        n.to_string()
+    }
+}
+pub(super) fn clock(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%m/%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+fn percent(pct: Option<f64>) -> String {
+    pct.map_or_else(|| "不明".into(), |v| format!("{v:.0}%"))
+}
+fn usage_meter(p: &Colors, pct: Option<f64>, cells: usize, height: f32) -> Option<Div> {
+    pct.map(|v| p.meter_with(v as f32, cells, 6., height))
+}
+fn recorded_cost(cost: f64) -> Option<String> {
+    (cost > 0.).then(|| format!("記録済み ${cost:.2}"))
+}
+fn remaining(ms: u64) -> String {
+    let m = ms.div_ceil(60000);
+    match m {
+        0..60 => format!("{m}分"),
+        60..1440 => format!("{}時間", m / 60),
+        _ => format!("{}日 {}時間", m / 1440, m % 1440 / 60),
+    }
+}
 fn section(title: &str, p: &Colors) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap_2()
-        .p_4()
-        .bg(p.raised)
-        .rounded(px(theme::R_ROW))
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.to_owned()),
-        )
+        .gap(px(8.))
+        .px(px(14.))
+        .py(px(12.))
+        .border_t_1()
+        .border_color(p.line)
+        .child(div().f13().w6().child(title.to_owned()))
 }
 pub(super) fn action(
     id: impl Into<SharedString>,
@@ -83,7 +125,10 @@ pub(super) fn action(
 ) -> Button {
     let pg = page.clone();
     Button::new(id.into())
-        .label(title)
+        .map(|b| {
+            let t = title.into();
+            if t.is_empty() { b } else { b.label(t) }
+        })
         .disabled(disabled)
         .on_click(cx.listener(move |this, _, w, cx| {
             if pg.visible(this) {
@@ -102,17 +147,17 @@ impl Desktop {
         let pg = page.clone();
         let Some(key) = self.editor() else { return };
         let rows = &self.machines[&key.host].rows;
-        let title = pi_title(rows.get("instance", &key.instance), &key.instance);
+
         let saved = rows.get("view", "session")["file"]
             .as_str()
             .is_some_and(|s| !s.trim().is_empty());
         let detail = if saved {
-            "処理が止まります。保存済みの履歴は一覧から開き直せます。"
+            "終了すると、いまの作業は途中で止まります。保存済みの会話は PC に残り、あとで /resume から開けます。"
         } else {
             "処理が止まります。保存先が不明なため履歴が失われる可能性があります。"
         };
         self.confirm_action(
-            format!("{title} を終了しますか？"),
+            "この Pi を終了しますか？".into(),
             detail.into(),
             ("終了する", true),
             w,
@@ -155,15 +200,118 @@ impl Desktop {
                 let _ = app.update(cx, |app, cx| run(app, w, cx));
             }
         });
-        w.open_dialog(cx, move |dialog, _, cx| {
+        let target = (label == "終了する")
+            .then(|| {
+                let k = self.editor()?;
+                let m = self.machines.get(&k.host)?;
+                let v = m.rows.get("instance", &k.instance);
+                Some((
+                    pi_title(v, &k.instance).to_owned(),
+                    format!(
+                        "{} · {}",
+                        tilde(v["cwd"].as_str().unwrap_or("")),
+                        m.registration.name
+                    ),
+                    v["working"] == true,
+                ))
+            })
+            .flatten();
+        w.open_dialog(cx, move |dialog, w, cx| {
+            // Tab stops exist only after the dialog (including its footer) has painted.
+            if let Some(root) = open.borrow().clone().filter(|f| f.is_focused(w)) {
+                w.on_next_frame(move |w, _| {
+                    if root.is_focused(w) {
+                        w.cycle_focus_within(&root, false)
+                    }
+                });
+            }
             let yes = open.clone();
             let open = open.clone();
             let activate = perform.clone();
             let click = perform.clone();
             let p = Colors::of(cx);
             dialog
-                .title(div().f15().child(title.clone()))
-                .child(div().f13().text_color(p.ink2).child(detail.clone()))
+                .width(px(440.).min(w.viewport_size().width - px(24.)))
+                .margin_top(
+                    (w.viewport_size().height - px(if target.is_some() { 265. } else { 210. }))
+                        * 0.5
+                        - px(30.),
+                )
+                .p_0()
+                .gap_0()
+                .bg(p.panel)
+                .rounded(px(theme::R_DIALOG))
+                .border_0()
+                .child(
+                    div()
+                        .p(px(20.))
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .child(
+                            div()
+                                .size(px(36.))
+                                .rounded(px(theme::R_ROW))
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .border_1()
+                                .border_color(if destructive {
+                                    p.fail_line
+                                } else {
+                                    p.accent_line
+                                })
+                                .bg(if destructive {
+                                    p.fail_soft
+                                } else {
+                                    p.accent_soft
+                                })
+                                .child(icon(
+                                    if destructive { "power" } else { "refresh" },
+                                    18.,
+                                    if destructive {
+                                        p.fail_ink
+                                    } else {
+                                        p.accent_ink
+                                    },
+                                )),
+                        )
+                        .child(div().mt(px(14.)).f16().w6().child(title.clone()))
+                        .child(
+                            div()
+                                .mt(px(6.))
+                                .f(13., 21.)
+                                .text_color(p.ink2)
+                                .child(detail.clone()),
+                        )
+                        .when_some(target.as_ref(), |d, (title, sub, working)| {
+                            d.child(
+                                p.card()
+                                    .w_full()
+                                    .mt(px(14.))
+                                    .px(px(12.))
+                                    .py(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(p.pixel(if *working { State::Run } else { State::Idle }))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .child(div().w5().truncate().child(title.clone()))
+                                            .child(
+                                                div()
+                                                    .mono()
+                                                    .f11()
+                                                    .text_color(p.ink3)
+                                                    .truncate()
+                                                    .child(sub.clone()),
+                                            ),
+                                    ),
+                            )
+                        }),
+                )
                 .overlay_closable(false)
                 .close_button(false)
                 .on_ok(move |_, w, cx| {
@@ -178,33 +326,45 @@ impl Desktop {
                 .on_close(move |_, _, _| {
                     open.borrow_mut().take();
                 })
-                .footer(move |_, _, _, _| {
+                .footer(move |_, _, _, cx| {
+                    let p = Colors::of(cx);
                     let click = click.clone();
                     let open = yes.clone();
                     let dismiss = yes.clone();
                     vec![
-                        // 既定のフォーカスはキャンセル（先頭の押せるもの）。見た目は標準ボタン。
-                        Button::new("cancel")
-                            .show_focus()
-                            .label("キャンセル")
-                            .on_click(move |_, w, cx| {
-                                dismiss.borrow_mut().take();
-                                w.close_dialog(cx);
-                            })
-                            .into_any_element(),
-                        div()
-                            .key_context("ExplicitConfirmation")
+                        p.dialog_foot()
+                            .w_full()
+                            .child(p.kbd(["⇥"]))
                             .child(
-                                Button::new("confirm-destructive")
+                                div()
+                                    .flex_1()
+                                    .f11()
+                                    .text_color(p.ink3)
+                                    .child(format!("で「{label}」へ")),
+                            )
+                            .child(
+                                // 既定のフォーカスはキャンセル（先頭の押せるもの）。見た目は標準ボタン。
+                                Button::new("cancel")
                                     .show_focus()
-                                    .debug_selector(|| "confirm-destructive".into())
-                                    .label(label)
-                                    .map(|b| if destructive { b.danger() } else { b.primary() })
+                                    .label("キャンセル")
                                     .on_click(move |_, w, cx| {
-                                        open.borrow_mut().take();
+                                        dismiss.borrow_mut().take();
                                         w.close_dialog(cx);
-                                        click(w, cx);
                                     }),
+                            )
+                            .child(
+                                div().key_context("ExplicitConfirmation").child(
+                                    Button::new("confirm-destructive")
+                                        .show_focus()
+                                        .debug_selector(|| "confirm-destructive".into())
+                                        .label(label)
+                                        .map(|b| if destructive { b.danger() } else { b.primary() })
+                                        .on_click(move |_, w, cx| {
+                                            open.borrow_mut().take();
+                                            w.close_dialog(cx);
+                                            click(w, cx);
+                                        }),
+                                ),
                             )
                             .into_any_element(),
                     ]
@@ -212,16 +372,11 @@ impl Desktop {
         });
         if let Some(root) = w.focused(cx) {
             self.push_overlay(keys::Overlay::Prompt);
-            *self.dialog_focus.borrow_mut() = Some(root.clone());
-            w.on_next_frame(move |w, _| {
-                if root.is_focused(w) {
-                    w.cycle_focus_within(&root, false)
-                }
-            });
+            *self.dialog_focus.borrow_mut() = Some(root);
         }
     }
-    pub(super) fn session_menu(&self, page: &Page, rows: &Rows, cx: &Context<Self>) -> Button {
-        use gpui_component::menu::{PopupMenu, PopupMenuItem};
+    pub(super) fn session_menu(&self, page: &Page, rows: &Rows, cx: &Context<Self>) -> Div {
+        use gpui_component::menu::PopupMenu;
         let page = page.clone();
         let busy = !rows.group("busy").is_empty();
         let idle = rows.get("view", "status") == "idle" && rows.get("view", "agentActive") != true;
@@ -230,69 +385,156 @@ impl Desktop {
             .get("view", "abducoSession")
             .as_str()
             .and_then(state::attach_command);
-        Button::icon("session-menu", "more")
-            .debug_selector(|| "session-menu".into())
-            .selected(self.context_menu.is_some())
-            // メニューを開いている間は、ツールチップをメニューに重ねない（Enter も取られない）。
-            .when(self.context_menu.is_none(), |b| {
-                b.tooltip("セッションのメニュー")
+        let origin = self
+            .editor()
+            .and_then(|key| rows.get("instance", &key.instance)["origin"].as_str())
+            .map(|o| match o {
+                "mobile" => "スマホ",
+                "grok-bot" => "Grok Bot",
+                _ => "PC のターミナル",
             })
-            .on_click(cx.listener(move |app, e: &ClickEvent, w, cx| {
-                if !page.visible(app) || app.dialog_focus.borrow().is_some() {
-                    return;
+            .unwrap_or("PC のターミナル");
+        let anchor = std::rc::Rc::new(std::cell::Cell::new(Point::<Pixels>::default()));
+        let at = anchor.clone();
+        div()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(b) = bounds.first() {
+                    anchor.set(b.bottom_right())
                 }
-                let choose = |s| {
-                    let page = page.clone();
-                    PopupMenuItem::new(label(s)).on_click(cx.listener(move |app, _, w, cx| {
-                        if page.visible(app) {
-                            app.show_sheet(s, w, cx)
+            })
+            .child(
+                Button::icon("session-menu", "more")
+                    .debug_selector(|| "session-menu".into())
+                    .selected(self.context_menu.is_some())
+                    // メニューを開いている間は、ツールチップをメニューに重ねない（Enter も取られない）。
+                    .when(self.context_menu.is_none(), |b| {
+                        b.tooltip("セッションのメニュー")
+                    })
+                    .on_click(cx.listener(move |app, _: &ClickEvent, w, cx| {
+                        if !page.visible(app) || app.dialog_focus.borrow().is_some() {
+                            return;
                         }
-                    }))
-                };
-                let action = |text, disabled, make: fn() -> A| {
-                    let page = page.clone();
-                    PopupMenuItem::new(text)
-                        .disabled(disabled)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            if !page.visible(app) {
-                                return;
-                            };
+                        let choose = |s| {
                             let page = page.clone();
-                            cx.spawn(async move |app, cx| {
-                                let r = page.sheet(make()).await;
-                                let _ = app.update(cx, |app, cx| {
+                            context::menu_item(
+                                label(s),
+                                match s {
+                                    S::Resume => "history",
+                                    S::Fork => "fork",
+                                    _ => "tree",
+                                },
+                                match s {
+                                    S::Resume => "/resume",
+                                    S::Fork => "/fork",
+                                    _ => "/tree",
+                                },
+                            )
+                            .on_click(cx.listener(
+                                move |app, _, w, cx| {
                                     if page.visible(app) {
-                                        app.finish_send_notice(r.map(|_| String::new()));
-                                        cx.notify()
+                                        app.show_sheet(s, w, cx)
                                     }
-                                });
-                            })
-                            .detach()
-                        }))
-                };
-                let new = action("新しいセッション", busy || !idle, || A::New);
-                let compact = action("コンテキストを圧縮", busy, || A::Compact);
-                let resume = choose(S::Resume);
-                let fork = choose(S::Fork);
-                let tree = tree.then(|| choose(S::Tree));
-                let page = page.clone();
-                let end = PopupMenuItem::new("この Pi を終了…")
-                    .disabled(busy)
-                    .on_click(cx.listener(move |app, _, w, cx| app.confirm_shutdown(&page, w, cx)));
-                let menu = PopupMenu::build(w, cx, |m, _, _| {
-                    m.item(new)
-                        .item(resume)
-                        .item(fork)
-                        .when_some(tree, |m, t| m.item(t))
-                        .item(compact)
-                        .separator()
-                        .when_some(attach.clone(), |m, cmd| {
-                            m.item(context::copy("接続コマンドをコピー", cmd))
-                        })
-                        .item(end)
-                });
-                app.show_context(menu, e.position(), w, cx);
-            }))
+                                },
+                            ))
+                        };
+                        let action = |text, icon, cmd, disabled, make: fn() -> A| {
+                            let page = page.clone();
+                            context::menu_item(text, icon, cmd)
+                                .disabled(disabled)
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    if disabled || !page.visible(app) {
+                                        return;
+                                    };
+                                    let page = page.clone();
+                                    cx.spawn(async move |app, cx| {
+                                        let r = page.sheet(make()).await;
+                                        let _ = app.update(cx, |app, cx| {
+                                            if page.visible(app) {
+                                                app.finish_send_notice(r.map(|_| String::new()));
+                                                cx.notify()
+                                            }
+                                        });
+                                    })
+                                    .detach()
+                                }))
+                        };
+                        let new =
+                            action("新しいセッション", "plus", "/new", busy || !idle, || A::New);
+                        let compact = action(
+                            "コンテキストを圧縮",
+                            "compact",
+                            "/compact",
+                            busy,
+                            || A::Compact,
+                        );
+                        let reload = action(
+                            "再読み込み",
+                            "refresh",
+                            "/reload",
+                            busy || !idle,
+                            || A::Reload,
+                        );
+                        let resume = choose(S::Resume);
+                        let fork = choose(S::Fork);
+                        let tree = tree.then(|| choose(S::Tree));
+                        let stats = page
+                            .usage(chrono::Utc::now().timestamp_millis() as u64)
+                            .ok()
+                            .map(|(s, _)| {
+                                format!(
+                                    "メッセージ　{}　·　トークン　{}",
+                                    s.messages,
+                                    compact_number(s.tokens as u64)
+                                )
+                            });
+                        let page = page.clone();
+                        let end = context::menu_item("この Pi を終了…", "power", "")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |app, _, w, cx| {
+                                if !busy {
+                                    app.confirm_shutdown(&page, w, cx)
+                                }
+                            }));
+                        let w_height =
+                            (w.viewport_size().height - at.get().y - px(16.)).max(px(160.));
+                        let menu = PopupMenu::build(w, cx, |m, _, _| {
+                            m.min_w(px(296.))
+                                .max_w(px(296.))
+                                .max_h(w_height)
+                                .scrollable(true)
+                                // PopupMenu selects index 0 on the first ↓ and on wrap, even if disabled.
+                                .map(|m| {
+                                    if idle && !busy {
+                                        m.item(new).item(resume)
+                                    } else {
+                                        m.item(resume).item(new)
+                                    }
+                                })
+                                .when_some(tree, |m, t| m.item(t))
+                                .item(fork)
+                                .item(compact)
+                                .item(reload)
+                                .separator()
+                                .label("この Pi")
+                                .label(format!("起動元　{origin}"))
+                                .when_some(stats.clone(), |m, info| m.label(info))
+                                .when_some(attach.clone(), |m, cmd| {
+                                    m.item(
+                                        context::menu_item(cmd.clone(), "terminal", "コピー")
+                                            .on_click(move |_, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    cmd.clone(),
+                                                ))
+                                            }),
+                                    )
+                                    .label("PC のターミナルから同じ Pi につなげます。")
+                                })
+                                .separator()
+                                .item(end)
+                        });
+                        app.show_context(menu, at.get() + point(px(-296.), px(4.)), w, cx);
+                    })),
+            )
     }
     pub(super) fn prepare_dialog(&mut self, w: &mut Window, cx: &App) {
         self.context_menu = None;
@@ -345,6 +587,58 @@ impl Desktop {
         .detach();
         cx.notify()
     }
+    pub(super) fn sheet_overlay(
+        &self,
+        key: &EditorKey,
+        p: &Colors,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let kind = self.active_sheet().unwrap().kind;
+        let pop = kind.is_popover();
+        let focus = self.modal_focus.clone();
+        if !focus.contains_focused(w, cx) && self.front(w, cx) == Some(keys::Overlay::Sheet) {
+            w.focus(&focus);
+        }
+        let scrim = p
+            .scrim()
+            .when(pop, |d| d.bg(gpui::transparent_black()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _, w, cx| {
+                    app.state.sheet = None;
+                    app.restore_input(w, cx);
+                    cx.notify()
+                }),
+            );
+        let width = match kind {
+            S::Usage => 372.,
+            S::Model => 348.,
+            S::Tree => 720.,
+            _ => 640.,
+        };
+        let size = w.viewport_size();
+        let panel = (if pop { p.popover().p_0() } else { p.dialog() })
+            .id("chat-overlay")
+            .track_focus(&focus)
+            .w(px(width).min(size.width - px(16.)))
+            .max_h(size.height - px(24.))
+            .overflow_hidden()
+            .child(self.sheet_panel(key, p, w, cx));
+        let overlay = div().absolute().inset_0().child(scrim);
+        if pop {
+            let at = self.popover_anchors.get()[usize::from(kind == state::SheetPage::Usage)];
+            overlay.child(
+                anchored()
+                    .anchor(Corner::BottomLeft)
+                    .position(at - point(px(0.), px(6.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(panel),
+            )
+        } else {
+            overlay.flex().items_center().justify_center().child(panel)
+        }
+    }
     pub(super) fn sheet_panel(
         &self,
         key: &EditorKey,
@@ -358,17 +652,13 @@ impl Desktop {
         let rows = &self.machines[&key.host].rows;
         let view = |k| rows.get("view", k);
         let busy = sheet.loading() || !rows.group("busy").is_empty();
-        let idle = view("status") == "idle" && view("agentActive") != true;
         let mut body = div()
             .id("sheet-scroll")
             .overflow_y_scroll()
-            .flex_1()
             .min_h_0()
-            .px_4()
-            .py_3()
             .flex()
             .flex_col()
-            .gap_3();
+            .gap_0();
         if sheet.loading() {
             body = body.child(p.caption("読み込み中…"))
         } else if let Some(err) = sheet.error {
@@ -383,111 +673,103 @@ impl Desktop {
                     cx,
                 ))
             }
-        } else if sheet.reply.is_some() {
-            body = body.child(p.caption("Pi が要求を受け付けました"))
         }
         if let Some(r) = rows
             .receipts
             .shown(&key.instance, view("startedAt").as_u64())
         {
-            body = body.child(p.caption(format!(
+            use state::receipts::Outcome;
+            body = body.child(div().px(px(12.)).py(px(4.)).child(p.caption(format!(
                 "直近の操作: {}",
                 match r.outcome() {
-                    state::receipts::Outcome::Done => "完了",
-                    state::receipts::Outcome::Failed => "失敗",
-                    state::receipts::Outcome::Cancelled => "取消",
-                    _ => "結果不明",
+                    Outcome::Done => "完了",
+                    Outcome::Failed => "失敗",
+                    Outcome::Cancelled => "取消",
+                    Outcome::Unknown => "結果不明",
                 }
-            )))
+            ))));
         }
+        let mut primary = None;
+        let mut tree_foot = None;
         match kind {
-            S::Tree => body = body.child(self.tree(key, pg, p, w, cx)),
+            S::Tree => {
+                let (list, foot) = self.tree(key, pg, p, w, cx);
+                body = body.child(list);
+                tree_foot = Some(foot);
+            }
             S::Resume | S::Fork => {
-                let list = match kind {
-                    S::Resume => rows.group("session"),
-                    S::Fork => rows.group("entry"),
-                    _ => unreachable!(),
-                };
-                let mut card = section(label(kind), p);
-                let mut n = 0;
-                for (id, v) in list {
-                    let (title, a, disabled): (String, Box<dyn Fn() -> A>, bool) = match kind {
-                        S::Resume => {
-                            let Some(path) = v["path"].as_str().map(str::to_owned) else {
-                                continue;
-                            };
-                            (
-                                preview(
-                                    v["name"]
-                                        .as_str()
-                                        .or(v["firstMessage"].as_str())
-                                        .unwrap_or("空のセッション"),
-                                ),
-                                Box::new(move || A::Resume(path.clone())),
-                                v["current"] == true,
-                            )
-                        }
-                        S::Fork if v["kind"] == "user" => {
-                            let id = id.clone();
-                            (
-                                preview(v["text"].as_str().unwrap_or("画像のみ")),
-                                Box::new(move || A::Fork(id.clone())),
-                                false,
-                            )
-                        }
-                        _ => continue,
-                    };
-                    n += 1;
-                    card = card.child(action(
-                        id.clone(),
-                        title,
-                        busy || !idle || disabled || sheet.error.is_some(),
-                        pg,
-                        a,
-                        cx,
-                    ));
-                }
-                if n == 0 && !busy && sheet.error.is_none() {
-                    card = card.child(p.caption("対象のメッセージ・セッションはありません"))
-                }
-                body = body.child(card)
+                let (list, open) = self.history_picker(key, pg, kind, p, w, cx);
+                body = body.child(list);
+                primary = Some(open);
             }
             S::Model => {
                 let models = rows.group("model");
                 let current = serde_json::from_value::<ModelRef>(view("model").clone()).ok();
                 let favorites = scoped(sheet.reply.as_ref());
-                let mut list = section("この Pi のモデル", p)
-                    .child(p.caption("選択とお気に入りは PC の Pi にも反映されます。"));
                 let only = w.use_keyed_state("favorite-filter", cx, |_, _| false);
                 let filter = *only.read(cx);
                 let search = w.use_keyed_state("model-search", cx, |w, cx| {
-                    InputState::new(w, cx).placeholder("モデルを検索")
+                    let s = InputState::new(w, cx).placeholder("モデルを検索");
+                    s.focus(w, cx);
+                    s
                 });
                 let query = search.read(cx).value().to_lowercase();
-                list = list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            Button::new("favorites-filter")
-                                .small()
-                                .label(if filter {
-                                    "★ お気に入りのみ"
-                                } else {
-                                    "すべてのモデル"
+                body = body.child(
+                    context::editor(
+                        div()
+                            .flex()
+                            .items_center()
+                            .px(px(12.))
+                            .gap(px(8.))
+                            .h(px(42.))
+                            .flex_none()
+                            .border_b_1()
+                            .border_color(p.line),
+                        search.clone(),
+                        false,
+                    )
+                    .child(icon("search", 15., p.ink3))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(Input::new(&search).appearance(false)),
+                    )
+                    .child(
+                        Button::new("favorites-filter")
+                            .ghost()
+                            .selected(filter)
+                            .lead("star")
+                            .label(if filter {
+                                "お気に入りのみ"
+                            } else {
+                                "すべて"
+                            })
+                            .on_click(move |_, _, cx| {
+                                only.update(cx, |s, cx| {
+                                    *s = !*s;
+                                    cx.notify()
                                 })
-                                .on_click(move |_, _, cx| {
-                                    only.update(cx, |s, cx| {
-                                        *s = !*s;
-                                        cx.notify()
-                                    })
-                                }),
-                        )
-                        .child(div().flex_1().child(context::field(&search, false))),
+                            }),
+                    ),
                 );
+                let mut list = div()
+                    .id("model-results")
+                    .max_h(px(244.))
+                    .overflow_y_scroll()
+                    .p(px(5.));
                 let mut matched = false;
-                let mut thinking = div().flex().flex_wrap().gap_1();
+                let mut thinking = div()
+                    .flex()
+                    .flex_wrap()
+                    .p(px(2.))
+                    .rounded(px(theme::R_CONTROL))
+                    .bg(p.sunken);
+                let mut models: Vec<_> = models.iter().collect();
+                models.sort_by_key(|(_, v)| {
+                    (v["favorite"] != true, v["provider"].as_str().unwrap_or(""))
+                });
+                let mut last_group = String::new();
                 let mut active = false;
                 let mut level = None;
                 for (id, v) in models {
@@ -500,34 +782,86 @@ impl Desktop {
                         .map_or(v["favorite"] == true, |f| f.contains(&m));
                     let favorite_model = m.clone();
                     let page = pg.clone();
-                    let name = v["name"].as_str().unwrap_or(&m.id);
+                    let name = v["name"]
+                        .as_str()
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or(&m.id)
+                        .to_owned();
                     if (!filter || fav)
-                        && [name, &m.id, &m.provider]
+                        && [&name, &m.id, &m.provider]
                             .iter()
                             .any(|s| s.to_lowercase().contains(&query))
                     {
                         matched = true;
+                        let group = if fav { "お気に入り" } else { &m.provider };
+                        if last_group != *group {
+                            list = list.child(p.pop_label(group.to_owned()));
+                            last_group = group.to_owned();
+                        }
+                        let mut sub = format!("{}/{}", m.provider, m.id);
+                        if let Some(n) = v["contextWindow"].as_u64() {
+                            sub.push_str(&format!(" · {}", compact_number(n)));
+                        }
                         list = list.child(
                             div()
+                                .rounded(px(theme::R_CONTROL))
+                                .when(selected, |d| d.bg(p.sel_panel))
                                 .flex()
-                                .gap_2()
                                 .items_center()
-                                .child(action(
-                                    id.clone(),
-                                    format!(
-                                        "{}{} · {}",
-                                        if selected { "✓ " } else { "" },
-                                        name,
-                                        m.provider
-                                    ),
-                                    busy || selected,
-                                    pg,
-                                    move || A::Select(m.clone()),
-                                    cx,
-                                ))
+                                .pr(px(4.))
+                                .child(
+                                    action(
+                                        id.clone(),
+                                        "",
+                                        busy || selected,
+                                        pg,
+                                        move || A::Select(m.clone()),
+                                        cx,
+                                    )
+                                    .row()
+                                    .w_auto()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .h(px(44.))
+                                    .px(px(8.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .child(
+                                                div()
+                                                    .f13()
+                                                    .w5()
+                                                    .truncate()
+                                                    .text_color(p.ink)
+                                                    .child(name.to_owned()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .mono()
+                                                    .f11()
+                                                    .truncate()
+                                                    .text_color(p.ink3)
+                                                    .child(sub),
+                                            ),
+                                    )
+                                    .children(selected.then(|| icon("check", 15., p.accent_ink))),
+                                )
                                 .child(
                                     Button::new(SharedString::from(format!("fav:{id}")))
-                                        .label(if fav { "★ 解除" } else { "☆ 追加" })
+                                        .bare()
+                                        .size(px(28.))
+                                        .justify_center()
+                                        .child(icon(
+                                            "star",
+                                            15.,
+                                            if fav { p.wait_ink } else { p.ink3 },
+                                        ))
+                                        .tooltip(if fav {
+                                            "お気に入りから外す"
+                                        } else {
+                                            "お気に入りに追加"
+                                        })
                                         .disabled(busy || favorites.is_none())
                                         .on_click(cx.listener(move |this, _, w, cx| {
                                             if page.visible(this)
@@ -552,18 +886,27 @@ impl Desktop {
                                 if sel {
                                     level = Some(l)
                                 }
-                                thinking = thinking.child(action(
-                                    format!("level:{l:?}"),
-                                    format!(
-                                        "{}{}",
-                                        if sel { "✓ " } else { "" },
-                                        val.as_str().unwrap_or("")
-                                    ),
-                                    busy || sel,
-                                    pg,
-                                    move || A::Thinking(l),
-                                    cx,
-                                ))
+                                let text = match val.as_str().unwrap_or("") {
+                                    "minimal" => "min",
+                                    "medium" => "med",
+                                    v => v,
+                                };
+                                thinking = thinking.child(
+                                    action(
+                                        format!("level:{l:?}"),
+                                        text.to_owned(),
+                                        busy || sel,
+                                        pg,
+                                        move || A::Thinking(l),
+                                        cx,
+                                    )
+                                    .ghost()
+                                    .flex_1()
+                                    .mono()
+                                    .px(px(3.))
+                                    .selected(sel)
+                                    .when(sel, |b| b.bg(p.panel).text_color(p.accent_ink)),
+                                );
                             }
                         }
                     }
@@ -575,125 +918,242 @@ impl Desktop {
                     .child(list)
                     .child(section("Thinking", p).child(thinking));
                 if let Some(m) = current.filter(|_| active && !view("defaultModel").is_null()) {
+                    let name = model_display_name(rows, &view("defaultModel")["model"])
+                        .unwrap_or("未設定");
                     body = body.child(
-                        section("新しい Pi の既定", p)
+                        div()
+                            .px(px(12.))
+                            .pb(px(10.))
+                            .flex()
+                            .items_center()
                             .child(
-                                p.caption(
-                                    view("defaultModel")["model"]["id"]
-                                        .as_str()
-                                        .unwrap_or("未設定")
-                                        .to_owned(),
-                                ),
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .f11()
+                                    .truncate()
+                                    .text_color(p.ink3)
+                                    .child(format!("新しい Pi の既定 · {name}")),
                             )
-                            .child(action(
-                                "save-default",
-                                "現在のモデルと Thinking を既定にする",
-                                busy,
-                                pg,
-                                move || {
-                                    A::Default(SetDefaultModelParams {
-                                        model: m.clone(),
-                                        thinking: level,
-                                    })
-                                },
-                                cx,
-                            )),
-                    )
+                            .child(
+                                action(
+                                    "save-default",
+                                    "現在の設定を使う",
+                                    busy,
+                                    pg,
+                                    move || {
+                                        A::Default(SetDefaultModelParams {
+                                            model: m.clone(),
+                                            thinking: level,
+                                        })
+                                    },
+                                    cx,
+                                )
+                                .link(),
+                            ),
+                    );
                 }
             }
             S::Usage => {
                 let ctx = view("context");
-                let val = |k: &str| {
+                let pct = ctx["percent"].as_f64();
+                let num = |k: &str| {
                     ctx[k]
                         .as_u64()
-                        .map(|n| n.to_string())
-                        .unwrap_or_else(|| "不明".into())
+                        .map(compact_number)
+                        .unwrap_or_else(|| "—".into())
                 };
-                let mut card = section("コンテキスト", p)
-                    .child(format!(
-                        "{} / {} トークン",
-                        val("tokens"),
-                        val("contextWindow")
-                    ))
+                let mut card = div()
+                    .px(px(14.))
+                    .py(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
                     .child(
-                        p.caption(
-                            ctx["percent"]
-                                .as_f64()
-                                .map(|v| format!("{v:.0}% 使用"))
-                                .unwrap_or_else(|| "使用率は不明".into()),
-                        ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex_1().f13().w6().child("コンテキスト"))
+                            .child(div().mono().f11().text_color(p.ink3).child(format!(
+                                "{} / {}",
+                                num("tokens"),
+                                num("contextWindow")
+                            )))
+                            .child(div().mono().f12().child(percent(pct))),
                     )
-                    .child(action(
-                        "compact",
-                        "コンテキストを圧縮",
-                        busy,
-                        pg,
-                        || A::Compact,
-                        cx,
-                    ));
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
+                    .children(usage_meter(p, pct, 43, 10.));
+                let now = chrono::Utc::now().timestamp_millis() as u64;
                 match pg.usage(now) {
                     Ok((stats, limits)) => {
-                        card = card.child(p.caption(format!(
-                            "このセッション · {} メッセージ · 記録済み ${:.2}",
-                            stats.messages, stats.cost
-                        )));
+                        card = card.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .f12()
+                                        .text_color(p.ink3)
+                                        .min_w_0()
+                                        .child(format!(
+                                            "このセッション · {} メッセージ",
+                                            stats.messages
+                                        ))
+                                        .children(
+                                            recorded_cost(stats.cost)
+                                                .map(|cost| div().f11().child(cost)),
+                                        ),
+                                )
+                                .child(
+                                    action("compact", "圧縮する", busy, pg, || A::Compact, cx)
+                                        .ghost()
+                                        .child(
+                                            div().mono().f11().text_color(p.ink3).child("/compact"),
+                                        ),
+                                ),
+                        );
                         body = body.child(card);
                         for l in limits {
-                            let mut c = section(
-                                if l.source == "claude" {
-                                    "Claude"
-                                } else {
-                                    "Codex"
-                                },
-                                p,
-                            );
+                            let mut block = div()
+                                .border_t_1()
+                                .border_color(p.line)
+                                .px(px(14.))
+                                .py(px(12.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(div().f13().w6().child(if l.source == "claude" {
+                                            "Claude"
+                                        } else {
+                                            "Codex"
+                                        }))
+                                        .children(l.observed_at.map(|t| {
+                                            p.caption(format!("{} に取得", clock(t as i64)))
+                                        })),
+                                );
                             if l.windows.is_empty() {
-                                c = c.child(p.caption("この PC の利用枠は未確認です"))
+                                block = block.child(p.caption("この PC の利用枠は未確認です"));
                             }
-                            for window in l.windows {
-                                c = c.child(format!(
-                                    "{}時間　{}",
-                                    window.minutes as f64 / 60.,
-                                    window
-                                        .used_percent
-                                        .map(|v| format!("{v:.0}% 使用"))
-                                        .unwrap_or_else(|| "不明 · 次の応答で更新".into())
-                                ))
+                            for win in l.windows {
+                                let pct = win.used_percent;
+                                let note = match win.resets_at {
+                                    Some(t) if t > now => format!(
+                                        "{} にリセット（あと {}）",
+                                        clock(t as i64),
+                                        remaining(t - now)
+                                    ),
+                                    _ => "次の応答で更新".into(),
+                                };
+                                block = block.child(
+                                    div()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .child(
+                                                    div()
+                                                        .w(px(46.))
+                                                        .f12()
+                                                        .text_color(p.ink2)
+                                                        .child(if win.minutes == 10080 {
+                                                            "週間".into()
+                                                        } else {
+                                                            format!(
+                                                                "{}時間",
+                                                                win.minutes as f64 / 60.
+                                                            )
+                                                        }),
+                                                )
+                                                .children(usage_meter(p, pct, 24, 8.))
+                                                .child(div().flex_1())
+                                                .child(
+                                                    div()
+                                                        .mono()
+                                                        .f12()
+                                                        .text_color(if pct >= Some(100.) {
+                                                            p.fail_ink
+                                                        } else if pct >= Some(80.) {
+                                                            p.wait_ink
+                                                        } else {
+                                                            p.ink
+                                                        })
+                                                        .child(percent(pct)),
+                                                ),
+                                        )
+                                        .child(
+                                            div().pl(px(54.)).f11().text_color(p.ink3).child(note),
+                                        ),
+                                );
                             }
-                            body = body.child(c)
+                            body = body.child(block);
                         }
                     }
-                    Err(e) => body = body.child(card).child(format!("取得できません: {e}")),
+                    Err(e) => {
+                        body = body
+                            .child(card)
+                            .child(p.caption(format!("取得できません: {e}")))
+                    }
                 }
+                body=body.child(div().f11().px(px(14.)).py(px(10.)).bg(p.raised).border_t_1().border_color(p.line).text_color(p.ink3).child("利用枠は、この PC の Pi の最新の応答から読み取った値です。ほかの端末での利用は、次の応答まで反映されません。"));
             }
             S::Commands => {}
         }
+        let panel = div().flex().flex_col().min_h_0();
+        if kind.is_popover() {
+            return panel.child(body);
+        }
+        let cmd = match kind {
+            S::Tree => "/tree",
+            S::Resume => "/resume",
+            S::Fork => "/fork",
+            _ => "",
+        };
         let close = pg.clone();
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
+        panel
             .child(
                 div()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(p.line)
+                    .px(px(16.))
+                    .h(px(52.))
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .gap(px(8.))
+                    .child(p.dialog_title(label(kind)))
+                    .child(div().mono().f12().text_color(p.ink3).child(cmd))
+                    .child(div().flex_1())
+                    .child(icon("folder", 13., p.ink3))
                     .child(
                         div()
-                            .child(p.caption("会話の操作"))
-                            .child(div().font_weight(FontWeight::BOLD).child(label(kind))),
-                    )
+                            .max_w(relative(0.4))
+                            .mono()
+                            .f12()
+                            .truncate()
+                            .text_color(p.ink3)
+                            .child(tilde(
+                                rows.get("instance", &key.instance)["cwd"]
+                                    .as_str()
+                                    .unwrap_or(""),
+                            )),
+                    ),
+            )
+            .child(body)
+            .child(tree_foot.unwrap_or_else(|| {
+                p.dialog_foot()
+                    .child(p.kbd(["esc"]))
+                    .child(p.caption("閉じる"))
+                    .child(div().flex_1())
                     .child(
                         Button::new("close-sheet")
-                            .label("会話に戻る")
+                            .quiet()
+                            .label("キャンセル")
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 if close.visible(this) {
                                     this.state.sheet = None;
@@ -701,15 +1161,49 @@ impl Desktop {
                                     cx.notify()
                                 }
                             })),
-                    ),
-            )
-            .child(body)
+                    )
+                    .children(primary)
+            }))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{A, ModelRef, toggle_favorite};
+    #[test]
+    fn usage_distinguishes_missing_from_zero_and_shows_recorded_cost() {
+        let p = super::Colors::new(false);
+        assert!(super::usage_meter(&p, None, 24, 8.).is_none());
+        assert!(super::usage_meter(&p, Some(0.), 24, 8.).is_some());
+        assert_eq!(super::recorded_cost(0.), None);
+        assert_eq!(
+            super::recorded_cost(0.15).as_deref(),
+            Some("記録済み $0.15")
+        );
+    }
+    #[test]
+    fn model_label_and_reset_use_host_values() {
+        use pimate_core::{Item, Snapshot};
+        use serde_json::json;
+        let rows = super::Rows::snapshot(Snapshot {
+            revision: 1,
+            items: vec![Item {
+                collection: "model".into(),
+                id: "key".into(),
+                position: 0,
+                json: json!({"id":"gpt","provider":"one","name":"Display"}).to_string(),
+            }],
+        });
+        for (provider, expected) in [("one", "Display"), ("two", "gpt")] {
+            assert_eq!(
+                super::model_display_name(&rows, &json!({"provider":provider,"id":"gpt"})),
+                Some(expected)
+            );
+        }
+        assert_eq!(super::remaining(36 * 3600000), "1日 12時間");
+        assert_eq!(super::remaining(1), "1分");
+        assert_eq!(super::percent(None), "不明");
+    }
     #[test]
     fn favorite_requires_a_current_scoped_reply_and_preserves_unlisted_models() {
         use serde_json::json;

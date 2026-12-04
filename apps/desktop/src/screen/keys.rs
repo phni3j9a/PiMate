@@ -6,7 +6,7 @@ actions!(pimate, [Quit]);
 // The same command table drives shortcuts, macOS menus and the command palette.
 macro_rules! commands {
     ($($name:ident => ($key:literal, $label:literal)),* $(,)?) => {
-        actions!(pimate, [$($name,)* Newline, PickUp, PickDown, PickTab, PickEnter, OpenContext, PairTab, PairEnter]);
+        actions!(pimate, [$($name,)* Newline, PickUp, PickDown, PickTab, PickEnter, PickPane, OpenContext, PairTab, PairEnter]);
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(super) enum Command { $($name,)* }
         pub(super) const SHORTCUTS: &[(Command, &str, &str)] = &[$((Command::$name, $key, $label)),*];
@@ -15,7 +15,9 @@ macro_rules! commands {
             // Text inputs have their own Ctrl+Up/Down and Ctrl+End bindings. Keep the
             // documented app shortcuts in the composer without changing other inputs.
             cx.bind_keys([$(KeyBinding::new($key,$name,Some("Composer > Input")),)*]);
+            cx.bind_keys((1..=9).map(|n| KeyBinding::new(&format!("secondary-{n}"), PickNumber(n-1), Some("Palette > Input"))));
             cx.bind_keys([
+                KeyBinding::new("secondary-enter", PickPane, Some("Palette > Input")),
                 KeyBinding::new("secondary-enter", Enter {secondary:true},Some("QuestionCard")),
                 KeyBinding::new("enter", PairEnter, Some("PairDialog")),
                 KeyBinding::new("tab", PairTab, Some("PairDialog")),
@@ -46,6 +48,17 @@ macro_rules! commands {
                 .key_context("PiMate")$(.on_action(cx.listener(|app,_:&$name,w,cx| app.command(Command::$name,w,cx))))*
         }
     }
+}
+#[derive(Action, Clone, PartialEq)]
+#[action(namespace=pimate,no_json)]
+pub(super) struct PickNumber(pub usize);
+
+// A held key must not activate something newly exposed underneath its original focus.
+fn activation_key(key: &str) -> bool {
+    matches!(
+        key,
+        "enter" | "space" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+    )
 }
 commands! {
     Search=>("secondary-k","Pi・コマンドを検索"),
@@ -103,7 +116,7 @@ pub(crate) fn intercept(w: &mut Window, cx: &mut Context<Desktop>) -> Subscripti
             return;
         }
         let key = e.keystroke.key.as_str();
-        if matches!(key, "enter" | "space") {
+        if activation_key(key) {
             let focus = w.focused(cx);
             if d.activation_focus
                 .entry(key.to_owned())
@@ -285,8 +298,7 @@ impl Desktop {
     }
     fn overlay_key_up(&mut self, e: &KeyUpEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
-        let moved = matches!(key, "enter" | "space")
-            && self.activation_focus.remove(key) != Some(w.focused(cx));
+        let moved = activation_key(key) && self.activation_focus.remove(key) != Some(w.focused(cx));
         if self.consumed_keys.remove(key).is_some() || moved {
             cx.stop_propagation();
         }

@@ -878,62 +878,6 @@ impl Desktop {
         let chat = outer.child(ui::column(main).flex_shrink_0());
         self.with_inspector(chat, &page, &inspector, p, w, cx)
     }
-    pub(super) fn sheet_overlay(
-        &self,
-        key: &EditorKey,
-        p: &Colors,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let kind = self.active_sheet().unwrap().kind;
-        let pop = kind.is_popover();
-        let focus = self.modal_focus.clone();
-        if !focus.contains_focused(w, cx) && self.front(w, cx) == Some(keys::Overlay::Sheet) {
-            w.focus(&focus);
-        }
-        let scrim = div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .when(!pop, |d| d.bg(p.scrim))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|app, _, w, cx| {
-                    app.state.sheet = None;
-                    app.restore_input(w, cx);
-                    cx.notify()
-                }),
-            );
-        let panel = div()
-            .id("chat-overlay")
-            .occlude()
-            .track_focus(&focus)
-            .rounded(px(if pop { theme::R_CARD } else { theme::R_DIALOG }))
-            .bg(p.panel)
-            .shadow(if pop {
-                p.shadow_pop()
-            } else {
-                p.shadow_dialog()
-            })
-            .overflow_hidden()
-            .max_w_full()
-            .w(px(if pop { 390. } else { 540. }))
-            .h(w.viewport_size().height * if pop { 0.62 } else { 0.72 })
-            .child(self.sheet_panel(key, p, w, cx));
-        let overlay = div().absolute().inset_0().child(scrim);
-        if pop {
-            let at = self.popover_anchors.get()[usize::from(kind == state::SheetPage::Usage)];
-            overlay.child(
-                anchored()
-                    .anchor(Corner::BottomLeft)
-                    .position(at - point(px(0.), px(6.)))
-                    .snap_to_window_with_margin(px(8.))
-                    .child(panel),
-            )
-        } else {
-            overlay.flex().items_center().justify_center().child(panel)
-        }
-    }
     fn submit_chat(&mut self, page: &state::Page, w: &mut Window, cx: &mut Context<Self>) {
         if self.overlay_open(w, cx) || !page.visible(self) {
             return;

@@ -414,6 +414,7 @@ Linux の配布物の接続試験は、`cargo build --locked -p pimate-host` 後
 |---|---|
 | Enter / Shift+Enter | 送信／改行。日本語変換中の Enter は確定のみ。設定で Ctrl+Enter 送信に変更可 |
 | Ctrl+K / Ctrl+N | Pi・コマンドを検索／新しい Pi |
+| パレット内の Ctrl+1〜9 / Ctrl+Enter | 表示中の番号の Pi を選択／選択行を右ペインで開く（Pi はその変更を表示。対応する行だけ） |
 | Esc | 手前のメニューやパネルを閉じる。会話で実行中なら停止 |
 | F6 / Ctrl+L / Ctrl+B | 次のペイン／入力欄へ／サイドバーの表示切替 |
 | Ctrl+↑・↓ / Ctrl+1〜9 / Ctrl+Shift+A | 前後の Pi／番号で選択／次の要対応 |
