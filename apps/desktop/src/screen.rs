@@ -1092,7 +1092,11 @@ impl Render for Desktop {
         }
         let root = div().track_focus(&self.root_focus).on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
+            cx.listener(|this, _, w, cx| {
+                // Remove when gpui-component's border no longer tests content against restore bounds.
+                if matches!(w.window_decorations(), Decorations::Client { tiling } if tiling.is_tiled()) {
+                    cx.stop_propagation();
+                }
                 if this.keyboard_focus {
                     this.keyboard_focus = false;
                     cx.notify();
