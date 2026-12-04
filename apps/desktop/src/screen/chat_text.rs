@@ -597,8 +597,10 @@ fn rich_line(
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Lang {
     None,
-    /// `//` と `/* */`（TypeScript・Rust・Go・CSS・JSON など）。
+    /// `//` と `/* */`（TypeScript・Go・CSS・JSON など）。
     Slash,
+    /// Slash と同じコメント。単引用符ではライフタイムと文字リテラルを区別する。
+    Rust,
     /// `#`（Python・シェル・YAML・TOML など）。
     Hash,
     /// `--`（SQL・Lua）。
@@ -620,9 +622,10 @@ pub(super) fn lang(name: &str) -> Lang {
     let name = name.rsplit(['.', '/']).next().unwrap_or(name);
     match name.to_ascii_lowercase().as_str() {
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "typescript" | "javascript" | "json"
-        | "jsonc" | "json5" | "rs" | "rust" | "go" | "java" | "kt" | "kts" | "kotlin" | "swift"
-        | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "css" | "scss" | "less" | "php" | "dart"
-        | "zig" | "scala" | "groovy" | "gradle" | "proto" | "m" | "mm" => Lang::Slash,
+        | "jsonc" | "json5" | "go" | "java" | "kt" | "kts" | "kotlin" | "swift" | "c" | "h"
+        | "cc" | "cpp" | "hpp" | "cs" | "css" | "scss" | "less" | "php" | "dart" | "zig"
+        | "scala" | "groovy" | "gradle" | "proto" | "m" | "mm" => Lang::Slash,
+        "rs" | "rust" => Lang::Rust,
         "py" | "python" | "sh" | "bash" | "zsh" | "fish" | "shell" | "rb" | "ruby" | "yaml"
         | "yml" | "toml" | "pl" | "r" | "ps1" | "dockerfile" | "makefile" | "mk" | "conf"
         | "ini" | "nix" | "ex" | "exs" | "tf" | "hcl" => Lang::Hash,
@@ -757,8 +760,8 @@ fn tokenize(code: &str, lang: Lang) -> Vec<(Range<usize>, Token)> {
         let c = b[i];
         let rest = &code[i..];
         let comment = match lang {
-            Lang::Slash if rest.starts_with("//") => Some(line_end(i)),
-            Lang::Slash if rest.starts_with("/*") => {
+            Lang::Slash | Lang::Rust if rest.starts_with("//") => Some(line_end(i)),
+            Lang::Slash | Lang::Rust if rest.starts_with("/*") => {
                 Some(rest[2..].find("*/").map_or(b.len(), |n| i + n + 4))
             }
             Lang::Hash if c == b'#' => Some(line_end(i)),
@@ -770,7 +773,13 @@ fn tokenize(code: &str, lang: Lang) -> Vec<(Range<usize>, Token)> {
             i = end;
         } else if matches!(c, b'"' | b'\'' | b'`') {
             // 1 行の中で閉じる文字列だけ（バッククォートは複数行）。Rust のライフタイムは文字列にしない。
-            if c == b'\'' && i > 0 && (word(b[i - 1]) || matches!(b[i - 1], b'&' | b'<')) {
+            if c == b'\''
+                && lang == Lang::Rust
+                && rest[1..].chars().next().is_some_and(|ch| {
+                    (ch.is_alphabetic() || ch == '_')
+                        && !rest[1 + ch.len_utf8()..].starts_with('\'')
+                })
+            {
                 i += 1;
                 continue;
             }
@@ -1471,6 +1480,11 @@ mod tests {
                 ("@@ -1 +1 @@", Token::Comment)
             ]
         );
+        assert_eq!(
+            of("fn f(x: impl Send + 'static) -> bool { true }", "rs").last(),
+            Some(&("true", Token::Keyword))
+        );
+        assert_eq!(of("'界'", "rs"), [("'界'", Token::Text)]);
         assert!(tokenize("let x = 1;", lang("unknown")).is_empty());
     }
     #[test]

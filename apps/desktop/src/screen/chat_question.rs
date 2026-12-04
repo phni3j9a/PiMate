@@ -65,6 +65,21 @@ fn questionnaire_fields(kind: &str, count: usize, part: &Value, title: &Value) -
     let custom = kind == "questionnaire";
     (custom && (count > 1 || part["question"] != *title), custom)
 }
+fn answer_parts<'a>(
+    multiple: bool,
+    selected: &'a [String],
+    text: &'a str,
+) -> (&'a [String], Option<&'a str>) {
+    let custom = (!text.trim().is_empty()).then_some(text);
+    (
+        if !multiple && custom.is_some() {
+            &[]
+        } else {
+            selected
+        },
+        custom,
+    )
+}
 fn choose(values: &mut Vec<String>, multiple: bool, value: String) {
     if multiple && values.contains(&value) {
         values.retain(|v| v != &value)
@@ -75,14 +90,32 @@ fn choose(values: &mut Vec<String>, multiple: bool, value: String) {
         values.push(value)
     }
 }
+// Input の Escape は変換を解除してから伝播する。その物理キーで質問まで取り消さない。
+fn preedit_escape(card: Stateful<Div>, inputs: Vec<Entity<InputState>>) -> Stateful<Div> {
+    use gpui_component::input::Escape;
+    let composing = std::rc::Rc::new(std::cell::Cell::new(false));
+    let before = composing.clone();
+    card.capture_action(move |_: &Escape, w, cx| {
+        before.set(inputs.iter().any(|input| {
+            input.focus_handle(cx).is_focused(w)
+                && input.update(cx, |s, cx| s.marked_text_range(w, cx).is_some())
+        }));
+    })
+    .on_action(move |_: &Escape, _, cx| {
+        if !composing.get() {
+            cx.propagate();
+        }
+    })
+}
 fn choice_key(key: &str, at: Option<usize>, count: usize) -> Option<usize> {
     if count == 0 {
         return None;
     }
+    let at = at.unwrap_or(0);
     match key {
-        "up" => Some(at.map_or(count - 1, |i| i.saturating_sub(1))),
-        "down" => Some(at.map_or(0, |i| i.saturating_add(1).min(count - 1))),
-        "space" => at,
+        "up" => Some(at.saturating_sub(1)),
+        "down" => Some(at.saturating_add(1).min(count - 1)),
+        "space" => Some(at),
         "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => key
             .parse::<usize>()
             .ok()
@@ -173,9 +206,11 @@ impl Desktop {
                         w.focus(&focus);
                     }
                     let field = form.read(cx).values[i].clone();
-                    let selected = &form.read(cx).selected[i];
                     let text = field.read(cx).value();
-                    if !multiple && selected.is_empty() && text.trim().is_empty() {
+                    let (selected, free_answer) =
+                        answer_parts(multiple, &form.read(cx).selected[i], &text);
+                    let filled = free_answer.is_some();
+                    if !multiple && selected.is_empty() && !filled {
                         valid = false
                     }
                     if prompt {
@@ -259,8 +294,7 @@ impl Desktop {
                     };
                     for (j, o) in part["options"].as_array().into_iter().flatten().enumerate() {
                         let name = &names[j];
-                        let checked =
-                            selected.contains(name) && (!custom || multiple || text.is_empty());
+                        let checked = selected.contains(name);
                         let select = choose_at.clone();
                         let target = focus.clone();
                         let cursor = p.keyboard_focus
@@ -303,9 +337,6 @@ impl Desktop {
                     card = card.child(options);
                     if custom {
                         let j = names.len();
-                        let checked = !text.is_empty()
-                            || (form.read(cx).cursor[i] == Some(j)
-                                && (!multiple || field.focus_handle(cx).is_focused(w)));
                         let cursor = p.keyboard_focus
                             && (field.focus_handle(cx).is_focused(w)
                                 || focus.is_focused(w) && form.read(cx).cursor[i] == Some(j));
@@ -317,10 +348,10 @@ impl Desktop {
                             .gap(px(10.))
                             .rounded(px(theme::R_ROW))
                             .debug_selector(move || format!("custom-choice-{i}"))
-                            .when(checked || cursor, |d| {
+                            .when(filled || cursor, |d| {
                                 d.bg(p.panel).shadow(vec![theme::edge(1., p.accent)])
                             })
-                            .child(indicator(checked))
+                            .child(indicator(filled))
                             .child(
                                 div().flex_1().min_w_0().child(
                                     Input::new(&field)
@@ -350,6 +381,9 @@ impl Desktop {
                     .child("Pi を起動した PC で回答してください。")
                     .into_any_element();
             }
+        }
+        if self.front(w, cx).is_none() {
+            card = preedit_escape(card, form.read(cx).values.clone());
         }
         let mut actions = div()
             .mt_2()
@@ -388,7 +422,6 @@ impl Desktop {
                     answer.fields.cancelled = Some(true)
                 } else {
                     let values = form.values.clone();
-                    let selected = form.selected.clone();
                     let mut texts = vec![];
                     for v in values {
                         let text = v.read(cx).value().to_string();
@@ -397,22 +430,25 @@ impl Desktop {
                         }
                         texts.push(text)
                     }
+                    let selected = &f.read(cx).selected;
                     match kind.as_str() {
                         "select" => answer.fields.value = selected[0].first().cloned(),
                         "questionnaire" => {
                             answer.fields.answers = Some(
                                 selected
-                                    .into_iter()
+                                    .iter()
                                     .zip(texts)
                                     .enumerate()
-                                    .map(|(i, (mut selected, t))| {
-                                        let custom = (!t.trim().is_empty()).then_some(t);
-                                        if custom.is_some()
-                                            && shown["questions"][i]["multiSelect"] != true
-                                        {
-                                            selected.clear()
+                                    .map(|(i, (selected, t))| {
+                                        let (selected, custom) = answer_parts(
+                                            shown["questions"][i]["multiSelect"] == true,
+                                            selected,
+                                            &t,
+                                        );
+                                        UIQuestionAnswer {
+                                            selected: selected.to_vec(),
+                                            custom: custom.map(str::to_owned),
                                         }
-                                        UIQuestionAnswer { selected, custom }
                                     })
                                     .collect(),
                             )
@@ -457,18 +493,12 @@ impl Desktop {
             }
             if !yes {
                 let cancel = respond.clone();
-                let fields = form.read(cx).values.clone();
                 card = card.on_action(cx.listener(move |this, _: &keys::EscapeTop, w, cx| {
-                    if this.overlay_open(w, cx) {
+                    if this.front(w, cx).is_some() {
                         cx.propagate();
                         return;
                     }
-                    if !fields
-                        .iter()
-                        .any(|f| f.update(cx, |s, cx| s.marked_text_range(w, cx).is_some()))
-                    {
-                        cancel(this, w, cx);
-                    }
+                    cancel(this, w, cx);
                     cx.stop_propagation();
                 }));
             }
@@ -520,10 +550,27 @@ mod tests {
         assert_eq!(choice_key("3", None, 3), Some(2));
         assert_eq!(choice_key("4", None, 3), None);
         assert_eq!(choice_key("up", Some(0), 3), Some(0));
-        assert_eq!(choice_key("down", None, 3), Some(0));
+        assert_eq!(choice_key("down", None, 3), Some(1));
+        assert_eq!(choice_key("space", None, 3), Some(0));
         assert_eq!(choice_key("down", Some(2), 3), Some(2));
         assert_eq!(choice_key("space", Some(1), 3), Some(1));
         assert_eq!(choice_key("down", None, 0), None);
+    }
+    #[test]
+    fn whitespace_does_not_override_the_selected_answer() {
+        let selected = ["A".to_string()];
+        assert_eq!(
+            super::answer_parts(false, &selected, " \t　"),
+            (&selected[..], None)
+        );
+        assert_eq!(
+            super::answer_parts(false, &selected, " B "),
+            (&[][..], Some(" B "))
+        );
+        assert_eq!(
+            super::answer_parts(true, &selected, " B "),
+            (&selected[..], Some(" B "))
+        );
     }
     #[test]
     fn duplicate_prompt_only_hides_its_label() {
@@ -540,6 +587,45 @@ mod tests {
             questionnaire_fields("select", 1, &q, &q["question"]),
             (false, false)
         );
+    }
+    #[gpui::test]
+    fn marked_escape_only_unmarks_and_next_escape_reaches_the_card(cx: &mut gpui::TestAppContext) {
+        use super::{Input, InputState, keys, preedit_escape};
+        use gpui::{prelude::*, *};
+        struct Card(Entity<InputState>, usize);
+        impl Render for Card {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .key_context("PiMate")
+                    .on_action(cx.listener(|this, _: &keys::EscapeTop, _, _| this.1 += 1))
+                    .child(preedit_escape(
+                        div().id("card").child(Input::new(&self.0)),
+                        vec![self.0.clone()],
+                    ))
+            }
+        }
+        cx.update(gpui_component::init);
+        cx.update(keys::init);
+        let mut card = None;
+        let (_, w) = cx.add_window_view(|w, cx| {
+            let input = cx.new(|cx| InputState::new(w, cx));
+            let view = cx.new(|_| Card(input, 0));
+            card = Some(view.clone());
+            gpui_component::Root::new(view, w, cx)
+        });
+        let card = card.unwrap();
+        let input = card.read_with(w, |c, _| c.0.clone());
+        w.update(|w, cx| {
+            input.update(cx, |s, cx| {
+                s.focus(w, cx);
+                s.replace_and_mark_text_in_range(None, "にほんご", None, w, cx);
+            })
+        });
+        w.simulate_keystrokes("escape");
+        assert!(w.update(|w, cx| input.update(cx, |s, cx| s.marked_text_range(w, cx).is_none())));
+        assert_eq!(card.read_with(w, |c, _| c.1), 0);
+        w.simulate_keystrokes("escape");
+        assert_eq!(card.read_with(w, |c, _| c.1), 1);
     }
     #[gpui::test]
     fn panel_roundtrip_retains_only_the_same_pending_answer(cx: &mut gpui::TestAppContext) {

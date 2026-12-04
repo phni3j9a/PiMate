@@ -2660,8 +2660,8 @@ mod key_tests {
             cx.notify();
         });
         w.run_until_parked();
-        let pos = w.debug_bounds("choice-0-0-false").unwrap().center();
-        w.simulate_click(pos, Default::default());
+        press(w, "space");
+        assert!(w.debug_bounds("choice-0-0-true").is_some());
         press(w, "tab");
         assert!(w.update(|w, _| w.context_stack().iter().any(|c| c.contains("Input"))));
         press(w, "shift-tab down space");
@@ -2676,6 +2676,13 @@ mod key_tests {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
         let (rt, mut wire, server) = attach_active(&app, w, "question-keys");
+        press(w, "secondary-shift-s");
+        assert!(w.update(|w, cx| app.read(cx).front(w, cx) == Some(keys::Overlay::Inspector)));
+        press(w, "escape");
+        assert!(w.update(|w, cx| app.read(cx).front(w, cx).is_none()));
+        assert!(wire.try_recv().is_err());
+        let pos = wait(w, "choice-0-0-false");
+        w.simulate_click(pos, Default::default());
         press(w, "3 up down 2");
         assert!(w.debug_bounds("choice-0-1-true").is_some());
         w.simulate_keystrokes("secondary-enter secondary-enter");
