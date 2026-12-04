@@ -162,7 +162,7 @@ impl Desktop {
                 } else if wait {
                     (
                         State::Wait,
-                        self.machines[&h].rows.wait_label(&i).into(),
+                        self.machines[&h].rows.wait_label(&i),
                         p.wait_ink,
                     )
                 } else {

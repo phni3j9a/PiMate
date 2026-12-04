@@ -119,6 +119,7 @@ impl State {
             let params = &req["params"];
             let mut busy = json!({"id":id,"requestId":params["requestId"],"method":method,"op":params["op"],"sessionId":req["expectSessionId"]});
             if matches!(method.as_str(), Some("compact" | "session_op")) {
+                busy["instanceId"] = msg["instanceId"].clone();
                 busy["startedAt"] = json!(self.generation(msg["instanceId"].as_str().unwrap()));
             }
             if params["op"] == "fork"

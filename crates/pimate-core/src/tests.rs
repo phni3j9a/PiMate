@@ -464,6 +464,7 @@ fn sync_forwards_only_matching_operation_results_and_keeps_them_after_snapshot()
             }
             event(&mut s, 7, json!({"type":"session_op_done","op":"fork"}));
             assert_eq!(s.get("busy", "operation")["id"], "op");
+            assert_eq!(s.get("busy", "operation")["instanceId"], "i");
             let e = json!({"type":"session_op_done","op":op,"cancelled":false,"editorText":"kept"});
             s.apply(
                 &json!({"type":"event","instanceId":"i","sessionId":session,"seq":8,"event":e}),

@@ -72,6 +72,7 @@ extension Dictionary where Key == String, Value == Any {
     func list(_ key: String) -> [Object] { self[key] as? [Object] ?? [] }
     var piStateLabel: String {
         if !str("failureText").isEmpty { return "失敗" }
+        if !str("questionTitle").isEmpty { return "入力待ち" }
         if self["pcOnlyPrompt"] as? Bool == true { return "PC で操作待ち" }
         return str("section") == "waiting" ? "入力待ち" : "待機"
     }

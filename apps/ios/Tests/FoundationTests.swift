@@ -6,6 +6,9 @@ final class FoundationTests: XCTestCase {
     func testPcOnlyPromptIsNotAnAnswerableQuestion() {
         var row: Object = ["section": "waiting", "status": "idle", "pcOnlyPrompt": true]
         XCTAssertEqual(row.piStateLabel, "PC で操作待ち")
+        row["questionTitle"] = "続けますか？"
+        XCTAssertEqual(row.piStateLabel, "入力待ち")
+        row["questionTitle"] = nil
         row["pcOnlyPrompt"] = nil
         XCTAssertEqual(row.piStateLabel, "入力待ち")
     }

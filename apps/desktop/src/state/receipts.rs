@@ -65,6 +65,7 @@ impl Receipts {
             self.pending = None;
             return;
         }
+        let instance = v["instanceId"].as_str().or(instance);
         if let Some(p) = &mut self.pending
             && p.value["id"] == v["id"]
         {
@@ -73,7 +74,8 @@ impl Receipts {
         }
         if let Some(r) = &mut self.latest
             && r.value["id"] != v["id"]
-            && instance.is_none_or(|pi| pi == r.instance)
+            && instance == Some(r.instance.as_str())
+            && v["startedAt"].as_u64() == r.started_at
         {
             r.dismissed = true;
         }

@@ -487,9 +487,9 @@ private fun OtherHost(host: Host, enabled: Boolean, onClick: () -> Unit) {
 internal fun JSONObject.attentionLabel(question: String? = null): String? =
     when {
         has("failureText") -> "失敗: ${str("failureText")}"
-        optBoolean("pcOnlyPrompt") -> "PC で操作待ち"
-        has("questionTitle") -> "入力待ち: ${str("questionTitle")}"
         question != null -> "入力待ち: $question"
+        has("questionTitle") -> "入力待ち: ${str("questionTitle")}"
+        optBoolean("pcOnlyPrompt") -> "PC で操作待ち"
         str("status") == "waiting_input" -> "入力待ち: Pi が回答を待っています"
         str("section") == "waiting" -> "サブエージェントの確認が必要です"
         else -> null

@@ -253,7 +253,8 @@ impl Desktop {
         let pc = rows.get("view", "pcPrompt");
         let blocked = !rows.group("question").is_empty() || !pc.is_null();
         let failed = info["failureText"].as_str().is_some_and(|e| !e.is_empty());
-        let status = if !pc.is_null() {
+        let pc_only = rows.pc_only_wait();
+        let status = if pc_only {
             "PC で操作待ち"
         } else if blocked {
             "入力待ち"
@@ -534,7 +535,7 @@ impl Desktop {
             main = main.child(self.question_card(&page, &id, form, p, w, cx));
         }
         main = main.children(self.agent_summary(rows, &inspector));
-        if !pc.is_null() {
+        if pc_only {
             let terminal = div()
                 .size(px(32.))
                 .flex()
@@ -703,7 +704,7 @@ impl Desktop {
                                         .text_color(p.ink3)
                                         .child(if movement {
                                             "送信先を確認すると入力できます"
-                                        } else if blocked && !pc.is_null() {
+                                        } else if pc_only {
                                             "PC での操作が終わると入力できます"
                                         } else {
                                             "上の質問に回答すると入力できます"

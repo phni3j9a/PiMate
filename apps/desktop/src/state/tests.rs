@@ -156,6 +156,40 @@ fn correlated_completion_and_snapshot_do_not_transfer_fork_text() {
     assert_eq!(a.receipts.take_text("pi", Some(8), "new"), None);
 }
 #[test]
+fn resync_dismisses_only_the_receipt_for_the_known_busy_pi() {
+    for (pi, start, visible) in [
+        (None, 8, true),
+        (Some("B"), 8, true),
+        (Some("A"), 9, true),
+        (Some("A"), 8, false),
+    ] {
+        let mut rows = Rows::default();
+        let busy =
+            |id, start| json!({"method":"session_op", "op":"tree", "id":id, "startedAt":start});
+        rows.receipts.busy(&busy("first", 8), Some("A"));
+        rows.receipts
+            .result(&json!({"id":"first","outcome":"done"}));
+        rows.apply((1, vec![pimate_core::Change::ResyncRequired]), || {
+            let item = |col: &str, id: &str, v: Value| pimate_core::Item {
+                collection: col.into(),
+                id: id.into(),
+                json: v.to_string(),
+                position: 0,
+            };
+            let mut next = busy("next", start);
+            if let Some(owner) = pi {
+                next["instanceId"] = json!(owner);
+            }
+            let items = vec![
+                item("busy", "operation", next),
+                item("view", "instanceId", json!("A")),
+            ];
+            pimate_core::Snapshot { revision: 1, items }
+        });
+        assert_eq!(rows.receipts.shown("A", Some(8)).is_some(), visible);
+    }
+}
+#[test]
 fn repeated_tree_move_does_not_show_the_previous_completion() {
     let mut receipts = receipts::Receipts::default();
     let busy = |id| json!({"method":"session_op", "op":"tree", "id":id, "startedAt":8});
