@@ -1709,7 +1709,13 @@ impl Interactivity {
                                 Some(window.insert_panel_hitbox(
                                     bounds,
                                     self.hitbox_behavior,
-                                    opaque,
+                                    opaque.then(|| {
+                                        style
+                                            .corner_radii
+                                            .to_pixels(window.rem_size())
+                                            .clamp_radii_for_quad_size(bounds.size)
+                                            .max()
+                                    }),
                                 ))
                             } else {
                                 None

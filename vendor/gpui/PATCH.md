@@ -67,3 +67,6 @@ Linux の `ShapedGlyph.position` は advance による論理座標とし、GPOS 
 `Hitbox::allows_animation` は paint 時に prepaint 済みの hitbox 順とクリップを参照する。後から重なる入力を遮断する不透明なパネル（透明な scrim は除く）の下で、状態印・出力カーソルのタイマーを再予約しない。
 
 `Window::register_tab_stop` は仮想化で要素を組み立てないフレームでも、元の paint 順に既存の FocusHandle を登録する。フォーカスが移ると実際の要素を復元するのは呼び出し側の責任。
+
+角丸パネルは、描画用にクランプした最大角半径だけ内側の矩形で完全遮蔽を判定する。角付近の見える印は停止させない。
+`mark_paint_bounds` と `marked_paint_bounds` は、そのフレームに再利用した本文を含め、クリップ付きの位置を兄弟オーバーレイへ渡す。出力カーソルの通知を本文の祖先に送らずに点滅を描くために使用する。

@@ -100,7 +100,7 @@ struct RichText {
     chips: Vec<Range<usize>>,
     selected: Range<usize>,
     /// 見えている間だけ点滅する出力末尾の縦線。
-    caret: Option<Entity<ui::SpinnerClock>>,
+    caret: bool,
     inner: Option<StyledText>,
     p: Colors,
 }
@@ -112,7 +112,7 @@ impl IntoElement for RichText {
 }
 impl Element for RichText {
     type RequestLayoutState = ();
-    type PrepaintState = Option<Hitbox>;
+    type PrepaintState = ();
     fn id(&self) -> Option<ElementId> {
         None
     }
@@ -194,17 +194,23 @@ impl Element for RichText {
         w: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let inner = self.inner.as_mut()?;
+        let Some(inner) = self.inner.as_mut() else {
+            return;
+        };
         inner.prepaint(None, None, bounds, &mut (), w, cx);
-        self.caret.as_ref()?;
+        if !self.caret {
+            return;
+        }
         let layout = inner.layout();
-        let end = layout.position_for_index(self.text.len())?;
+        let Some(end) = layout.position_for_index(self.text.len()) else {
+            return;
+        };
         let h = px(13.);
         let rect = Bounds::new(
             end + point(px(6.), (layout.line_height() - h) / 2.),
             size(px(2.), h),
         );
-        Some(w.insert_hitbox(rect, HitboxBehavior::Normal))
+        w.mark_paint_bounds(ui::OUTPUT_CARET, rect);
     }
     fn paint(
         &mut self,
@@ -212,7 +218,7 @@ impl Element for RichText {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
-        caret_hitbox: &mut Self::PrepaintState,
+        _: &mut Self::PrepaintState,
         w: &mut Window,
         cx: &mut App,
     ) {
@@ -240,14 +246,6 @@ impl Element for RichText {
             }
         }
         inner.paint(None, None, bounds, &mut (), &mut (), w, cx);
-        if let Some((clock, hit)) = self.caret.as_ref().zip(caret_hitbox.as_ref()) {
-            if hit.allows_animation(w) {
-                clock.update(cx, |c, cx| c.schedule(500, cx));
-            }
-            if clock.read(cx).phase.is_multiple_of(2) {
-                w.paint_quad(fill(hit.bounds, self.p.accent).corner_radii(px(1.)));
-            }
-        }
     }
 }
 /// 範囲が占める行ごとの (行の上端, 左, 右)。折り返しをまたぐ範囲は行ごとに分ける。
@@ -409,11 +407,7 @@ fn selectable(
             marks,
             chips,
             selected,
-            caret: live.then(|| {
-                w.use_keyed_state(SharedString::from(format!("caret:{id}")), cx, |_, _| {
-                    ui::SpinnerClock::default()
-                })
-            }),
+            caret: live,
             inner: Some(styled),
             p,
         })
@@ -1550,17 +1544,14 @@ mod tests {
     #[gpui::test]
     fn output_caret_ticks_only_when_end_is_uncovered(cx: &mut gpui::TestAppContext) {
         struct Output {
-            clock: Option<Entity<ui::SpinnerClock>>,
+            renders: usize,
             scroll: ScrollHandle,
             cover: Option<Hsla>,
+            radius: Pixels,
         }
         impl Render for Output {
             fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                self.clock = Some(w.use_keyed_state(
-                    SharedString::from("caret:probe"),
-                    cx,
-                    |_, _| ui::SpinnerClock::default(),
-                ));
+                self.renders += 1;
                 div()
                     .relative()
                     .size_full()
@@ -1580,23 +1571,49 @@ mod tests {
                             )),
                     )
                     .when_some(self.cover, |d, color| {
-                        d.child(div().absolute().inset_0().occlude().bg(color))
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .rounded(self.radius)
+                                .bg(color),
+                        )
                     })
             }
         }
         cx.update(gpui_component::init);
-        let (root, w) = cx.add_window_view(|_, _| Output {
-            clock: None,
-            scroll: ScrollHandle::new(),
-            cover: None,
+        struct Host(Entity<Output>, Entity<ui::SpinnerClock>);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(
+                        AnyView::from(self.0.clone())
+                            .cached(StyleRefinement::default().size_full()),
+                    )
+                    .child(self.1.clone())
+            }
+        }
+        let (host, w) = cx.add_window_view(|_, cx| {
+            Host(
+                cx.new(|_| Output {
+                    renders: 0,
+                    scroll: ScrollHandle::new(),
+                    cover: None,
+                    radius: px(0.),
+                }),
+                cx.new(|_| ui::SpinnerClock::caret()),
+            )
         });
+        let (root, clock) = host.read_with(w, |h, _| (h.0.clone(), h.1.clone()));
         w.simulate_resize(size(px(200.), px(100.)));
         w.run_until_parked();
         let tick = |w: &mut gpui::VisualTestContext| {
             w.executor()
                 .advance_clock(std::time::Duration::from_millis(500));
             w.run_until_parked();
-            root.read_with(w, |r, cx| r.clock.as_ref().unwrap().read(cx).phase)
+            clock.read_with(w, |c, _| c.phase)
         };
         let initial = tick(w);
         assert_eq!(tick(w), initial);
@@ -1605,11 +1622,13 @@ mod tests {
             cx.notify();
         });
         w.run_until_parked();
+        let renders = root.read_with(w, |r, _| r.renders);
         assert_ne!(
             tick(w),
             initial,
             "the heading is not needed to drive the caret"
         );
+        assert_eq!(renders, root.read_with(w, |r, _| r.renders));
         root.update(w, |r, cx| {
             r.cover = Some(gpui::white());
             cx.notify();
@@ -1618,6 +1637,14 @@ mod tests {
         let hidden = tick(w);
         assert_eq!(tick(w), hidden);
         root.update(w, |r, cx| {
+            r.radius = px(50.);
+            cx.notify()
+        });
+        w.run_until_parked();
+        assert_ne!(tick(w), hidden, "the rounded edge is not guaranteed opaque");
+        let hidden = tick(w);
+        root.update(w, |r, cx| {
+            r.radius = px(0.);
             r.cover = Some(gpui::transparent_black());
             cx.notify();
         });

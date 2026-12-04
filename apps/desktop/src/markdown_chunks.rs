@@ -25,7 +25,7 @@ struct Chunk<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static>(
     Measurement,
     F,
     bool,
-    Vec<FocusHandle>,
+    Rc<[FocusHandle]>,
 );
 impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Chunk<F> {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -76,7 +76,7 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
                 if let Some(mut child) = child {
                     child.paint(w, cx)
                 } else {
-                    for f in &stops {
+                    for f in stops.iter() {
                         w.register_tab_stop(f);
                     }
                 }
@@ -93,12 +93,12 @@ impl Measurement {
         cull: bool,
         render: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> AnyElement {
-        self.with_stops(cull, Vec::new(), render)
+        self.with_stops(cull, Rc::default(), render)
     }
     pub(crate) fn with_stops(
         &self,
         cull: bool,
-        stops: Vec<FocusHandle>,
+        stops: Rc<[FocusHandle]>,
         render: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> AnyElement {
         Chunk(self.clone(), render, cull, stops).into_any_element()

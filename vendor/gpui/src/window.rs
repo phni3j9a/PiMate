@@ -533,7 +533,8 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
-    opaque: bool,
+    opaque_inset: Option<Pixels>,
+    marker: Option<&'static str>,
 }
 
 impl Hitbox {
@@ -549,11 +550,13 @@ impl Hitbox {
                 .rev()
                 .take_while(|b| b.id != self.id)
                 .any(|b| {
-                    b.opaque
-                        && b.bounds
+                    b.opaque_inset.is_some_and(|inset| {
+                        b.bounds
+                            .inset(inset)
                             .intersect(&b.content_mask.bounds)
                             .intersect(&visible)
                             == visible
+                    })
                 })
     }
 
@@ -3402,14 +3405,28 @@ impl Window {
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
-        self.insert_panel_hitbox(bounds, behavior, false)
+        self.insert_panel_hitbox(bounds, behavior, None)
+    }
+
+    /// Mark geometry for a sibling overlay. Cached subtrees replay these hitboxes too.
+    pub fn mark_paint_bounds(&mut self, tag: &'static str, bounds: Bounds<Pixels>) {
+        self.insert_hitbox(bounds, HitboxBehavior::Normal);
+        self.next_frame.hitboxes.last_mut().unwrap().marker = Some(tag);
+    }
+
+    /// Current-frame markers in prepaint order, including their original clip masks.
+    pub fn marked_paint_bounds(&self, tag: &'static str) -> impl Iterator<Item = &Hitbox> {
+        self.next_frame
+            .hitboxes
+            .iter()
+            .filter(move |h| h.marker == Some(tag))
     }
 
     pub(crate) fn insert_panel_hitbox(
         &mut self,
         bounds: Bounds<Pixels>,
         behavior: HitboxBehavior,
-        opaque: bool,
+        opaque_inset: Option<Pixels>,
     ) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
@@ -3421,7 +3438,8 @@ impl Window {
             bounds,
             content_mask,
             behavior,
-            opaque,
+            opaque_inset,
+            marker: None,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox

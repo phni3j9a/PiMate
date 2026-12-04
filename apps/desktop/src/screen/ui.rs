@@ -41,6 +41,7 @@ struct Spinner;
 #[derive(Default)]
 pub(super) struct SpinnerClock {
     tick: Option<Task<()>>,
+    caret: bool,
     pub(super) phase: u8,
 }
 impl RenderOnce for Spinner {
@@ -53,8 +54,34 @@ impl RenderOnce for Spinner {
 impl Render for SpinnerClock {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let phase = self.phase;
-        let color = Colors::of(cx).run;
         let clock = cx.entity();
+        if self.caret {
+            let color = Colors::of(cx).accent;
+            return canvas(
+                |_, _, _| (),
+                move |_, _, w, cx| {
+                    let visible: Vec<_> = w
+                        .marked_paint_bounds(OUTPUT_CARET)
+                        .filter(|h| h.allows_animation(w))
+                        .cloned()
+                        .collect();
+                    if !visible.is_empty() {
+                        clock.update(cx, |c, cx| c.schedule(500, cx));
+                    }
+                    if phase.is_multiple_of(2) {
+                        for h in visible {
+                            w.with_content_mask(Some(h.content_mask), |w| {
+                                w.paint_quad(fill(h.bounds, color).corner_radii(px(1.)))
+                            });
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element();
+        }
+        let color = Colors::of(cx).run;
         canvas(
             |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, w, cx| {
@@ -77,9 +104,17 @@ impl Render for SpinnerClock {
             },
         )
         .size(px(10.))
+        .into_any_element()
     }
 }
+pub(super) const OUTPUT_CARET: &str = "tool-output-caret";
 impl SpinnerClock {
+    pub(super) fn caret() -> Self {
+        Self {
+            caret: true,
+            ..Default::default()
+        }
+    }
     pub(super) fn schedule(&mut self, ms: u64, cx: &mut Context<Self>) {
         if self.tick.is_some() {
             return;

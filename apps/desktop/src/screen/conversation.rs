@@ -1144,8 +1144,18 @@ impl Desktop {
             t.media = media;
             t.inspector = inspector;
         });
-        AnyView::from(view)
-            .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+        // A caret tick invalidates its overlay, not the cached sibling transcript.
+        let carets = w
+            .use_state(cx, |_, cx| cx.new(|_| ui::SpinnerClock::caret()))
+            .read(cx)
+            .clone();
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(AnyView::from(view).cached(StyleRefinement::default().size_full()))
+            .child(carets)
             .into_any_element()
     }
     fn transcript_body(

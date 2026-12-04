@@ -49,6 +49,8 @@ struct Group {
     blocks: Rc<[Block]>,
     measure: Measurement,
     pinned: bool,
+    code_stops: Rc<[FocusHandle]>,
+    all_stops: Rc<[FocusHandle]>,
 }
 #[derive(Default)]
 struct Cached {
@@ -97,6 +99,15 @@ impl Cached {
                 next.push(blocks.next().unwrap().1);
             }
             let group = |blocks: Vec<Block>| Group {
+                code_stops: blocks
+                    .iter()
+                    .filter(|b| matches!(b.content, Content::Code { .. }))
+                    .map(|b| self.controls[&b.id].focus.clone())
+                    .collect(),
+                all_stops: blocks
+                    .iter()
+                    .filter_map(|b| self.controls.get(&b.id).map(|c| c.focus.clone()))
+                    .collect(),
                 blocks: blocks.into(),
                 measure: Measurement::default(),
                 pinned: linked,
@@ -244,11 +255,12 @@ impl Messages {
                 let media = gallery.as_ref().map(|(m, g)| ((*m).clone(), g.clone()));
                 let namespace = namespace.clone();
                 let controls = c.controls.clone();
-                let stops = blocks
-                    .iter()
-                    .filter(|b| matches!(b.content, Content::Code { .. }) || viewer.is_some())
-                    .filter_map(|b| controls.get(&b.id).map(|s| s.focus.clone()))
-                    .collect();
+                let stops = if viewer.is_some() {
+                    &group.all_stops
+                } else {
+                    &group.code_stops
+                }
+                .clone();
                 let render = move |w: &mut Window, cx: &mut App| {
                     div()
                         .w_full()
