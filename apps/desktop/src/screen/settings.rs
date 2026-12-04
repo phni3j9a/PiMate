@@ -130,31 +130,30 @@ pub(crate) struct Nav {
     pub(super) tasks: Vec<Task<()>>,
 }
 pub(crate) type Navigation = Entity<Nav>;
+/// 設定のページ（設定・マシン詳細・ログイン）。この間はサイドバーが設定の項目に替わる。
+pub(super) fn in_settings(route: &Route) -> bool {
+    matches!(
+        route,
+        Route::Settings | Route::Machine(_) | Route::Providers(_)
+    )
+}
+/// 見出しつきの枠（パネルと同じ面に 1px の縁）。
 pub(super) fn group(title: impl Into<SharedString>, p: &Colors) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_4()
-        .rounded_lg()
-        .border_1()
-        .border_color(p.border)
-        .child(
-            p.caption(title)
-                .font_weight(FontWeight::BOLD)
-                .text_color(p.accent),
-        )
+    p.group()
+        .gap(px(8.))
+        .p(px(14.))
+        .child(div().label(p).text_color(p.accent_ink).child(title.into()))
 }
 pub(super) fn section(title: impl Into<SharedString>, p: &Colors) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap_2()
-        .py_2()
-        .child(p.caption(title).font_weight(FontWeight::SEMIBOLD))
+        .gap(px(8.))
+        .py(px(8.))
+        .child(div().f13().w6().text_color(p.ink).child(title.into()))
 }
 pub(super) fn line() -> Div {
-    div().flex().flex_wrap().items_center().gap_2()
+    div().flex().flex_wrap().items_center().gap(px(8.))
 }
 pub(super) fn link(id: &'static str, title: &'static str, url: &'static str) -> Button {
     Button::new(id)
@@ -358,29 +357,55 @@ impl Desktop {
                 cx.notify();
             }))
     }
-    fn settings_nav(&self, n: &Navigation, p: &Colors, cx: &Context<Self>) -> Div {
+    /// 設定の項目。設定を開いている間、サイドバーの Pi の一覧と入れ替わる（mock の `Settings`）。
+    pub(super) fn settings_nav(&self, n: &Navigation, p: &Colors, cx: &Context<Self>) -> Div {
         let nav = n.read(cx);
-        let mut left = div()
+        let label = |text: &'static str, top: f32| {
+            div()
+                .h(px(28.))
+                .mt(px(top))
+                .px(px(9.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .label(p)
+                .child(text)
+        };
+        let mut items = div()
             .id("settings-items")
-            .overflow_y_scroll()
-            .h_full()
-            .w(px(180.))
-            .flex_none()
             .flex()
             .flex_col()
-            .p_2()
-            .gap_1()
-            .border_r_1()
-            .border_color(p.border)
-            .child(
-                self.nav_button(n, "back", "‹　設定", Route::Home, cx)
-                    .ghost()
-                    .justify_start(),
-            )
-            .child(p.caption("マシン").mt_3().px_2());
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(px(2.))
+            .px(px(10.))
+            .child(label("アプリ", 4.));
+        for (section, id, icon_name, title) in [
+            (Section::Display, "display", "monitor", "表示"),
+            (Section::Keyboard, "keyboard", "keyboard", "キーボード"),
+            (
+                Section::Defaults,
+                "defaults",
+                "settings",
+                "新しい Pi の既定",
+            ),
+            (Section::About, "about", "info", "情報"),
+        ] {
+            items = items.child(
+                self.section_button(n, section, id, cx)
+                    .lead(icon_name)
+                    .label(title),
+            );
+        }
+        items = items.child(label("マシン", 10.));
         for h in &self.hosts {
             let on = matches!(&nav.route, Route::Machine(id) | Route::Providers(id) if id == &h.id);
-            left = left.child(
+            let online = self
+                .machines
+                .get(&h.id)
+                .is_some_and(|m| m.rows.get("host", "connection") == "connected");
+            items = items.child(
                 self.nav_button(
                     n,
                     SharedString::from(format!("settings-{}", h.id)),
@@ -388,53 +413,86 @@ impl Desktop {
                     Route::Machine(h.id.clone()),
                     cx,
                 )
+                .nav()
+                .lead("laptop")
                 .selected(on)
-                .ghost()
-                .justify_start(),
+                .child(p.pixel(if online { State::Done } else { State::Off })),
             );
         }
-        for (section, id, title) in [
-            (Section::Add, "register-machine", "＋ マシンを追加"),
-            (Section::Defaults, "defaults", "新しい Pi の既定"),
-            (Section::Display, "display", "表示"),
-            (Section::Keyboard, "keyboard", "キーボード"),
-            (Section::About, "about", "情報"),
-        ] {
-            let n = n.clone();
-            left = left.child(
-                p.row(
-                    id,
-                    nav.route == Route::Settings && section == nav.section,
-                    cx,
-                )
-                .debug_selector(move || format!("settings-{id}"))
-                .label(title)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    if n.read(cx).route != Route::Settings {
-                        app.navigate(&n, Route::Settings, cx);
-                    }
-                    n.update(cx, |s, _| {
-                        s.section = section;
-                        s.note.clear();
-                        s.scroll.scroll_to_top_of_item(0);
-                    });
-                    if section == Section::About && matches!(n.read(cx).release, Release::Idle) {
-                        app.check_release(&n, cx);
-                    }
-                    cx.notify();
-                })),
-            );
-        }
-        div()
-            .h_full()
-            .flex_none()
-            .debug_selector(|| "settings-rail".into())
+        items = items
             .child(
-                left.child(
-                    self.reload_button("settings-reload", "登録を読み直す", p, cx)
+                self.section_button(n, Section::Add, "register-machine", cx)
+                    .lead("plus")
+                    .label("マシンを追加")
+                    .text_color(p.accent_ink),
+            )
+            .child(
+                div().px(px(9.)).py(px(8.)).child(
+                    self.reload_button("settings-reload", "登録を読み直す", cx)
+                        .muted()
                         .debug_selector(|| "settings-reload".into()),
                 ),
+            );
+        div()
+            .debug_selector(|| "settings-rail".into())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div().flex_none().pt(px(2.)).px(px(10.)).pb(px(8.)).child(
+                    self.nav_button(n, "back", "設定", Route::Home, cx)
+                        .nav()
+                        .lead("arrowLeft")
+                        .text_color(p.ink)
+                        .w6()
+                        .child(p.kbd(["esc"])),
+                ),
             )
+            .child(items)
+            .child(
+                div()
+                    .h(px(44.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(19.))
+                    .f11()
+                    .text_color(p.ink3)
+                    .child(ui::mark(p, 14.))
+                    .child(format!("PiMate {}", env!("CARGO_PKG_VERSION"))),
+            )
+    }
+    /// 設定の中の 1 つの節へ移る項目。
+    fn section_button(
+        &self,
+        n: &Navigation,
+        section: Section,
+        id: &'static str,
+        cx: &Context<Self>,
+    ) -> Button {
+        let nav = n.read(cx);
+        let n = n.clone();
+        Button::new(id)
+            .nav()
+            .selected(nav.route == Route::Settings && section == nav.section)
+            .debug_selector(move || format!("settings-{id}"))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.sidebar_open = false;
+                if n.read(cx).route != Route::Settings {
+                    app.navigate(&n, Route::Settings, cx);
+                }
+                n.update(cx, |s, _| {
+                    s.section = section;
+                    s.note.clear();
+                    s.scroll.scroll_to_top_of_item(0);
+                });
+                if section == Section::About && matches!(n.read(cx).release, Release::Idle) {
+                    app.check_release(&n, cx);
+                }
+                cx.notify();
+            }))
     }
     fn check_release(&self, n: &Navigation, cx: &mut Context<Self>) {
         let nav = n.clone();
@@ -463,7 +521,8 @@ impl Desktop {
                         "PC の Pi で /pimate pair を実行し、ペアリングリンクをコピーします。",
                     ))
                     .child(
-                        p.primary("add-paste", cx)
+                        Button::new("add-paste")
+                            .primary()
                             .label("リンクを貼り付ける")
                             .disabled(self.pairing)
                             .on_click(cx.listener(|app, _, _, cx| app.paste(cx))),
@@ -477,7 +536,8 @@ impl Desktop {
                     "Enter で送信、Shift+Enter で改行します。"
                 }))
                 .child(
-                    p.text_button("shortcut-list", p.accent_ink, cx)
+                    Button::new("shortcut-list")
+                        .link()
                         .label("ショートカット一覧")
                         .on_click(cx.listener(|app, _, w, cx| app.open_palette(true, w, cx))),
                 )
@@ -614,6 +674,8 @@ impl Desktop {
                 ),
         }
     }
+    /// 会話以外のページ（設定・マシン・案内）と「新しい Pi」の中身。ページはパネルを置き換え、
+    /// 「新しい Pi」は呼ぶ側がダイアログに入れる。知らせはページのヘッダーの下に出す。
     pub(super) fn other_panel(
         &mut self,
         n: &Navigation,
@@ -630,56 +692,59 @@ impl Desktop {
             ),
             Route::Machine(id) => ("マシン詳細", self.machine_view(n, p, id, w, cx)),
             Route::New(id) => ("新しい Pi", self.new_pi(n, p, id, w, cx)),
-            Route::Settings => ("設定", self.settings_view(n, p, cx)),
+            Route::Settings => (
+                match n.read(cx).section {
+                    Section::Add => "マシンを追加",
+                    Section::Defaults => "新しい Pi の既定",
+                    Section::Display => "表示",
+                    Section::Keyboard => "キーボード",
+                    Section::About => "情報",
+                },
+                self.settings_view(n, p, cx),
+            ),
             Route::First(id) => ("最初の Pi", self.first_step(n, p, id, cx)),
             Route::Tailscale => ("Tailscale でつなぐ", self.guide(n, p, false, cx)),
             Route::SetupPc => ("PC に PiMate を入れる", self.guide(n, p, true, cx)),
         };
-        let settings = matches!(r, Route::Settings | Route::Providers(_) | Route::Machine(_));
+        let settings = in_settings(&r);
         let back = n.read(cx).back.clone();
         let is_new = matches!(r, Route::New(_));
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(p.border)
-            .child(p.caption(if is_new {
-                title
-            } else {
-                "PiMate  /  ワークスペース"
-            }))
-            .child(
-                self.nav_button(n, "back", if is_new { "閉じる" } else { "戻る" }, back, cx)
-                    .ghost()
-                    .disabled(
-                        n.read(cx).spawn.as_ref().is_some_and(|f| f.submitting)
-                            && n.read(cx)
-                                .page
-                                .as_ref()
-                                .is_some_and(|page| page.visible(self)),
-                    ),
+        let back = self
+            .nav_button(n, "back", if is_new { "閉じる" } else { "戻る" }, back, cx)
+            .quiet()
+            .small()
+            .disabled(
+                n.read(cx).spawn.as_ref().is_some_and(|f| f.submitting)
+                    && n.read(cx)
+                        .page
+                        .as_ref()
+                        .is_some_and(|page| page.visible(self)),
             );
+        let header = if is_new {
+            // ダイアログの中の見出し。ウィンドウの持ち手にはしない。
+            p.header()
+                .id("new-pi-header")
+                .child(p.title(title))
+                .child(div().flex_1())
+                .child(back)
+        } else {
+            self.panel_header("page-header", p, w, cx)
+                .child(p.title(title))
+                .child(div().flex_1())
+                // 設定のページは、サイドバーの「← 設定」で戻る。
+                .when(!settings, |d| d.child(back))
+                .children(ui::window_controls(p, w))
+        };
         let scroll = n.read(cx).scroll.clone();
         let body = div()
             .mx_auto()
             .w_full()
-            .max_w(rems(45.))
-            .p_4()
+            .max_w(px(680.))
+            .px(px(24.))
+            .py(px(20.))
             .flex()
             .flex_col()
-            .gap_3()
-            .when(settings, |d| d.mx_0().max_w(px(684.)).px_6())
-            .when(!is_new && !settings, |d| {
-                d.child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(rems(1.55))
-                        .child(title),
-                )
-            })
+            .gap(px(12.))
             .when(n.read(cx).pref_error, |v| {
                 v.child(p.caption("設定ファイルを読み書きできません。この起動中のみ反映します。"))
             })
@@ -689,7 +754,16 @@ impl Desktop {
                         .page
                         .as_ref()
                         .is_none_or(|page| page.visible(self)),
-                |v| v.child(p.caption(n.read(cx).note.clone()).p_2().bg(p.surface)),
+                |v| {
+                    v.child(
+                        p.card()
+                            .px(px(12.))
+                            .py(px(8.))
+                            .f12()
+                            .text_color(p.ink2)
+                            .child(n.read(cx).note.clone()),
+                    )
+                },
             )
             .child(body);
         let content = div()
@@ -706,22 +780,16 @@ impl Desktop {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .when(!settings, |d| d.child(header))
+                .child(header)
+                .when(!is_new, |d| d.children(self.notices(p, cx)))
                 .child(
                     div()
-                        .flex()
+                        .min_w_0()
+                        .relative()
                         .flex_1()
                         .min_h_0()
-                        .when(settings, |d| d.child(self.settings_nav(n, p, cx)))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .relative()
-                                .flex_1()
-                                .min_h_0()
-                                .child(content)
-                                .vertical_scrollbar(&scroll),
-                        ),
+                        .child(content)
+                        .vertical_scrollbar(&scroll),
                 )
                 .children(footer),
         )

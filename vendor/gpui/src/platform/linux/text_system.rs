@@ -1,5 +1,6 @@
 use crate::{
-    Bounds, DevicePixels, Font, FontFeatures, FontId, FontMetrics, FontRun, FontStyle, FontWeight,
+    Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
+    FontStyle, FontWeight,
     GlyphId, LineLayout, Pixels, PlatformTextSystem, Point, RenderGlyphParams, SUBPIXEL_VARIANTS_X,
     SUBPIXEL_VARIANTS_Y, ShapedGlyph, ShapedRun, SharedString, Size, point, size,
 };
@@ -25,11 +26,16 @@ pub(crate) struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
 struct FontKey {
     family: SharedString,
     features: FontFeatures,
+    fallbacks: Option<FontFallbacks>,
 }
 
 impl FontKey {
-    fn new(family: SharedString, features: FontFeatures) -> Self {
-        Self { family, features }
+    fn new(family: SharedString, features: FontFeatures, fallbacks: Option<FontFallbacks>) -> Self {
+        Self {
+            family,
+            features,
+            fallbacks,
+        }
     }
 }
 
@@ -42,12 +48,25 @@ struct CosmicTextSystemState {
     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
     /// for every font face in a family.
     font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
+    /// PiMate: the faces that stand in for characters a font lacks, per requesting font.
+    substitutes: HashMap<FontId, Arc<Vec<Substitute>>>,
 }
 
 struct LoadedFont {
     font: Arc<CosmicTextFont>,
     features: CosmicFontFeatures,
     is_known_emoji_font: bool,
+    /// PiMate: `Font::fallbacks`, in order. See `CosmicTextSystemState::substitutes`.
+    fallbacks: Option<FontFallbacks>,
+}
+
+/// PiMate: one face of a fallback family, chosen to be the closest in weight to the requesting font.
+struct Substitute {
+    font: Arc<CosmicTextFont>,
+    family: String,
+    weight: cosmic_text::Weight,
+    style: cosmic_text::Style,
+    stretch: cosmic_text::Stretch,
 }
 
 impl CosmicTextSystem {
@@ -61,6 +80,7 @@ impl CosmicTextSystem {
             scratch: ShapeBuffer::default(),
             loaded_fonts: Vec::new(),
             font_ids_by_family_cache: HashMap::default(),
+            substitutes: HashMap::default(),
         }))
     }
 }
@@ -93,11 +113,16 @@ impl PlatformTextSystem for CosmicTextSystem {
     fn font_id(&self, font: &Font) -> Result<FontId> {
         // todo(linux): Do we need to use CosmicText's Font APIs? Can we consolidate this to use font_kit?
         let mut state = self.0.write();
-        let key = FontKey::new(font.family.clone(), font.features.clone());
+        let key = FontKey::new(
+            font.family.clone(),
+            font.features.clone(),
+            font.fallbacks.clone(),
+        );
         let candidates = if let Some(font_ids) = state.font_ids_by_family_cache.get(&key) {
             font_ids.as_slice()
         } else {
-            let font_ids = state.load_family(&font.family, &font.features)?;
+            let font_ids =
+                state.load_family(&font.family, &font.features, font.fallbacks.as_ref())?;
             state.font_ids_by_family_cache.insert(key.clone(), font_ids);
             state.font_ids_by_family_cache[&key].as_ref()
         };
@@ -211,6 +236,7 @@ impl CosmicTextSystemState {
         &mut self,
         name: &str,
         features: &FontFeatures,
+        fallbacks: Option<&FontFallbacks>,
     ) -> Result<SmallVec<[FontId; 4]>> {
         // TODO: Determine the proper system UI font.
         let name = crate::text_system::font_name_with_fallbacks(name, "IBM Plex Sans");
@@ -249,6 +275,7 @@ impl CosmicTextSystemState {
                 font,
                 features: features.try_into()?,
                 is_known_emoji_font: check_is_known_emoji_font(&postscript_name),
+                fallbacks: fallbacks.cloned(),
             });
         }
 
@@ -365,10 +392,60 @@ impl CosmicTextSystemState {
                 font,
                 features: CosmicFontFeatures::new(),
                 is_known_emoji_font: check_is_known_emoji_font(&face.post_script_name),
+                fallbacks: None,
             });
 
             font_id
         }
+    }
+
+    /// PiMate: for a font with `Font::fallbacks`, the face of each installed fallback family that is
+    /// closest in weight (the heavier one on a tie, as CSS does). cosmic-text's own fallback needs
+    /// the exact weight, so a 600 request skipped Noto Sans CJK (400/500/700) and landed on a serif
+    /// face; it also picks the Simplified Chinese forms of kanji unless the locale is exactly "ja".
+    fn substitutes(&mut self, font_id: FontId) -> Arc<Vec<Substitute>> {
+        if let Some(found) = self.substitutes.get(&font_id) {
+            return found.clone();
+        }
+        let loaded = self.loaded_font(font_id);
+        let fallbacks = loaded.fallbacks.clone();
+        let wanted = self
+            .font_system
+            .db()
+            .face(loaded.font.id())
+            .map(|face| (face.weight.0, face.style));
+        let mut found = Vec::new();
+        if let Some((fallbacks, (weight, style))) = fallbacks.zip(wanted) {
+            for family in fallbacks.fallback_list() {
+                let best = self
+                    .font_system
+                    .db()
+                    .faces()
+                    .filter(|face| face.families.iter().any(|(name, _)| name == family))
+                    .min_by_key(|face| {
+                        (
+                            face.style != style,
+                            face.weight.0.abs_diff(weight),
+                            face.weight.0 < weight,
+                        )
+                    })
+                    .map(|face| (face.id, face.weight, face.style, face.stretch));
+                if let Some((id, weight, style, stretch)) = best
+                    && let Some(font) = self.font_system.get_font(id)
+                {
+                    found.push(Substitute {
+                        font,
+                        family: family.clone(),
+                        weight,
+                        style,
+                        stretch,
+                    });
+                }
+            }
+        }
+        let found = Arc::new(found);
+        self.substitutes.insert(font_id, found.clone());
+        found
     }
 
     #[profiling::function]
@@ -376,20 +453,52 @@ impl CosmicTextSystemState {
         let mut attrs_list = AttrsList::new(&Attrs::new());
         let mut offs = 0;
         for run in font_runs {
+            let substitutes = self.substitutes(run.font_id);
             let loaded_font = self.loaded_font(run.font_id);
             let font = self.font_system.db().face(loaded_font.font.id()).unwrap();
-
-            attrs_list.add_span(
-                offs..(offs + run.len),
-                &Attrs::new()
+            let end = offs + run.len;
+            // PiMate: characters the font lacks go to the first fallback family that has them.
+            // `None` is the requested font; spaces it has stay with it.
+            let attrs = |substitute: Option<usize>| {
+                let attrs = Attrs::new()
                     .metadata(run.font_id.0)
-                    .family(Family::Name(&font.families.first().unwrap().0))
-                    .stretch(font.stretch)
-                    .style(font.style)
-                    .weight(font.weight)
-                    .font_features(loaded_font.features.clone()),
-            );
-            offs += run.len;
+                    .font_features(loaded_font.features.clone());
+                match substitute.map(|ix| &substitutes[ix]) {
+                    Some(s) => attrs
+                        .family(Family::Name(&s.family))
+                        .stretch(s.stretch)
+                        .style(s.style)
+                        .weight(s.weight),
+                    None => attrs
+                        .family(Family::Name(&font.families.first().unwrap().0))
+                        .stretch(font.stretch)
+                        .style(font.style)
+                        .weight(font.weight),
+                }
+            };
+            let charmap = loaded_font.font.as_swash().charmap();
+            let (mut start, mut current) = (offs, None);
+            if !substitutes.is_empty() {
+                for (ix, ch) in text[offs..end].char_indices() {
+                    let pick = if charmap.map(ch) != 0 {
+                        None
+                    } else if ch.is_whitespace() || ch.is_control() {
+                        current
+                    } else {
+                        substitutes
+                            .iter()
+                            .position(|s| s.font.as_swash().charmap().map(ch) != 0)
+                    };
+                    if pick != current {
+                        if offs + ix > start {
+                            attrs_list.add_span(start..offs + ix, &attrs(current));
+                        }
+                        (start, current) = (offs + ix, pick);
+                    }
+                }
+            }
+            attrs_list.add_span(start..end, &attrs(current));
+            offs = end;
         }
 
         let line = ShapeLine::new(
@@ -429,6 +538,10 @@ impl CosmicTextSystemState {
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
                 position: point(glyph.x.into(), glyph.y.into()),
+                paint_offset: point(
+                    (glyph.font_size * glyph.x_offset).into(),
+                    (-glyph.font_size * glyph.y_offset).into(),
+                ),
                 index: glyph.start,
                 is_emoji,
             };

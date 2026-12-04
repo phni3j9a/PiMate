@@ -28,10 +28,6 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        // 760px 未満ではサイドバーを隠すので、ヘッダーの左に一覧を出すボタンを置く。
-        let toggle = (Layout::of(w.viewport_size().width) == Layout::Narrow)
-            .then(|| self.sidebar_toggle(p, cx));
-
         if self.receive_editor_text(w, cx) {
             self.bind_editor(w, cx);
         }
@@ -128,96 +124,136 @@ impl Desktop {
             "待機"
         };
         let named = session["name"].as_str().filter(|s| !s.is_empty());
-        let machine = &self.machines[&key.host].registration.name;
-        let mut meta = format!("{} · {machine}", info["cwd"].as_str().unwrap_or_default());
+        let machine = self.machines[&key.host].registration.name.clone();
+        let mut path = tilde(info["cwd"].as_str().unwrap_or_default());
         if named.is_none() {
             // 名前のないセッションは見出しがフォルダ名になるので、送り先を添える。
-            meta += &format!(
+            path += &format!(
                 " · 送信先: {}",
                 key.session.as_deref().unwrap_or("新規セッション")
             );
         }
+        let layout = Layout::of(w.viewport_size().width);
+        // 760px 未満では、マシン／フォルダと右ペインの入口の文字を置く幅がない。
+        let narrow = layout == Layout::Narrow;
+        let shown = inspector.read(cx).tab;
+        let stats = super::chat_review::change_stats(rows, w, cx);
+        let running_agents = rows.subagent_counts().get("running").copied().unwrap_or(0);
         let github = github_available(rows, &key.host, &key.instance).then(|| {
-            p.icon_button("github", "github", "GitHub — Issue / PR", cx)
+            Button::icon("pr", "pr")
+                .accent()
+                .selected(shown == Some(Tab::Github))
+                .tooltip("GitHub — Issue / PR")
                 .debug_selector(|| "nav-github".into())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.select_github(pimate_protocol::GitHubQuery::List, cx)
                 }))
         });
-        // 760px 未満では状態の文字を置く幅がない（文字サイズ「大」の 480px で右のボタンが切れる）。
-        // 色だけに頼らないよう、印の形を変え（入力待ち＝ベル・作業中＝輪・待機＝丸）、状態名を
-        // ツールチップに出す。
-        let narrow = toggle.is_some();
-        let mark = if running && !blocked {
-            self.working_spinner(p.secondary).into_any_element()
-        } else if blocked && narrow {
-            icon("bell", 13., p.waiting).into_any_element()
+        let agents = {
+            let ins = inspector.clone();
+            Button::new("agents")
+                .ghost()
+                .accent()
+                .selected(shown == Some(Tab::Agents))
+                .lead("agents")
+                .tooltip("サブエージェント")
+                .when(running_agents > 0 && !narrow, |b| {
+                    b.child(running_agents.to_string())
+                })
+                .on_click(cx.listener(move |app, _, w, cx| {
+                    ins.update(cx, |s, cx| {
+                        s.tab = (s.tab != Some(Tab::Agents)).then_some(Tab::Agents);
+                        s.run = None;
+                        s.child = None;
+                        cx.notify()
+                    });
+                    app.restore_input(w, cx)
+                }))
+        };
+        let state = if blocked {
+            State::Wait
+        } else if running {
+            State::Run
         } else {
-            p.dot(if blocked {
-                p.wait
-            } else {
-                p.secondary.opacity(0.55)
-            })
-            .into_any_element()
+            State::Idle
         };
         main = main.child(
-            div()
+            self.panel_header("chat-header", p, w, cx)
                 .debug_selector(|| "chat-header".into())
-                .h(px(theme::HEADER))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_2()
-                .pl_5()
-                .pr_3()
-                .when(narrow, |d| d.pl_3().gap_1())
-                .children(toggle)
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
+                        .flex_shrink()
                         .min_w_0()
+                        .max_w(relative(if narrow { 0.6 } else { 0.46 }))
                         .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(rems(0.94))
-                                .debug_selector(|| "chat-title".into())
-                                .child(pi_title(info, &key.instance).to_owned()),
-                        )
-                        .child(p.caption(meta).text_size(rems(0.69)).truncate()),
+                            p.title(pi_title(info, &key.instance).to_owned())
+                                .debug_selector(|| "chat-title".into()),
+                        ),
                 )
+                .when(!narrow, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            // 幅が足りないときは、状態のチップに重ねず右から切る。
+                            .overflow_hidden()
+                            .items_center()
+                            .gap(px(6.))
+                            .ml(px(4.))
+                            .f12()
+                            .text_color(p.ink3)
+                            .child(icon("laptop", 13., p.ink3))
+                            .child(div().flex_none().child(machine))
+                            .child(div().flex_none().text_color(p.ink4).child("/"))
+                            .child(div().min_w_0().truncate().mono().f(11.5, 18.).child(path)),
+                    )
+                })
+                .when(narrow, |d| d.child(div().flex_1()))
                 .child(
-                    div()
-                        // 状態ごとの id: 開いたツールチップは作り直されないので、状態が変わったら閉じる。
+                    // 状態ごとの id: 開いたツールチップは作り直されないので、状態が変わったら閉じる。
+                    // 狭いときも文字つきのチップを出すが、切れたときのためにツールチップにも状態名を出す。
+                    p.chip(state, status, None)
                         .id(status)
                         .debug_selector(|| "chat-status".into())
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .gap_1p5()
-                        .text_size(rems(0.75))
-                        .text_color(if blocked { p.waiting } else { p.secondary })
-                        .child(mark)
-                        .map(|d| {
-                            if narrow {
-                                d.size(px(20.)).tooltip(move |w, cx| {
-                                    gpui_component::tooltip::Tooltip::new(status).build(w, cx)
-                                })
-                            } else {
-                                d.child(status)
-                            }
+                        .tooltip(ui::tooltip(status)),
+                )
+                .when(!narrow, |d| d.child(p.vr()))
+                .child(
+                    self.review_button(&inspector, &page, cx)
+                        .selected(shown == Some(Tab::Review))
+                        .when_some(stats.filter(|_| !narrow), |b, (files, added, removed)| {
+                            b.child(files.to_string()).child(
+                                div()
+                                    .flex()
+                                    .gap(px(4.))
+                                    .mono()
+                                    .f(11., 18.)
+                                    .when(added > 0, |d| {
+                                        d.child(
+                                            div().text_color(p.add_ink).child(format!("+{added}")),
+                                        )
+                                    })
+                                    .when(removed > 0, |d| {
+                                        d.child(
+                                            div()
+                                                .text_color(p.del_ink)
+                                                .child(format!("−{removed}")),
+                                        )
+                                    }),
+                            )
                         }),
                 )
-                .child(self.review_button(&inspector, &page, p, cx))
+                .child(agents)
+                .children(github)
                 .child(self.session_menu(&page, rows, cx))
-                .children(github),
+                // 右ペインを開いている間、ウィンドウの操作はそちらのヘッダーに置く。
+                .children(ui::window_controls(p, w).filter(|_| shown.is_none())),
         );
+        main = main.children(self.notices(p, cx));
         if let Some(rev) = movement {
             let shown = key.clone();
-            main = main.child(theme::column(
+            main = main.child(ui::column(
                 div()
                     .px_4()
                     .pb_2()
@@ -303,12 +339,10 @@ impl Desktop {
         let pc = rows.get("view", "pcPrompt");
         if !pc.is_null() {
             main = main.child(
-                div()
+                p.card()
                     .mx_4()
                     .my_2()
                     .p_3()
-                    .bg(p.surface)
-                    .rounded_md()
                     .child("PC のターミナルで操作が必要です")
                     .child(
                         p.caption(
@@ -413,8 +447,10 @@ impl Desktop {
                     .mx_4()
                     .mb_3()
                     .p_3()
+                    // 入力欄の枠（mock の composer）。中身の並びは段階2で作り直す。
                     .rounded(px(theme::R_COMPOSER))
-                    .bg(p.surface)
+                    .bg(p.panel)
+                    .shadow(p.shadow_card())
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -468,8 +504,9 @@ impl Desktop {
                                         }
                                     })
                                     .child(
-                                        p.text_button("composer-model", p.secondary, cx)
-                                            .max_w(rems(10.))
+                                        Button::new("composer-model")
+                                            .ghost()
+                                            .max_w(px(180.))
                                             .child(div().truncate().child(model))
                                             .on_click(cx.listener(
                                                 move |app, e: &ClickEvent, w, cx| {
@@ -488,21 +525,26 @@ impl Desktop {
                                             )),
                                     )
                                     .child(
-                                        p.text_button("composer-usage", p.secondary, cx)
+                                        Button::new("composer-usage")
+                                            .ghost()
                                             .tooltip(usage_hint)
-                                            .children(gauges.into_iter().map(|(_, v)| {
-                                                let used =
-                                                    v.unwrap_or_default().clamp(0., 100.) as f32;
-                                                let data =
-                                                    [(used, p.accent), (100. - used, p.track)];
-                                                div().size(px(15.)).child(
-                                                    gpui_component::chart::PieChart::new(data)
-                                                        .value(|d| d.0)
-                                                        .color(|d| d.1)
-                                                        .inner_radius(4.5)
-                                                        .outer_radius(7.),
-                                                )
-                                            }))
+                                            .child(
+                                                p.usage_glyph(
+                                                    &gauges
+                                                        .iter()
+                                                        .map(|(_, v)| v.map(|n| n as f32))
+                                                        .collect::<Vec<_>>(),
+                                                ),
+                                            )
+                                            .children(gauges.first().and_then(|(_, v)| *v).map(
+                                                |n| {
+                                                    div()
+                                                        .mono()
+                                                        .f(11., 18.)
+                                                        .text_color(p.ink3)
+                                                        .child(format!("{n:.0}%"))
+                                                },
+                                            ))
                                             .on_click(cx.listener(
                                                 move |app, e: &ClickEvent, w, cx| {
                                                     if usage_page.visible(app)
@@ -523,8 +565,10 @@ impl Desktop {
                             .child(div().flex_1())
                             .when(can_stop, |row| {
                                 row.child(
-                                    p.text_button("abort", p.fail_ink, cx)
+                                    Button::new("abort")
+                                        .small()
                                         .tab_stop(false)
+                                        .lead("stop")
                                         .label("停止")
                                         .debug_selector(|| "abort-turn".into())
                                         .disabled(self.stopping)
@@ -537,7 +581,9 @@ impl Desktop {
                                 )
                             })
                             .child(
-                                p.primary("send", cx)
+                                Button::new("send")
+                                    .primary()
+                                    .small()
                                     .tab_stop(false)
                                     .debug_selector(|| "send-message".into())
                                     .label("送信")
@@ -552,7 +598,7 @@ impl Desktop {
                     ),
             );
         }
-        let chat = outer.child(theme::column(main).flex_shrink_0());
+        let chat = outer.child(ui::column(main).flex_shrink_0());
         self.with_inspector(chat, &page, &inspector, p, w, cx)
     }
     pub(super) fn sheet_overlay(
@@ -585,9 +631,14 @@ impl Desktop {
             .id("chat-overlay")
             .occlude()
             .track_focus(&focus)
-            .rounded(px(theme::R_CARD))
-            .bg(p.surface)
-            .shadow_lg()
+            .rounded(px(if pop { theme::R_CARD } else { theme::R_DIALOG }))
+            .bg(p.panel)
+            .shadow(if pop {
+                p.shadow_pop()
+            } else {
+                p.shadow_dialog()
+            })
+            .overflow_hidden()
             .max_w_full()
             .w(px(if pop { 390. } else { 540. }))
             .h(w.viewport_size().height * if pop { 0.62 } else { 0.72 })

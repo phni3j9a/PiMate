@@ -6,17 +6,17 @@ fn bridge(p: &Colors) -> Div {
         div()
             .px_3()
             .py_1()
-            .rounded_md()
+            .rounded(px(theme::R_CONTROL))
             .border_1()
-            .border_color(p.border)
-            .bg(p.bg)
+            .border_color(p.line)
+            .bg(p.panel)
             .child(s)
     };
     line()
         .p_3()
         .justify_center()
-        .rounded_lg()
-        .bg(p.surface)
+        .rounded(px(theme::R_ROW))
+        .bg(p.raised)
         .text_color(p.accent)
         .child(chip("この端末"))
         .child("···")
@@ -45,29 +45,33 @@ impl Desktop {
                         .items_center()
                         .justify_center()
                         .rounded(px(theme::R_CONTROL))
-                        .bg(p.surface)
-                        .font_family("monospace")
-                        .text_size(rems(0.75))
+                        .bg(p.raised)
+                        .mono()
+                        .f12()
                         .child(number),
                 )
                 .child(body.flex().flex_col().gap_2().flex_1().min_w_0())
         };
         let command = |id: &'static str, prompt: &'static str, text: &'static str| {
             div()
-                .h(px(theme::CONTROL))
-                .pl_4()
-                .pr_1()
+                // コマンドの 1 行（mock の cmd）。
+                .h(px(36.))
+                .pl(px(12.))
+                .pr(px(4.))
                 .flex()
                 .items_center()
-                .gap_2()
-                .rounded(px(theme::CONTROL / 2.))
-                .bg(p.surface)
-                .font_family("monospace")
-                .text_size(rems(0.78))
-                .child(div().text_color(p.secondary).child(prompt))
+                .gap(px(10.))
+                .rounded(px(theme::R_ROW))
+                .bg(p.raised)
+                .border_1()
+                .border_color(p.line)
+                .mono()
+                .f(12.5, 18.)
+                .child(div().text_color(p.ink3).child(prompt))
                 .child(div().flex_1().min_w_0().truncate().child(text))
                 .child(
-                    p.icon_button(id, "copy", "コピー", cx)
+                    Button::icon(id, "copy")
+                        .tooltip("コピー")
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.into()))
                         }),
@@ -75,7 +79,8 @@ impl Desktop {
         };
         let go = |id: &'static str, label: &'static str, route: Route| {
             let n = n.clone();
-            p.text_button(id, p.accent_ink, cx)
+            Button::new(id)
+                .link()
                 .label(label)
                 .debug_selector(move || format!("nav-{id}"))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -92,12 +97,9 @@ impl Desktop {
             .gap_4()
             .debug_selector(|| "first-screen".into())
             .child(
-                div()
-                    .text_size(rems(1.375))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("PC の Pi とつなぐ"),
+                div().f20().w6().child("PC の Pi とつなぐ"),
             )
-            .child(div().text_color(p.secondary).child(
+            .child(div().text_color(p.ink3).child(
                 "Pi を動かしている PC（この PC でも別の PC でも）と、このアプリをペアリングします。",
             ))
             .child(step(
@@ -109,6 +111,7 @@ impl Desktop {
                             .flex()
                             .flex_wrap()
                             .items_center()
+                            .gap(px(8.))
                             .child(p.caption("この PC の Pi とつなぐだけなら不要です。"))
                             .child(go("setup", "Tailscale の入れ方", Route::Tailscale)),
                     ),
@@ -129,7 +132,7 @@ impl Desktop {
                     .child("表示されたリンクをコピーして、ここに貼り付ける")
                     .child(
                         div().flex().child(
-                            p.primary("paste", cx)
+                            Button::new("paste").primary()
                                 .label("リンクを貼り付ける")
                                 .disabled(self.pairing)
                                 .on_click(cx.listener(|this, _, _, cx| this.paste(cx))),
@@ -142,10 +145,10 @@ impl Desktop {
                 div()
                     .flex()
                     .justify_end()
-                    .gap_1()
+                    .gap(px(16.))
                     // 読み出せないときは、上の知らせの中に同じボタンが出る。
                     .when(!warned, |row| {
-                        row.child(self.reload_button("reload", "登録を読み直す", p, cx))
+                        row.child(self.reload_button("reload", "登録を読み直す", cx))
                     })
                     .child(go("settings", "設定", Route::Settings)),
             );
@@ -196,9 +199,9 @@ impl Desktop {
             line()
                 .justify_between()
                 .p_2()
-                .rounded_md()
-                .bg(p.surface)
-                .child(div().font_family("monospace").child(text))
+                .rounded(px(theme::R_CONTROL))
+                .bg(p.raised)
+                .child(div().mono().child(text))
                 .child(
                     Button::new(id)
                         .small()
@@ -212,7 +215,7 @@ impl Desktop {
         };
         root.child(group("01　PC のターミナルで実行",p).child("Rust 版の公開前は開発版パッケージを使ってください。公開後は次のコマンドで導入できます。").child(command("install-cmd","pi install npm:@phni3j9a/pimate")).child(command("pi-cmd","pi")))
             .child(group("02　Pi の入力欄で実行",p).child(command("setup-cmd","/pimate setup")).child(p.caption("表示されたペアリングリンクをコピーします。2台目や再登録には /pimate pair を使います。")))
-            .child(p.primary("guide-paste",cx).label("リンクを貼り付ける").disabled(self.pairing).on_click(cx.listener(|this,_,_,cx|this.paste(cx))))
+            .child(Button::new("guide-paste").primary().label("リンクを貼り付ける").disabled(self.pairing).on_click(cx.listener(|this,_,_,cx|this.paste(cx))))
     }
     pub(super) fn first_step(
         &self,
@@ -238,28 +241,15 @@ impl Desktop {
             }
             _ => {}
         }
-        v = v.child(
-            group("接続完了", p).child(
-                div()
-                    .text_size(rems(1.2))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!(
-                        "{} とつながりました",
-                        host.map(|h| self.host_label(h)).unwrap_or_default()
-                    )),
-            ),
-        );
+        v = v.child(group("接続完了", p).child(div().f16().w6().child(format!(
+            "{} とつながりました",
+            host.map(|h| self.host_label(h)).unwrap_or_default()
+        ))));
         if phase == FirstStep::Empty {
             v = v.child(bridge(p)).child(
                 group("まだ起動中の Pi はありません", p)
                     .child("この端末から PC のフォルダを選んで、新しい Pi を起動できます。")
-                    .child(
-                        div()
-                            .p_3()
-                            .bg(p.surface)
-                            .font_family("monospace")
-                            .child("$ pi"),
-                    )
+                    .child(div().p_3().bg(p.raised).mono().child("$ pi"))
                     .child(p.caption("PC のターミナルで起動した Pi も、ここに表示されます。")),
             );
         } else if let Some(rows) = rows {
@@ -270,10 +260,19 @@ impl Desktop {
                 let nav = n.clone();
                 list = list.child(
                     Button::new(SharedString::from(format!("first-{i}")))
-                        .justify_start()
-                        .when(v["working"] == true, |row| {
-                            row.child(self.working_spinner(p.accent))
-                        })
+                        .row()
+                        .min_h(px(36.))
+                        .px(px(9.))
+                        .gap(px(8.))
+                        .child(p.pixel(if v["failureText"].is_string() {
+                            State::Fail
+                        } else if v["section"] == "waiting" {
+                            State::Wait
+                        } else if v["working"] == true {
+                            State::Run
+                        } else {
+                            State::Idle
+                        }))
                         .child(div().flex_1().truncate().child(format!(
                             "{}　·　{}",
                             pi_title(v, &i),

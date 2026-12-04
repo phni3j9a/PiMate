@@ -1,4 +1,5 @@
 """Drive the isolated 1280x800 Mutter monitor and inspect only the mock RC."""
+from contextlib import contextmanager
 import csv
 import io
 import json
@@ -60,6 +61,21 @@ def move(x, y):
     time.sleep(.15)
 
 
+@contextmanager
+def new_clipboard_offer():
+    # wl-copy/wl-paste temporarily take keyboard focus on Mutter. Wait for the
+    # compositor's offer to PiMate before injecting a key or opening wl-paste.
+    with open('app.log', 'rb') as trace:
+        trace.seek(0, os.SEEK_END)
+        yield
+        deadline = time.monotonic() + 5
+        seen = b''
+        while b'.selection(wl_data_offer@' not in seen:
+            assert time.monotonic() < deadline, 'no new Wayland clipboard offer to PiMate'
+            time.sleep(.02)
+            seen += trace.read()
+
+
 def click(x, y):
     move(x, y)
     pointer.NotifyPointerButton(272, True)
@@ -99,25 +115,32 @@ key(0xff1b)  # dismiss shell overview
 link = next(s for s in Path('demo.log').read_text().splitlines() if s.startswith('pimate://pair?'))
 subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'], input=link.encode(), check=True)
 image = snap('initial')
-ACCENT = (27, 107, 145)
+ACCENT = (21, 111, 168)  # theme.rs の accent（ライト）
 
 
-def blob(image, color, box=(0, 0, 1280, 800)):
-    """Centre and left edge of the pixels painted in exactly this colour (a filled button)."""
+def blob(image, color, box=(0, 0, 1280, 800), solid=False):
+    """Centre and left edge of the pixels painted in exactly this colour (a filled button).
+    `solid` skips thin lines of the same colour: the focus ring around the dialog's Cancel."""
     pixels = image.load()
     found = [(px, py) for py in range(box[1], box[3]) for px in range(box[0], box[2]) if pixels[px, py] == color]
+    if solid:
+        found = [(px, py) for px, py in found
+                 if 4 <= px < 1276 and 4 <= py < 796 and pixels[px-4, py-4] == color and pixels[px+4, py+4] == color]
     assert found, f'no {color} in {box}'
     xs, ys = [f[0] for f in found], [f[1] for f in found]
     return (min(xs)+max(xs))//2, (min(ys)+max(ys))//2, min(xs)
 
 
-# Find the window by the title bar the app draws on GNOME, not by a Mutter window placement.
+# Find the window by its base surface (theme.rs: base), not by a Mutter window placement.
+# (x, y) is the window's top-left; the panel starts 8px inside it and its header is 48px tall.
+BASE = {'light': (240, 241, 243), 'dark': (12, 14, 18)}
 pixels = image.load()
-bar = [(x, y) for y in range(800) for x in range(1280) if pixels[x, y] in ((230,233,235),(41,48,53))]
+bar = [(x, y) for y in range(800) for x in range(1280) if pixels[x, y] in BASE.values()]
 x = min(x for x, y in bar)
-y = min(y for x, y in bar) + 34  # top of the panes, below the title bar
+y = min(y for x, y in bar)
 # First screen: the only filled button is step 03 "リンクを貼り付ける"; "登録を読み直す" sits below its right.
 paste_x, paste_y, _ = blob(image, ACCENT)
+RELOAD = (372, 67)  # 「登録を読み直す」: 貼り付けボタンの中心から
 
 
 def confirm():
@@ -125,10 +148,10 @@ def confirm():
     when it was drawn, and the name and address above them (small type: enlarge it for OCR)."""
     image = snap('confirm')
     drawn = time.monotonic()
-    cx, cy, left = blob(image, ACCENT)
-    image.crop((cx-290, cy-100, cx+90, cy-25)).resize((1140, 225)).save('target.png')
+    cx, cy, left = blob(image, ACCENT, solid=True)
+    image.crop((cx-330, cy-100, cx+90, cy-40)).resize((1260, 180)).save('target.png')
     target = subprocess.check_output(['tesseract', 'target.png', 'stdout', '--psm', '6'], text=True)
-    return (cx, cy), (left-62, cy), drawn, target
+    return (cx, cy), (left-50, cy), drawn, target
 
 
 if mode == 'check':
@@ -137,7 +160,7 @@ if mode == 'check':
     os.kill(daemon, signal.SIGSTOP)
     try:
         started = time.monotonic()
-        click(paste_x+322, paste_y+78)  # reload
+        click(paste_x+RELOAD[0], paste_y+RELOAD[1])  # reload
         click(paste_x, paste_y)  # paste
         _, cancel, drawn, target = confirm()
         drawn_after = drawn - started
@@ -165,20 +188,20 @@ click(int(word['left'])+8, int(word['top'])+6)
 time.sleep(.8)
 # Select only the first characters in the heading, while 50 ms deltas are arriving.
 # Read the beginning deliberately, even if wrapping tables have already pushed it out of view.
-move(x+550, y+190)
+move(x+550, y+200)
 deadline = time.monotonic() + 7
 while time.monotonic() < deadline:
     pointer.NotifyPointerAxisDiscrete(0, -16)
     time.sleep(.25)
     image = snap('heading')
-    image.crop((x+350,y+48,x+1050,y+280)).resize((1400,464)).save('heading-ocr.png')
+    image.crop((x+350,y+58,x+1050,y+290)).resize((1400,464)).save('heading-ocr.png')
     words = csv.DictReader(io.StringIO(subprocess.check_output(['tesseract','heading-ocr.png','stdout','-l','jpn','--psm','11','tsv'],text=True)),delimiter='\t')
     heading = next((w for w in words if '開発' in w['text']), None)
     if heading:
         break
 else:
     raise AssertionError('stream heading not visible after scrolling to the beginning')
-move(x+350+int(heading['left'])//2+2, y+48+(int(heading['top'])+int(heading['height'])//2)//2)
+move(x+350+int(heading['left'])//2+2, y+58+(int(heading['top'])+int(heading['height'])//2)//2)
 pointer.NotifyPointerButton(272, True)
 pointer.NotifyPointerMotionRelative(56.,0.)
 time.sleep(.12)
@@ -187,10 +210,10 @@ a = snap('stream-start')
 time.sleep(2)
 b = snap('stream-later')
 assert ImageChops.difference(a,b).crop((x+400,y+55,x+1140,y+570)).getbbox(), 'no visible stream update'
-seat.NotifyKeyboardKeysym(0xffe3, True)
-key(ord('c'))
-seat.NotifyKeyboardKeysym(0xffe3, False)
-time.sleep(.3)  # let the compositor see the new selection before reading it back
+with new_clipboard_offer():
+    seat.NotifyKeyboardKeysym(0xffe3, True)
+    key(ord('c'))
+    seat.NotifyKeyboardKeysym(0xffe3, False)
 copied = subprocess.check_output(['wl-paste','--no-newline'],text=True,timeout=2)
 assert copied.strip() and copied in '開発用の会話' and copied != '開発用の会話', 'partial selection or copy focus lost during streaming'
 # On the mock PC, a second RC client steers the running answer. The mock appends this
@@ -207,10 +230,11 @@ with socket.socket(socket.AF_UNIX) as peer:
 # Only switch the isolated GNOME settings. The test namespace and temporary HOME own dconf.
 # Switch twice while updates and cursor/selection rendering can re-enter the platform.
 for _ in range(2):
-    for scheme, name, rgb in [('prefer-dark', 'dark', (30,35,38)), ('default', 'light', (241,243,244))]:
+    for scheme, name in [('prefer-dark', 'dark'), ('default', 'light')]:
         subprocess.run(['gsettings','set','org.gnome.desktop.interface','color-scheme',scheme],check=True)
         deadline = time.monotonic() + 5
-        while snap(name).getpixel((x+12,y+600)) != rgb:
+        # サイドバーの左の余白（行の外）はベース面の色。
+        while snap(name).getpixel((x+4,y+600)) != BASE[name]:
             assert time.monotonic() < deadline, f'desktop did not follow GNOME {name} appearance'
             time.sleep(.2)
 # message_end precedes the idle status. Wait for the actual rendered header
@@ -218,7 +242,7 @@ for _ in range(2):
 deadline = time.monotonic() + 25
 while time.monotonic() < deadline:
     image = snap('committed-row')
-    image.crop((x+800,y+8,x+1170,y+44)).resize((1110,108)).save('header.png')
+    image.crop((x+700,y+12,x+1170,y+52)).resize((1410,120)).save('header.png')
     status = subprocess.check_output(['tesseract','header.png','stdout','-l','jpn','--psm','11'],text=True)
     if '待機' in ''.join(status.split()):
         image.crop((x+400,y+55,x+1140,y+570)).save('transcript.png')
@@ -230,14 +254,16 @@ else:
     raise AssertionError('settled header and committed answer not painted')
 assert prompts() == external
 # Discard the old clipboard contents so losing focus can't give a false positive.
-subprocess.run(['wl-copy', 'sentinel'],check=True)
-seat.NotifyKeyboardKeysym(0xffe3, True)
-key(ord('c'))
-seat.NotifyKeyboardKeysym(0xffe3, False)
-time.sleep(.3)
-assert subprocess.check_output(['wl-paste','--no-newline'],text=True,timeout=2) == copied, 'selection lost at interrupted message_end'
+with new_clipboard_offer():
+    subprocess.run(['wl-copy', 'sentinel'],check=True)
+with new_clipboard_offer():
+    seat.NotifyKeyboardKeysym(0xffe3, True)
+    key(ord('c'))
+    seat.NotifyKeyboardKeysym(0xffe3, False)
+after = subprocess.check_output(['wl-paste','--no-newline'],text=True,timeout=2)
+assert after == copied, f'selection lost at interrupted message_end: {after!r}, not {copied!r}'
 empty_editor = snap('empty-editor')
-editor = (x+700, y+624)
+editor = (x+700, y+660)
 click(*editor)
 if mode == 'hotplug':
     # Really losing the keyboard must cancel the marked 'か', not carry it into the next draft.
@@ -251,7 +277,7 @@ if mode == 'hotplug':
     time.sleep(.5)
     cleared = snap('after-keyboard-loss')
     # Compare the placeholder glyphs, excluding the caret, pointer and input border.
-    placeholder = (x+444, y+610, x+510, y+632)
+    placeholder = (x+410, y+640, x+490, y+668)
     assert ImageChops.difference(empty_editor, marked).crop(placeholder).getbbox()
     assert not ImageChops.difference(empty_editor, cleared).crop(placeholder).getbbox(), 'marked text remained after keyboard loss'
     # Without a keyboard, the vertical wheel must not be interpreted as Shift+wheel.
@@ -307,7 +333,7 @@ if mode == 'check':
         source.terminate(); source.wait(timeout=3)
     deadline = time.monotonic() + 5
     while True:
-        crop = snap('dropped-image').crop((x+320, y+495, x+1130, y+695))
+        crop = snap('dropped-image').crop((x+320, y+520, x+1160, y+760))
         if sum(n for n,(r,g,b) in crop.getcolors(crop.width*crop.height) if abs(r-26)+abs(g-192)+abs(b-107)<10) > 150: break
         assert time.monotonic() < deadline, 'dropped PNG did not appear in the composer'
     assert prompts() == external + [['demo', 'ニホンゴ']], 'drop must not send'
@@ -320,7 +346,7 @@ if mode == 'check':
     seat.NotifyKeyboardKeysym(0xffe3, True); key(ord('v')); seat.NotifyKeyboardKeysym(0xffe3, False)
     deadline = time.monotonic() + 5
     while True:
-        crop = snap('pasted-image').crop((x+320, y+495, x+1130, y+695))
+        crop = snap('pasted-image').crop((x+320, y+520, x+1160, y+760))
         if sum(n for n,(r,g,b) in crop.getcolors(crop.width*crop.height) if abs(r-201)+abs(g-41)+abs(b-117)<10) > 150: break
         assert time.monotonic() < deadline, 'clipboard PNG did not appear in the composer'
     assert prompts() == external + [['demo', 'ニホンゴ']], 'paste must not send'
@@ -328,10 +354,13 @@ if mode == 'check':
     def ctrl(char):
         seat.NotifyKeyboardKeysym(0xffe3, True); key(ord(char)); seat.NotifyKeyboardKeysym(0xffe3, False)
     text = 'PiMate clipboard text'
-    subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'], input=text.encode(), check=True)
+    with new_clipboard_offer():
+        subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'], input=text.encode(), check=True)
     ctrl('v'); ctrl('a')
-    subprocess.run(['wl-copy', 'sentinel'], check=True)
-    ctrl('c'); time.sleep(.3)
+    with new_clipboard_offer():
+        subprocess.run(['wl-copy', 'sentinel'], check=True)
+    with new_clipboard_offer():
+        ctrl('c')
     assert subprocess.check_output(['wl-paste', '--no-newline'], text=True, timeout=2) == text, 'text paste did not reach composer'
     print('check: external Wayland text pasted')
 seat.Stop()

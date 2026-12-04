@@ -204,7 +204,7 @@ impl Desktop {
         )
         .child(
             div()
-                .text_size(rems(1.2))
+                .f16()
                 .font_weight(FontWeight::BOLD)
                 .child(item.title.clone()),
         )

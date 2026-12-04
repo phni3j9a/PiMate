@@ -1508,6 +1508,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     && is_color_glyph(font_face, id, &context.text_system.components.factory);
                 let this_glyph_idx = glyph_idx + cluster_glyph_idx;
                 glyphs.push(ShapedGlyph {
+                    paint_offset: Default::default(),
                     id,
                     position: point(
                         px(context.width + glyph_offsets[this_glyph_idx].advanceOffset),

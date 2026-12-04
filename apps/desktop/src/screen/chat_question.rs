@@ -110,9 +110,9 @@ impl Desktop {
             .mx_4()
             .py_3()
             .px_4()
-            .bg(p.surface)
-            .rounded_lg()
-            .child(p.caption("Pi からの質問").text_color(p.waiting))
+            .bg(p.raised)
+            .rounded(px(theme::R_ROW))
+            .child(p.caption("Pi からの質問").text_color(p.wait_ink))
             .child(
                 div()
                     .font_weight(FontWeight::BOLD)
@@ -246,7 +246,7 @@ impl Desktop {
                                 .when(
                                     focus.contains_focused(w, cx)
                                         && form.read(cx).cursor[i] == Some(j),
-                                    |d| d.bg(p.bubble),
+                                    |d| d.bg(p.sel_panel),
                                 )
                                 .child(opt)
                                 .children(
@@ -368,7 +368,7 @@ impl Desktop {
             }
             actions = actions.child(
                 (if yes {
-                    p.primary("answer", cx)
+                    Button::new("answer").primary()
                 } else {
                     Button::new("cancel-answer")
                 })

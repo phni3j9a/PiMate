@@ -65,8 +65,8 @@ fn section(title: &str, p: &Colors) -> Div {
         .flex_col()
         .gap_2()
         .p_4()
-        .bg(p.surface)
-        .rounded_lg()
+        .bg(p.raised)
+        .rounded(px(theme::R_ROW))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -155,14 +155,15 @@ impl Desktop {
                 let _ = app.update(cx, |app, cx| run(app, w, cx));
             }
         });
-        w.open_dialog(cx, move |dialog, _, _| {
+        w.open_dialog(cx, move |dialog, _, cx| {
             let yes = open.clone();
             let open = open.clone();
             let activate = perform.clone();
             let click = perform.clone();
+            let p = Colors::of(cx);
             dialog
-                .title(title.clone())
-                .child(detail.clone())
+                .title(div().f15().child(title.clone()))
+                .child(div().f13().text_color(p.ink2).child(detail.clone()))
                 .overlay_closable(false)
                 .close_button(false)
                 .on_ok(move |_, w, cx| {
@@ -177,18 +178,28 @@ impl Desktop {
                 .on_close(move |_, _, _| {
                     open.borrow_mut().take();
                 })
-                .footer(move |_, cancel, w, cx| {
+                .footer(move |_, _, _, _| {
                     let click = click.clone();
                     let open = yes.clone();
+                    let dismiss = yes.clone();
                     vec![
-                        cancel(w, cx),
+                        // 既定のフォーカスはキャンセル（先頭の押せるもの）。見た目は標準ボタン。
+                        Button::new("cancel")
+                            .show_focus()
+                            .label("キャンセル")
+                            .on_click(move |_, w, cx| {
+                                dismiss.borrow_mut().take();
+                                w.close_dialog(cx);
+                            })
+                            .into_any_element(),
                         div()
                             .key_context("ExplicitConfirmation")
                             .child(
                                 Button::new("confirm-destructive")
+                                    .show_focus()
                                     .debug_selector(|| "confirm-destructive".into())
                                     .label(label)
-                                    .when(destructive, |b| b.danger())
+                                    .map(|b| if destructive { b.danger() } else { b.primary() })
                                     .on_click(move |_, w, cx| {
                                         open.borrow_mut().take();
                                         w.close_dialog(cx);
@@ -198,9 +209,6 @@ impl Desktop {
                             .into_any_element(),
                     ]
                 })
-                .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().cancel_text("キャンセル"),
-                )
         });
         if let Some(root) = w.focused(cx) {
             self.push_overlay(keys::Overlay::Prompt);
@@ -222,12 +230,13 @@ impl Desktop {
             .get("view", "abducoSession")
             .as_str()
             .and_then(state::attach_command);
-        Button::new("session-menu")
+        Button::icon("session-menu", "more")
             .debug_selector(|| "session-menu".into())
-            .small()
-            .ghost()
-            .label("⋯")
-            .tooltip("セッション")
+            .selected(self.context_menu.is_some())
+            // メニューを開いている間は、ツールチップをメニューに重ねない（Enter も取られない）。
+            .when(self.context_menu.is_none(), |b| {
+                b.tooltip("セッションのメニュー")
+            })
             .on_click(cx.listener(move |app, e: &ClickEvent, w, cx| {
                 if !page.visible(app) || app.dialog_focus.borrow().is_some() {
                     return;
@@ -673,7 +682,7 @@ impl Desktop {
                     .px_4()
                     .py_2()
                     .border_b_1()
-                    .border_color(p.border)
+                    .border_color(p.line)
                     .flex()
                     .items_center()
                     .justify_between()

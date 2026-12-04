@@ -160,14 +160,18 @@ impl Desktop {
             if *section != group {
                 group = section;
                 section_count += 1;
-                list = list.child(p.caption(*section));
+                list = list.child(p.pop_label(*section));
             }
             if i == ix {
                 active_row = ix + section_count;
             }
             let choice = choice.clone();
             list = list.child(
-                p.row(("palette-choice", i), ix == i, cx)
+                Button::new(("palette-choice", i))
+                    .row()
+                    .selected(ix == i)
+                    .h(px(34.))
+                    .px(px(10.))
                     .label(label.clone())
                     .on_click(cx.listener(move |app, _, w, cx| app.choose(&choice, w, cx))),
             );
@@ -185,12 +189,13 @@ impl Desktop {
                     }),
                 )
                 .child(
-                    p.card()
+                    p.dialog()
                         .id("palette")
                         .debug_selector(|| "command-palette".into())
                         .w(px(600.))
-                        .shadow_lg()
                         .max_w(relative(0.95))
+                        .p(px(8.))
+                        .gap(px(4.))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .key_context("Palette Picker")
                         .on_action(cx.listener(move |app, _: &keys::PickUp, w, cx| {

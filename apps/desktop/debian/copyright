@@ -3,7 +3,8 @@ Upstream-Name: PiMate Desktop
 Source: https://github.com/phni3j9a/PiMate
 Comment: Bundled third-party notices are installed alongside this file in notices/:
  crates.txt (Rust dependencies), COPYRIGHT-library.html (Rust standard library),
- Lucide-LICENSE.txt and GrokBot-LICENSE.txt (bundled artwork).
+ Lucide-LICENSE.txt and GrokBot-LICENSE.txt (bundled artwork),
+ Inter-LICENSE.txt and JetBrainsMono-OFL.txt (embedded fonts, SIL OFL 1.1).
 
 Files: *
 Copyright: 2026 phni3j9a

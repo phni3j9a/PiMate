@@ -216,18 +216,12 @@ impl Desktop {
                 });
                 cx.notify();
             });
-            p.text_button(
-                id,
-                if destructive {
-                    p.fail_ink
-                } else {
-                    p.accent_ink
-                },
-                cx,
-            )
-            .label(label)
-            .disabled(m.busy)
-            .on_click(handler)
+            Button::new(id)
+                .small()
+                .when(destructive, |b| b.danger())
+                .label(label)
+                .disabled(m.busy)
+                .on_click(handler)
         };
         let mut actions = line();
         if upd && c["canUpdate"] == true && available {
@@ -293,7 +287,7 @@ impl Desktop {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(rems(1.1))
+                    .f16()
                     .child(host_label),
             )
             .child(p.caption(format!("{summary}　·　{}", h.address)));

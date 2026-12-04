@@ -425,7 +425,7 @@ impl Viewer {
             .px_4()
             .py_2()
             .border_b_1()
-            .border_color(p.border);
+            .border_color(p.line);
         let body = if let Some((g, i)) = v.photo.clone().filter(|_| media.is_some()) {
             head = head
                 .child(g.label(i))
@@ -492,7 +492,9 @@ impl Viewer {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(head)
+                .child(
+                    ui::window_drag(head.id("viewer-header")).children(ui::window_controls(p, w)),
+                )
                 .child(div().min_h_0().flex_1().child(body))
                 .into_any_element(),
         )

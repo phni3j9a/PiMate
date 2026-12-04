@@ -39,6 +39,8 @@ impl Desktop {
         });
         cx.notify();
     }
+    /// 会話のパネルの右に、右ペイン（変更・サブエージェント・GitHub）を置く。1080px 以上は 8px の
+    /// すき間を空けて並べ（すき間がドラッグの持ち手）、それ未満では会話の上に重ねる（下書きは残る）。
     pub(super) fn with_inspector(
         &mut self,
         chat: Div,
@@ -59,19 +61,31 @@ impl Desktop {
             return row;
         };
         let Ok(key) = page.editor() else { return row };
-        let mut tabs = div().flex().items_center().gap_1().p_2();
-        for (t, label) in [
-            (Tab::Review, "変更"),
-            (Tab::Agents, "サブエージェント"),
-            (Tab::Github, "GitHub"),
+        let rows = &self.machines[&key.host].rows;
+        let running = rows.subagent_counts().get("running").copied().unwrap_or(0);
+        let files = super::chat_review::change_stats(rows, w, cx).map(|s| s.0);
+        let mut tabs = ui::window_drag(p.header().id("inspector-header"))
+            .pl(px(10.))
+            .gap(px(2.));
+        for (t, label, icon_name, count) in [
+            (Tab::Review, "変更", "diff", files),
+            (Tab::Agents, "サブエージェント", "agents", Some(running)),
+            (Tab::Github, "GitHub", "pr", None),
         ] {
             let ins = ins.clone();
             let pg = page.clone();
             tabs = tabs.child(
                 Button::new(label)
-                    .small()
+                    .ghost()
+                    .lead(icon_name)
                     .label(label)
                     .selected(tab == t)
+                    .when(tab != t, |b| b.text_color(p.ink3))
+                    .children(
+                        count
+                            .filter(|n| *n > 0)
+                            .map(|n| div().w5().text_color(p.ink3).child(n.to_string())),
+                    )
                     .disabled(
                         t == Tab::Github
                             && !github_available(
@@ -100,16 +114,20 @@ impl Desktop {
             );
         }
         let close = ins.clone();
-        tabs = tabs.child(div().flex_1()).child(
-            p.icon_button("close-inspector", "x", "閉じる", cx)
-                .on_click(cx.listener(move |app, _, w, cx| {
-                    close.update(cx, |s, cx| {
-                        s.tab = None;
-                        cx.notify()
-                    });
-                    app.restore_input(w, cx)
-                })),
-        );
+        tabs = tabs
+            .child(div().flex_1())
+            .child(
+                Button::icon("close-inspector", "x")
+                    .tooltip("右ペインを閉じる")
+                    .on_click(cx.listener(move |app, _, w, cx| {
+                        close.update(cx, |s, cx| {
+                            s.tab = None;
+                            cx.notify()
+                        });
+                        app.restore_input(w, cx)
+                    })),
+            )
+            .children(ui::window_controls(p, w));
         let body = match tab {
             Tab::Review => self.review_panel(key, page, ins, p, w, cx),
             Tab::Agents => self.agent_panel(key, page, ins, p, w, cx),
@@ -118,9 +136,17 @@ impl Desktop {
                 let q = n.read(cx).github.query.clone().unwrap();
                 let mut body = div().flex().flex_col().min_h_0().flex_1();
                 if q != GitHubQuery::List {
-                    body = body.child(Button::new("github-list").label("一覧に戻る").on_click(
-                        cx.listener(|app, _, _, cx| app.select_github(GitHubQuery::List, cx)),
-                    ))
+                    body = body.child(
+                        div().px(px(12.)).pt(px(8.)).child(
+                            Button::new("github-list")
+                                .link()
+                                .lead("arrowLeft")
+                                .label("一覧に戻る")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.select_github(GitHubQuery::List, cx)
+                                })),
+                        ),
+                    )
                 };
                 body.child(
                     div()
@@ -131,46 +157,50 @@ impl Desktop {
             }
         };
         let wide = Layout::of(w.viewport_size().width) == Layout::Wide;
-        row.on_drag_move(cx.listener(|app, e: &DragMoveEvent<DragInspector>, _, cx| {
-            app.inspector_width =
-                f32::from(e.bounds.right() - e.event.position.x).clamp(320., 640.);
-            cx.notify()
-        }))
+        let (min, max) = theme::INSPECTOR_RANGE;
+        let width = self.inspector_width.clamp(min, max);
+        let pane = p
+            .pane_ring(
+                p.panel().id("inspector").track_focus(&self.inspector_focus),
+                if wide {
+                    p.shadow_panel()
+                } else {
+                    p.shadow_dialog()
+                },
+            )
+            .debug_selector(|| "inspector".into())
+            .occlude()
+            .flex_none()
+            .w(px(width))
+            .max_w_full()
+            .h_full()
+            .child(tabs)
+            .child(div().flex().flex_1().min_h_0().child(body));
+        if !wide {
+            // 重ねるときは会話の右端に合わせ、強い影で浮かせる。
+            return row.child(pane.absolute().right_0().top_0().shadow(p.shadow_dialog()));
+        }
+        row.on_drag_move(
+            cx.listener(move |app, e: &DragMoveEvent<DragInspector>, _, cx| {
+                // 持ち手（8px のすき間）の中央をポインターに合わせる。
+                app.inspector_width = (f32::from(e.bounds.right() - e.event.position.x)
+                    - theme::GUTTER / 2.)
+                    .clamp(min, max);
+                cx.notify()
+            }),
+        )
         .child(
             div()
-                .id("inspector")
-                .debug_selector(|| "inspector".into())
-                .track_focus(&self.inspector_focus)
-                .occlude()
-                .flex()
-                .flex_col()
+                .id("inspector-resize")
                 .flex_none()
-                .relative()
-                .w(px(self.inspector_width))
-                .max_w_full()
+                .w(px(theme::GUTTER))
                 .h_full()
-                .bg(p.bg)
-                .border_l_1()
-                .border_color(p.border)
-                .when(!wide, |d| d.absolute().right_0().top_0())
-                .child(tabs)
-                .child(div().flex().flex_1().min_h_0().child(body))
-                .when(wide, |d| {
-                    d.child(
-                        div()
-                            .id("inspector-resize")
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .h_full()
-                            .w(px(5.))
-                            .cursor_col_resize()
-                            .on_drag(DragInspector, |d, _, _, cx| {
-                                cx.stop_propagation();
-                                cx.new(|_| d.clone())
-                            }),
-                    )
+                .cursor_col_resize()
+                .on_drag(DragInspector, |d, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.new(|_| d.clone())
                 }),
         )
+        .child(pane)
     }
 }
