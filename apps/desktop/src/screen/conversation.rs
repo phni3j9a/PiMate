@@ -944,6 +944,32 @@ pub(super) fn slip(p: &Colors, kind: Option<State>) -> Div {
         .text_color(ink)
 }
 
+// A sidebar or header clock must not re-layout the transcript. GPUI can reuse the
+// painted scene because the enclosing flex column, not the text, sizes this view.
+struct Transcript {
+    desktop: WeakEntity<Desktop>,
+    key: EditorKey,
+    media: chat_media::Media,
+    inspector: Entity<super::chat_review::Inspector>,
+}
+impl Render for Transcript {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = self
+            .desktop
+            .update(cx, |desktop, cx| {
+                desktop.transcript_body(
+                    &self.key,
+                    &Colors::of(cx),
+                    self.media.clone(),
+                    self.inspector.clone(),
+                    w,
+                    cx,
+                )
+            })
+            .ok();
+        div().size_full().flex().flex_col().children(body)
+    }
+}
 impl Desktop {
     pub(super) fn turn_elapsed(&self, host: &str, id: &str) -> Option<String> {
         let r = &self.machines.get(host)?.rows;
@@ -1092,6 +1118,37 @@ impl Desktop {
             .into_any_element()
     }
     pub(super) fn conversation(
+        &self,
+        key: &EditorKey,
+        _: &Colors,
+        media: super::chat_media::Media,
+        inspector: Entity<super::chat_review::Inspector>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let desktop = cx.entity();
+        let identity = self.history.as_ref().unwrap().conversation.entity_id();
+        let holder = w.use_keyed_state(("transcript", identity), cx, |_, cx| {
+            cx.new(|cx| {
+                cx.observe(&desktop, |_, _, cx| cx.notify()).detach();
+                Transcript {
+                    desktop: desktop.downgrade(),
+                    key: key.clone(),
+                    media: media.clone(),
+                    inspector: inspector.clone(),
+                }
+            })
+        });
+        let view = holder.read(cx).clone();
+        view.update(cx, |t, _| {
+            t.media = media;
+            t.inspector = inspector;
+        });
+        AnyView::from(view)
+            .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+            .into_any_element()
+    }
+    fn transcript_body(
         &self,
         key: &EditorKey,
         p: &Colors,
