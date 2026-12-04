@@ -113,6 +113,7 @@ def prompts():
 
 key(0xff1b)  # dismiss shell overview
 link = next(s for s in Path('demo.log').read_text().splitlines() if s.startswith('pimate://pair?'))
+before_link = Path('app.log').stat().st_size
 subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'], input=link.encode(), check=True)
 image = snap('initial')
 ACCENT = (21, 111, 168)  # theme.rs の accent（ライト）
@@ -138,21 +139,37 @@ pixels = image.load()
 bar = [(x, y) for y in range(800) for x in range(1280) if pixels[x, y] in BASE.values()]
 x = min(x for x, y in bar)
 y = min(y for x, y in bar)
-# First screen: the only filled button is step 03 "リンクを貼り付ける"; "登録を読み直す" sits below its right.
+# Pair page: the only filled button is step 3 "貼り付け" / "つなぐ"; "登録を読み直す" sits below the Tailscale guide.
 paste_x, paste_y, _ = blob(image, ACCENT)
-RELOAD = (372, 67)  # 「登録を読み直す」: 貼り付けボタンの中心から
+RELOAD = (-52, 222)  # 「登録を読み直す」: 貼り付けボタンの中心から
 
 
 def confirm():
     """The dialog's filled button (the paste button behind the scrim is dimmed), Cancel on its left,
     when it was drawn, and the name and address above them (small type: enlarge it for OCR)."""
-    image = snap('confirm')
-    drawn = time.monotonic()
-    cx, cy, left = blob(image, ACCENT, solid=True)
+    deadline = time.monotonic() + 4
+    # Wait for a painted dialog, not just for the injected click. Restrict the search
+    # to its centre so the Connect button on the underlying page cannot pass this check.
+    while True:
+        image = snap('confirm')
+        drawn = time.monotonic()
+        try:
+            cx, cy, left = blob(image, ACCENT, (480, 300, 880, 620), solid=True)
+            break
+        except AssertionError:
+            if drawn >= deadline: raise
+            time.sleep(.1)
     image.crop((cx-330, cy-100, cx+90, cy-40)).resize((1260, 180)).save('target.png')
     target = subprocess.check_output(['tesseract', 'target.png', 'stdout', '--psm', '6'], text=True)
     return (cx, cy), (left-50, cy), drawn, target
 
+
+# Returning to Pair and focusing the empty field must not read the clipboard.
+click(paste_x - 120, paste_y)
+with open('app.log', 'rb') as trace:
+    trace.seek(before_link)
+    assert b'.receive(' not in trace.read(), 'Pair read the clipboard before an explicit paste'
+seat.NotifyKeyboardKeysym(0xffe3, True); key(ord('v')); seat.NotifyKeyboardKeysym(0xffe3, False)
 
 if mode == 'check':
     # Stop only the daemon started by our namespace. Paste must still redraw while reload waits.
@@ -180,7 +197,8 @@ time.sleep(2)
 image = snap('list')
 # English OCR locates the demo in the (sorted, variable-length) list.
 words = csv.DictReader(io.StringIO(subprocess.check_output(['tesseract','list.png','stdout','--psm','11','tsv'], text=True)), delimiter='\t')
-word = next(w for w in words if 'android' in w['text'].lower())
+# First-Step repeats the Pi list in the page; select the stationary sidebar row.
+word = next(w for w in words if 'android' in w['text'].lower() and int(w['left']) < x+272)
 if mode == 'package':
     print('Package: paired with loopback Host, demo /android visible')
     sys.exit(0)
@@ -262,10 +280,11 @@ with new_clipboard_offer():
     seat.NotifyKeyboardKeysym(0xffe3, False)
 after = subprocess.check_output(['wl-paste','--no-newline'],text=True,timeout=2)
 assert after == copied, f'selection lost at interrupted message_end: {after!r}, not {copied!r}'
-empty_editor = snap('empty-editor')
 editor = (x+700, y+660)
 click(*editor)
 if mode == 'hotplug':
+    # Compare the same focused composer (its v2 border changes when clicked).
+    empty_editor = snap('empty-editor')
     # Really losing the keyboard must cancel the marked 'か', not carry it into the next draft.
     key(0xff26)
     for char in 'ka':
@@ -317,6 +336,14 @@ assert prompts() == external + [['demo', 'ニホンゴ']], 'Enter did not send t
 snap('sent')
 print(f'{mode}: conversion Enter: 0 prompts; committed Enter: 1 prompt = ニホンゴ')
 if mode == 'check':
+    # The prompt just sent eventually opens a question and locks that composer. Exercise
+    # attachments in a quiet session rather than race the next ui_request.
+    sidebar = Image.open('sent.png').crop((x, y+110, x+270, y+735))
+    sidebar.resize((sidebar.width*2, sidebar.height*2)).save('idle-row.png')
+    words = csv.DictReader(io.StringIO(subprocess.check_output(['tesseract','idle-row.png','stdout','--psm','11','tsv'], text=True)), delimiter='\t')
+    idle = next(word for word in words if 'readme' in word['text'].lower())
+    click(x+int(idle['left'])//2+4, y+110+int(idle['top'])//2+3)
+    time.sleep(.6)
     source = subprocess.Popen([sys.executable, __file__, 'drag-source'])
     try:
         deadline = time.monotonic() + 5

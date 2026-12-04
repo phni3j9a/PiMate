@@ -209,7 +209,6 @@ impl Desktop {
         };
         let rows = &self.machines[id].rows;
         let flow = rows.get("auth", login.instance());
-        let providers = rows.get("provider", login.instance());
         let busy = n.read(cx).providers.pending;
         let active = matches!(Outcome::from_flow(flow), Outcome::Active);
         let mut v = div()
@@ -369,32 +368,35 @@ impl Desktop {
                 _ => "ログイン操作は終了しました",
             }));
         }
-        if let Some((provider, name)) = &n.read(cx).providers.logout {
-            let provider = *provider;
+        if self.dialog_focus.borrow().is_none()
+            && let Some((provider, name)) = n.update(cx, |s, _| s.providers.logout.take())
+        {
             let nav = n.clone();
-            let back = n.clone();
+            let generation = n.read(cx).generation.clone();
+            let old_flow = flow["id"]
+                .as_str()
+                .filter(|_| flow["provider"].as_str() == Some(name.as_str()))
+                .map(str::to_owned);
             let label = self
                 .hosts
                 .iter()
                 .find(|h| h.id == id)
                 .map(|h| format!("{}（{}）", h.name, h.address))
                 .unwrap_or_default();
-            let cancel = Button::new("dismiss-logout")
-                .label("キャンセル")
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    back.update(cx, |s, _| s.providers.logout = None);
-                    cx.notify();
-                }));
-            let old_flow = flow["id"]
-                .as_str()
-                .filter(|_| flow["provider"].as_str() == Some(name.as_str()))
-                .map(str::to_owned);
-            let confirm = Button::new("logout-yes")
-                .danger()
-                .label("ログアウト")
-                .on_click(cx.listener(move |app, _, w, cx| {
+            let login = login.clone();
+            self.confirm_action(
+                "ログアウトしますか？".into(),
+                format!("{label} の {name} に保存された資格情報を削除します。"),
+                ("ログアウト", true),
+                w,
+                cx,
+                move |app, w, cx| {
+                    if !Arc::ptr_eq(&generation, &nav.read(cx).generation)
+                        || !nav.read(cx).page.as_ref().is_some_and(|p| p.visible(app))
+                    {
+                        return;
+                    }
                     nav.update(cx, |s, _| {
-                        s.providers.logout = None;
                         s.providers.pending = true;
                     });
                     let l = login.clone();
@@ -419,22 +421,17 @@ impl Desktop {
                             }
                         },
                     );
-                }));
-            return v.child(
-                section("ログアウトの確認", p)
-                    .child(format!(
-                        "{label} の {name} に保存された資格情報を削除します。"
-                    ))
-                    .child(line().child(cancel).child(confirm)),
+                },
             );
         }
+        let providers = self.machines[id].rows.get("provider", login.instance());
         match providers.as_array() {
             None => v = v.child("一覧は未確認です。"),
             Some(a) if a.is_empty() => v = v.child("プロバイダーはありません。"),
             Some(a) => {
                 for (vendor, members) in vendors(a) {
-                    let mut section = section(vendor.to_owned(), p);
-                    for row in members {
+                    let mut members_list = p.group();
+                    for (i, row) in members.into_iter().enumerate() {
                         let Ok(provider) =
                             serde_json::from_value::<AuthProviderId>(row["id"].clone())
                         else {
@@ -450,6 +447,7 @@ impl Desktop {
                             let nav = n.clone();
                             controls = controls.child(
                                 Button::new(SharedString::from(format!("{name}-{method:?}")))
+                                    .small()
                                     .label(if method == ProviderAuthType::ApiKey {
                                         "API キーを設定"
                                     } else {
@@ -471,6 +469,7 @@ impl Desktop {
                             let shown = name.clone();
                             controls = controls.child(
                                 Button::new(SharedString::from(format!("logout-{name}")))
+                                    .small()
                                     .danger()
                                     .label("ログアウト…")
                                     .disabled(busy)
@@ -482,26 +481,30 @@ impl Desktop {
                                     })),
                             );
                         }
-                        section = section.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .children(
-                                    row["member"]
-                                        .as_str()
-                                        .filter(|s| !s.is_empty())
-                                        .map(str::to_owned),
+                        let label = row["member"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&name)
+                            .to_owned();
+                        members_list = members_list.when(i > 0, |d| d.child(p.separator())).child(
+                            line()
+                                .justify_between()
+                                .p(px(12.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().w5().child(label))
+                                        .child(p.caption(if row["configured"] == true {
+                                            "設定済み"
+                                        } else {
+                                            "未設定"
+                                        })),
                                 )
-                                .child(if row["configured"] == true {
-                                    "設定済み"
-                                } else {
-                                    "未設定"
-                                })
                                 .child(controls),
                         );
                     }
-                    v = v.child(section);
+                    v = v.child(section(vendor.to_owned(), p).child(members_list));
                 }
             }
         }
