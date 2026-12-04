@@ -4,6 +4,7 @@ mod chat_commands;
 pub(crate) mod chat_media;
 mod chat_question;
 mod chat_review;
+pub(crate) mod chat_text;
 pub(crate) mod context;
 mod conversation;
 mod first_step;
@@ -1038,7 +1039,25 @@ impl Render for Desktop {
                 Menu => self.context_menu.as_ref().map(context::OpenMenu::layer),
                 Prompt => Root::render_dialog_layer(w, cx).map(IntoElement::into_any_element),
                 // Conversation-local controls are in panes; tooltip is painted by Window.
-                Inspector | Media | Slash | Tooltip => None,
+                Media => self.media_keys.clone().and_then(|viewer| {
+                    if !viewer.read(cx).has_photo() {
+                        return None;
+                    }
+                    if self.front(w, cx) == Some(Media) && !self.modal_focus.contains_focused(w, cx)
+                    {
+                        w.focus(&self.modal_focus);
+                    }
+                    let app = cx.weak_entity();
+                    let closed = std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
+                        let _ = app.update(cx, |app, cx| {
+                            app.media_keys = None;
+                            app.restore_input(w, cx);
+                            cx.notify()
+                        });
+                    });
+                    chat_media::Viewer::photo(&viewer, &self.modal_focus, closed, &p, w, cx)
+                }),
+                Inspector | Slash | Tooltip => None,
             };
             root = root.children(panel);
         }

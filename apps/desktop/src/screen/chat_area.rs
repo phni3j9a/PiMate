@@ -71,6 +71,15 @@ impl Desktop {
                 |_, _| Default::default(),
             ),
         };
+        let github_viewer = inspector
+            .read(cx)
+            .github
+            .as_ref()
+            .filter(|_| inspector.read(cx).tab == Some(Tab::Github))
+            .and_then(|g| g.read(cx).github.viewer.clone());
+        self.media_keys = std::iter::once(media.viewer.clone())
+            .chain(github_viewer.clone())
+            .find(|v| v.read(cx).has_photo());
         let mut viewer = media
             .panel(p, w, cx)
             .map(|panel| (media.viewer.clone(), panel))
@@ -101,7 +110,9 @@ impl Desktop {
             }
         }
         if let Some((viewer, panel)) = viewer {
-            self.media_keys = Some(viewer);
+            if self.media_keys.is_none() {
+                self.media_keys = Some(viewer);
+            }
             return main.child(panel);
         }
         if !background {
@@ -377,7 +388,6 @@ impl Desktop {
         self.slash_visible = suggestions.is_some();
         main = main.children(suggestions);
         if let Some((_, input, _)) = &self.input {
-            let has_photos = !self.state.attachments.images(&key).is_empty();
             let movement = movement.is_some();
             let disabled = self.state.attachments.busy()
                 || blocked
@@ -454,9 +464,7 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .when(has_photos, |b| {
-                        b.child(self.attachments(&key, &page, w, cx))
-                    })
+                    .children(self.attachments(&key, &page, p, w, cx))
                     .child(
                         super::context::editor(
                             div().debug_selector(|| "composer-input".into()),
@@ -487,9 +495,7 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .when(!has_photos, |b| {
-                                b.child(self.attachments(&key, &page, w, cx))
-                            })
+                            .child(self.attach_button(&key, &page, blocked || movement, cx))
                             .child(
                                 div()
                                     .flex()
