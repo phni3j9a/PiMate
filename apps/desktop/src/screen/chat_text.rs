@@ -663,6 +663,7 @@ pub(super) fn out_frame(p: &Colors) -> Div {
         .border_color(p.line)
         .overflow_hidden()
 }
+gpui::actions!(pimate, [ToggleCodeDisclosure]);
 const CODE_PREVIEW_LINES: usize = 20;
 fn code_preview(text: &str, lines: usize) -> Option<&str> {
     if lines <= markdown::CODE_PREVIEW_LIMIT {
@@ -731,7 +732,7 @@ fn code_block(
                     .when_some(disclosure, |d, (focus, toggle)| {
                         d.child(format!("{lines} 行")).child(
                             Button::new(SharedString::from(format!("code-open:{id}")))
-                                .persistent_focus(focus)
+                                .persistent_focus(focus.clone())
                                 .debug_selector(|| "code-disclosure".into())
                                 .small()
                                 .link()
@@ -740,7 +741,9 @@ fn code_block(
                                 } else {
                                     "すべて表示"
                                 })
-                                .on_click(move |_, w, _| {
+                                .on_click(move |_, w, cx| {
+                                    // Clicks leave focus in the composer; notify the button’s own transcript.
+                                    focus.dispatch_action(&ToggleCodeDisclosure, w, cx);
                                     toggle.set(!toggle.get());
                                     w.refresh();
                                 }),
