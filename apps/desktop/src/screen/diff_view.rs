@@ -299,8 +299,6 @@ pub(super) fn totals(review: &Review) -> (usize, usize) {
             let patch = Patch::parse(patch);
             total.0 += patch.added;
             total.1 += patch.removed;
-        } else if let Some(content) = &piece.content {
-            total.0 += content.lines().count();
         }
     }
     total
@@ -450,8 +448,8 @@ impl File {
                 });
             }
             for (i, text) in piece.content.iter().flat_map(|s| s.lines()).enumerate() {
-                f.added += 1;
-                f.line(Line::new(Kind::Add, None, Some(i as u64 + 1), text));
+                // write 本文だけでは、どの行が増えたか分からない。
+                f.line(Line::new(Kind::Context, None, Some(i as u64 + 1), text));
             }
         }
         f
@@ -846,8 +844,8 @@ mod tests {
                 },
             ],
         });
-        assert_eq!((f.rows.len(), f.added), (4, 2));
+        assert_eq!((f.rows.len(), f.added), (4, 0));
         assert!(matches!(&f.rows[0], Row::Note(s) if s.contains("バイナリ")));
-        assert!(matches!(&f.rows[3], Row::Line(l) if l.new == Some(2) && l.kind == Kind::Add));
+        assert!(matches!(&f.rows[3], Row::Line(l) if l.new == Some(2) && l.kind == Kind::Context));
     }
 }

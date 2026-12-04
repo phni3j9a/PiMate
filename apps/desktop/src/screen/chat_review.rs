@@ -970,7 +970,7 @@ mod tests {
             panic!()
         };
         assert_ne!(line.text.as_ref(), raw);
-        assert_eq!(quote(&file, &[line]), format!("code.rs:1\n> +{raw}"));
+        assert_eq!(quote(&file, &[line]), format!("code.rs:1\n>  {raw}"));
     }
     #[test]
     fn selection_toggles_extends_and_quotes_with_line_numbers() {
