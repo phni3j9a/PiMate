@@ -5,6 +5,12 @@ import org.junit.Test
 import uniffi.pimate_ffi.*
 
 class ChatNoticesTest {
+    @Test
+    fun offlineIsUnsentNotUnknown() {
+        assertEquals("未送信（接続していません）", operationError(CoreException.Offline()))
+        assertTrue(operationError(CoreException.OutcomeUnknown()).contains("履歴"))
+    }
+
     private fun up(group: String, id: String, json: String) =
         Change.Upsert(Item(group, id, 0u, json))
 
