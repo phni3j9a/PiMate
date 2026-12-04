@@ -948,7 +948,9 @@ impl Desktop {
                         .w(px(28.))
                         .px_0()
                         .justify_center()
-                        .tooltip(format!("{}…", effect.0))
+                        .when(self.dialog_focus.borrow().is_none(), |b| {
+                            b.tooltip(format!("{}…", effect.0))
+                        })
                         .child(icon(name, 15., color)),
                     page,
                     &unit.run,
