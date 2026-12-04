@@ -273,20 +273,13 @@ private fun DrawerContent(
                     waiting.sortedByDescending { it.third.optLong("updatedAt") },
                     key = { "w:${it.first.id}:${it.second}" },
                 ) { (h, id, o) ->
-                    val asks = o.str("status") == "waiting_input"
+                    val question = if (h.id == m.host?.id && id == m.selected)
+                        m.rows.groups["question"]?.lastOrNull()?.let { JSONObject(it.json).str("title") }
+                    else null
                     InstanceRow(
                         o,
                         h.id == m.host?.id && id == m.selected,
-                        when {
-                            o.has("failureText") -> "失敗: ${o.str("failureText")}"
-                            o.has("questionTitle") -> "入力待ち: ${o.str("questionTitle")}"
-                            h.id == m.host?.id &&
-                                id == m.selected &&
-                                !m.rows.groups["question"].isNullOrEmpty() ->
-                                "入力待ち: ${JSONObject(m.rows.groups.getValue("question").last().json).str("title")}"
-                            !asks -> "サブエージェントの確認が必要です"
-                            else -> "入力待ち: Pi が回答を待っています"
-                        },
+                        o.attentionLabel(question),
                         ago(o.optLong("updatedAt"), now),
                         machine = h.name.takeIf { m.hosts.size > 1 },
                     ) {
@@ -491,6 +484,17 @@ private fun OtherHost(host: Host, enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
+internal fun JSONObject.attentionLabel(question: String? = null): String? =
+    when {
+        has("failureText") -> "失敗: ${str("failureText")}"
+        question != null -> "入力待ち: $question"
+        has("questionTitle") -> "入力待ち: ${str("questionTitle")}"
+        optBoolean("pcOnlyPrompt") -> "PC で操作待ち"
+        str("status") == "waiting_input" -> "入力待ち: Pi が回答を待っています"
+        str("section") == "waiting" -> "サブエージェントの確認が必要です"
+        else -> null
+    }
+
 /** Instance の行（60dp 以上）。状態は印の色だけでなく、文字（入力待ち・作業中・経過）でも示す。 */
 @Composable
 internal fun InstanceRow(
@@ -558,7 +562,7 @@ internal fun InstanceRow(
                     )
                     val note =
                         when {
-                            active > 0 -> "· サブエージェント $active 実行中"
+                            active > 0 -> "· サブエージェント $active 実行・開始待ち"
                             o.str("origin") == "mobile" -> "· スマホで起動"
                             else -> ""
                         }

@@ -12,6 +12,13 @@ import org.json.*
 import uniffi.pimate_ffi.*
 import uniffi.pimate_ffi.Target
 
+internal fun operationError(error: CoreException): String =
+    when (error) {
+        is CoreException.Offline -> "未送信（接続していません）"
+        is CoreException.Rejected -> "操作は拒否されました"
+        else -> "操作を確認できません。再送前に履歴を確認してください"
+    }
+
 data class Rows(val revision: ULong = 0u, val groups: Map<String, List<Item>> = emptyMap()) {
     internal var notices = ChatNotices()
         private set
@@ -543,10 +550,7 @@ class SessionModel(app: Application, private val saved: SavedStateHandle) : Andr
                     c.perform(op)
                     success()
                 } catch (e: CoreException) {
-                    if (edits.current == origin)
-                        error =
-                            if (e is CoreException.Rejected) "操作は拒否されました"
-                            else "操作を確認できません。再送前に履歴を確認してください"
+                    if (edits.current == origin) error = operationError(e)
                 } finally {
                     busy = false
                 }

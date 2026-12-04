@@ -406,7 +406,9 @@ Linux の配布物の接続試験は、`cargo build --locked -p pimate-host` 後
 
 ### デスクトップの操作
 
-左でマシンと Pi を選び、中央で会話を読み書きします。左の上には「新しい Pi」と検索、下には設定とショートカット一覧があります。設定を開くと左の一覧が設定の項目に替わり、「← 設定」か Esc で戻ります。右には変更・サブエージェント・GitHub を開けます（幅 1080px 未満では会話に重ねます。入口は会話の右上で、変更の件数と実行中の子の数も出ます）。左の一覧は幅 760px 未満では隠れ、会話の左上のボタンか Ctrl+B で重ねて出します。一覧と会話の境目、会話と右ペインのすき間をドラッグすると幅を変えられます。差分の行をクリックして選び、↑↓ で移動・Shift+↑↓ で範囲選択し、Enter または「下書きに引用」で入力欄に追記します。引用だけでは送信されません。変換中は先に確定してください。モデル・Thinking と使用状況は入力欄のツールバー、セッション操作は会話右上の ⋯ にあります。「新しい Pi」はダイアログではなくページです。小さいウィンドウでもフォームだけをスクロールでき、起動ボタンと結果は下端の入力欄のそばに出ます。サイドバーの Pi を右クリックすると、その Pi の変更・サブエージェント・Issue と PR（利用可能な場合）に移れます。
+左でマシンと Pi を選び、中央で会話を読み書きします。左の上には「新しい Pi」と検索、下には設定とショートカット一覧があります。設定を開くと左の一覧が設定の項目に替わり、「← 設定」か Esc で戻ります。右には変更・サブエージェント・GitHub を開けます（幅 1080px 未満では会話に重ねます。入口は会話の右上で、変更の件数と子の状態も出ます。子の詳細が未取得なら、実行中と開始待ちを区別しない件数です）。左の一覧は幅 760px 未満では隠れ、会話の左上のボタンか Ctrl+B で重ねて出します。一覧と会話の境目、会話と右ペインのすき間をドラッグすると幅を変えられます。差分の行をクリックして選び、↑↓ で移動・Shift+↑↓ で範囲選択し、Enter または「下書きに引用」で入力欄に追記します。引用だけでは送信されません。変換中は先に確定してください。モデル・Thinking と使用状況は入力欄のツールバー、セッション操作は会話右上の ⋯ にあります。「新しい Pi」はダイアログではなくページです。小さいウィンドウでもフォームだけをスクロールでき、起動ボタンと結果は下端の入力欄のそばに出ます。サイドバーの Pi を右クリックすると、その Pi の変更・サブエージェント・Issue と PR（利用可能な場合）に移れます。
+
+⋯ メニューの先頭は、作業中でも待機中でも履歴を開きます。`/new` はメニュー・入力欄・パレットのいずれからも、確認してから新しいセッションに切り替えます。履歴・分岐・ツリーからの移動も、対象を選んで確認してから実行します。
 
 会話では、完了したターンのまとめを開いて、ツールごとの出力や差分をその場で確認できます。実行中の出力と失敗した出力は最初から開いています。画像を押すと拡大表示になり、←／→ で前後、ホイールで拡大縮小、Esc で閉じます。質問の選択肢（自由入力も含む）は数字か ↑／↓ で選び、Ctrl+Enter で回答します。質問カード内の Esc は、変換中なら IME、右ペインなどが手前ならその画面が使います。どちらもないときは質問をキャンセルします。`/` の候補は Enter・Tab で入力欄へ補完され、自動では送信されません。
 
@@ -417,7 +419,7 @@ Linux の配布物の接続試験は、`cargo build --locked -p pimate-host` 後
 | パレット内の Ctrl+1〜9 / Ctrl+Enter | 表示中の番号の Pi を選択／選択行を右ペインで開く（Pi ならその変更。対応するアプリ操作も可） |
 | Esc | 手前のメニューやパネルを閉じる。会話で実行中なら停止の確認を開く |
 | F6 / Ctrl+L / Ctrl+B | 次のペイン／入力欄へ／サイドバーの表示切替 |
-| Ctrl+↑・↓ / Ctrl+1〜9 / Ctrl+Shift+A | 前後の Pi／番号で選択／次の要対応 |
+| Ctrl+↑・↓ / Ctrl+1〜9 / Ctrl+Shift+A | 前後の Pi／番号で選択／次の要対応。見つからず、一覧が未取得のマシンがあれば「未確認」と案内 |
 | Ctrl+Shift+M・D・S・G | モデル・Thinking／変更／サブエージェント／GitHub |
 | Page Up・Down / Ctrl+End | 会話をスクロール／末尾へ |
 | Ctrl++・−・0 | 文字を大きく／小さく／標準に戻す |
@@ -458,7 +460,7 @@ X11 ではクリップボードからの画像貼り付けに対応しません�
 | 質問・入力 | `rows.group("question")` の表示した ID と JSON を `page.question(id,shown)` に渡し、`Question.fields` を編集後 `answer()`（選択肢を事前選択しない）。送信ボタンは `prepare_submission(&page,w,cx)` → `submit().await` → 受付済みの場合だけ `finish(app,w,cx)`。通常本文・画像・組み込みを同じ IME／未確認移動のゲートに通す。`finish` が返す `model/resume/fork/tree` はシートを開く指示、送信ではない。`restore_draft` は空欄への明示復元だけ。割り込みは `page.abort()`。 |
 | 添付・画像 | OS ピッカーを出す前に `start_picker(&page)`、背景で `picker.encode(&paths)`（最大4枚、JPEG に逐次縮小、各512 KiB・計600 KiB）、画面スレッドで `finish_picker(picker, images)`。取消なら picker を drop。`state.attachments.images(key)`・`remove(page,shown,index)`。履歴は `state::images::{history_count,history_source}` で元の位置を指定、Markdown は可視タイルだけ `Source::markdown(image,answer_id)` → `page.image(source,thumbnail)`（背景 Task）。返るのは圧縮済みバイト。PC ファイルを直接開かず、回答 ID 別にキャッシュ。HTTPS のみ（無資格情報、転送先も検証、5回・20秒・8 MiB）、HTTP は明示リンク。描画用復号も寸法制限を付けること。 |
 | コマンド・シート | `open_sheet(SheetPage)`／`active_sheet()`。`Sheet::begin(action)` → `run().await.finish(app)`（`loading()`・`reply`・`error`）。`SheetAction::{Commands,Models,Select,Favorites,Default,Thinking,Sessions,Tree,New,Resume,Fork,Move,Label,Compact,Reload}`。Commands 後 `page.suggestions(text)` は候補のみ。`model/session/node` 行、`view/defaultModel`・`view/context`、`page.usage(now_ms)` の stats・allowances を表示し、未知を 0 と扱わない。終了は `page.shutdown_confirmation()` を確認後 `confirm()`。`attach_command(view/abducoSession)` が Some のときだけコピー。 |
-| 送信先変更・完了 | `pending_move_with` は本文**または画像**の下書きを照合。`confirm_move` は表示した移動 ID を渡す。`Operation` の ACK は完了とは別。Host の `rows.receipts.shown(pi,started_at)`・`outcome()` は観測済み要求のみ。`dismiss(pi,id)`、ready な入力へ `receive_editor_text(w,cx)` で分岐／ツリーの確定本文を一度だけ反映。`draft` 行の未確認、`view/pcPrompt` は履歴と区別。 |
+| 送信先変更・完了 | `pending_move_with` は本文**または画像**の下書きを照合。`confirm_move` は表示した移動 ID を渡す。`Operation` の ACK は完了とは別。再同期時は `busy/operation.instanceId` で操作元を照合し、表示中の Pi を操作元と推測しない。Host の `rows.receipts.shown(pi,started_at)`・`outcome()` は観測済み要求のみ。`dismiss(pi,id)`、ready な入力へ `receive_editor_text(w,cx)` で分岐／ツリーの確定本文を一度だけ反映。`draft` 行の未確認、`view/pcPrompt` は履歴と区別。 |
 | 変更レビュー・GitHub | `page.review(turn)` を背景で計算（None は読み込み済み全体）。`files[].pieces` は呼出順、`Patch::parse` は hunk・行番号・追加削除・末尾改行、差分未提供時は `omitted`。`review.ask_about(app,w,cx)` は既存下書きに参照を追記するだけ。`page.github(GitHubQuery)` の一覧／詳細・省略フラグ、`page.github_item(item)` の検証済み `url`・`ask_about`。失敗を空一覧と扱わない。 |
 | サブエージェント | `rows.subagent_counts()`・`group("run")`・`original_run(tool_call_id)`。開いた子の `page.work_record(Child)` → `load().await`（不透明 cursor、1回8ページ・最大2048行、`more`／`truncated`）。`page.stop(run,viewed_child)` の `scope()` を表示し、確認後にだけ `confirm()`（`interrupt`／`abort_parent` は親・全体に影響）。`page.instruct(child,Instruction,text)` は対応 action だけ、成功した `Sent` を `Desktop::accept_instruction` へ。Host の差分適用時に対応を一度だけ固定し、`state.instructions.resumed(&page,source,new_run)` で移動先の run/child を一緒に選択、`for_child` で再開元と先のラベルを参照（128件・64 KiB）。 |
 | 新しい Pi・マシン | マシンページの `query(MachineQuery::{Folders,Dirs,UpdateCheck,GithubStatus,Devices})` と `host_models()`（最大3 Pi・購読変更なし）。`spawn_form(settings.ask_tool)` → `folder(path,trusted)`、`spawn()` は1回のみ。`Spawned::status` は Waiting／Ready／MessageUnconfirmed／NotListed（20秒）、Ready だけ選択。`confirmation(Maintenance::{UpdateLatest,Restart,Revoke})` の `warning()` を表示、確認後 `confirm()`。更新先は実行時の最新版。マシン削除は接続中で `pairedDevices` があれば `core.revoke_and_forget(conn,id,device)`、成功時だけ `removed(host,cx)`。`OutcomeUnknown`（送信後に応答を確認できない）は失敗と断定せず PC の端末一覧での確認を案内する。結果不明・未接続・非対応・取消失敗は利用者の明示確認後だけ `forget_device(id,device)` でローカル登録を削除する。 |

@@ -294,6 +294,7 @@ impl Desktop {
                                 if item.collection == "stream" && matches!(item.id.as_str(), "text" | "thinking"))
                         });
                         m.apply(batch, &mut this.state.instructions);
+                        this.state.reconcile_notices(&id, &m.rows);
                         if old != this.editor() {
                             this.epoch += 1;
                             this.notice.clear();
