@@ -4,7 +4,7 @@
 
 **状態:** TS 版との機能差は Android・iOS・macOS・Linux でおおむね解消しました（[#74](https://github.com/phni3j9a/PiMate/issues/74)）。デスクトップは [v2 の画面設計](docs/design/desktop/README.md)に合わせて作り直しました（[#114](https://github.com/phni3j9a/PiMate/issues/114)）。
 
-公開済みは [Host・npm 0.2.1](https://github.com/phni3j9a/PiMate/releases/tag/host-v0.2.1)、[Android 0.2.4](https://github.com/phni3j9a/PiMate/releases/tag/app-v0.2.4)、[デスクトップ 0.4.0（Linux の .deb・macOS の .dmg）](https://github.com/phni3j9a/PiMate/releases/tag/desktop-v0.4.0) です（各版の内容は [docs/release-notes/](docs/release-notes/)）。macOS 版は ad-hoc 署名で、公証はまだです。iOS の TestFlight と macOS の署名・公証は [#70](https://github.com/phni3j9a/PiMate/issues/70) で扱います。
+公開済みは [Host・npm 0.2.1](https://github.com/phni3j9a/PiMate/releases/tag/host-v0.2.1)、[Android 0.2.4](https://github.com/phni3j9a/PiMate/releases/tag/app-v0.2.4)、[デスクトップ 0.4.1（Linux の .deb・macOS の .dmg）](https://github.com/phni3j9a/PiMate/releases/tag/desktop-v0.4.1) です（各版の内容は [docs/release-notes/](docs/release-notes/)）。macOS 版は ad-hoc 署名で、公証はまだです。iOS の TestFlight と macOS の署名・公証は [#70](https://github.com/phni3j9a/PiMate/issues/70) で扱います。
 
 ## 目的
 
