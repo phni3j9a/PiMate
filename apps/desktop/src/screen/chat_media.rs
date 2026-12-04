@@ -305,10 +305,11 @@ fn photo(
         .detach();
         Tile::default()
     });
-    let note = |text: &'static str| {
+    let note = |text: String| {
         div()
             .f12()
-            .text_color(if thumb { p.ink3 } else { p.ink4 })
+            .px(px(6.))
+            .text_color(p.ink2)
             .child(text)
             .into_any_element()
     };
@@ -330,9 +331,12 @@ fn photo(
         (Some(Err(_)), _) if tile.is_some_and(|h| h < TILE_MESSAGE) => {
             icon("image", 16., p.ink4).into_any_element()
         }
-        (Some(Err(_)), _) => note("画像を表示できません"),
+        (Some(Err(_)), _) => note(format!(
+            "{}：この画像は PC の会話で確認してください。",
+            gallery.label(index)
+        )),
         (None, _) if thumb => icon("image", 16., p.ink4).into_any_element(),
-        (None, _) => note("読み込み中…"),
+        (None, _) => note("読み込み中…".into()),
     };
     let frame = match tile {
         Some(height) => div()

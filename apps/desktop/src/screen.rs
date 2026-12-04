@@ -194,6 +194,12 @@ impl Desktop {
             .flex()
             .flex_wrap()
             .gap_x(px(6.))
+            .children(
+                self.machines[&host]
+                    .rows
+                    .pi_identity(&pi)
+                    .map(|s| note(s.to_owned(), p.ink2)),
+            )
             .child(status.min_w_0().max_w_full().truncate())
             .children(match v["origin"].as_str() {
                 Some("mobile") => Some(note("スマホで起動".into(), p.ink3)),
@@ -684,7 +690,11 @@ impl Desktop {
     fn registration_notice(&self, p: &Colors, cx: &Context<Self>) -> Option<Div> {
         let r = &self.state.registration;
         let message = r.message();
-        if message.is_empty() && !self.pairing {
+        if (message.is_empty() || message == PAIRED)
+            && !self.pairing
+            && r.error.is_none()
+            && !r.save_unknown
+        {
             return None;
         }
         let warning = r.error.is_some() || r.save_unknown;
@@ -1015,7 +1025,7 @@ impl Render for Desktop {
             }))
         } else if first {
             let panel = main
-                .child(self.page_header(None, &p, w, cx))
+                .child(self.page_header(Some("接続の手順".into()), &p, w, cx))
                 .child(self.first_screen(&nav, &p, w, cx));
             div()
                 .flex()

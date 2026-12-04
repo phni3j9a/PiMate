@@ -727,13 +727,22 @@ impl Desktop {
                                                 .truncate()
                                                 .w5()
                                                 .text_color(p.ink)
+                                                .line_clamp(2)
+                                                .whitespace_normal()
                                                 .child(child_title(c).to_owned()),
                                         )
                                         .children(
                                             c["agent"]
                                                 .as_str()
                                                 .filter(|a| !a.is_empty() && *a != child_title(c))
-                                                .map(|a| p.tag(a.to_owned())),
+                                                .map(|a| {
+                                                    p.tag(
+                                                        a.rsplit('.')
+                                                            .next()
+                                                            .unwrap_or(a)
+                                                            .to_owned(),
+                                                    )
+                                                }),
                                         )
                                         .child(div().flex_1())
                                         .children(elapsed(c, now).map(|t| {
@@ -900,7 +909,7 @@ impl Desktop {
             .collect::<Vec<_>>()
             .join(" · ");
         let mut head = div()
-            .h(px(46.))
+            .min_h(px(46.))
             .flex_none()
             .flex()
             .items_center()
@@ -915,6 +924,8 @@ impl Desktop {
                     .f(14., 22.)
                     .w6()
                     .text_color(p.ink)
+                    .whitespace_normal()
+                    .line_clamp(2)
                     .child(title.to_owned()),
             )
             .child(

@@ -176,6 +176,10 @@ impl Desktop {
                         p.ink3,
                     )
                 };
+                let sub = match self.machines[&h].rows.pi_identity(&i) {
+                    Some(label) => format!("{label} · {sub}"),
+                    None => sub,
+                };
                 let origin = match data["origin"].as_str() {
                     Some("grok-bot") => "Grok Bot",
                     Some("mobile") => "スマホで起動 mobile",
@@ -368,21 +372,35 @@ impl Desktop {
                             .child(p.kbd(["esc"])),
                         )
                         .child(list)
-                        .when(n == 0, |d| d.child(p.caption("一致する項目はありません")))
+                        .when(n == 0, |d| {
+                            d.child(
+                            p.caption(
+                                "一致する項目はありません。別の名前やフォルダで検索してください。",
+                            )
+                            .p(px(16.)),
+                        )
+                        })
                         .child(
                             p.dialog_foot()
                                 .h(px(40.))
                                 .justify_start()
-                                .child(p.kbd(["↑", "↓"]))
-                                .child(p.caption("移動"))
-                                .child(p.kbd(["↩"]))
-                                .child(p.caption("開く"))
-                                .when(can_pane, |d| {
-                                    d.child(p.kbd([ui::MOD, "↩"]))
-                                        .child(p.caption("右ペインで開く"))
+                                .when(n == 0, |d| {
+                                    d.child(p.kbd(["esc"])).child(p.caption("閉じる"))
                                 })
-                                .child(div().flex_1())
-                                .child(p.caption("名前・フォルダ・コマンド名で絞り込めます")),
+                                .when(n > 0, |d| {
+                                    d.child(p.kbd(["↑", "↓"]))
+                                        .child(p.caption("移動"))
+                                        .child(p.kbd(["↩"]))
+                                        .child(p.caption("開く"))
+                                        .when(can_pane, |d| {
+                                            d.child(p.kbd([ui::MOD, "↩"]))
+                                                .child(p.caption("右ペインで開く"))
+                                        })
+                                        .child(div().flex_1())
+                                        .child(
+                                            p.caption("名前・フォルダ・コマンド名で絞り込めます"),
+                                        )
+                                }),
                         ),
                 ),
         )
@@ -443,8 +461,8 @@ impl Desktop {
             &[
                 ("Pi・コマンドを検索", &["secondary-k"]),
                 ("新しい Pi", &["secondary-n"]),
-                ("前の Pi ／ 次の Pi", &["secondary-up", "secondary-down"]),
-                ("番号で Pi を選ぶ", &["secondary-1", "secondary-9"]),
+                ("前の Pi ／ 次の Pi", &["secondary-↑ / ↓"]),
+                ("番号で Pi を選ぶ", &["secondary-1〜9"]),
                 ("次の要対応へ", &["secondary-shift-a"]),
             ],
         );

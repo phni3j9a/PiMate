@@ -40,6 +40,7 @@ pub struct Rows {
     pub entry_revision: u64,
     pub receipts: crate::state::receipts::Receipts,
     moves: HashMap<String, (String, String, u64)>,
+    names: std::cell::OnceCell<HashMap<String, String>>,
     groups: HashMap<String, Vec<(String, Value)>>,
 }
 impl Rows {
@@ -80,6 +81,9 @@ impl Rows {
             match (c.as_str(), id.as_str()) {
                 ("view", "agentActive") => self.turn_revision = rev,
                 ("entry", _) => self.entry_revision = rev,
+                ("instance", _) => {
+                    self.names.take();
+                }
                 ("host", "connection") => host_changed = true,
                 ("view", "instanceId" | "startedAt" | "phase") => view_changed = true,
                 ("view", "session") => {
@@ -176,6 +180,48 @@ impl Rows {
             }
         }
         self.revision = rev;
+    }
+    /// Only ambiguous names need a second label. Build once per changed instance list.
+    pub fn pi_identity(&self, id: &str) -> Option<&str> {
+        self.names
+            .get_or_init(|| {
+                let mut groups = HashMap::<&str, Vec<_>>::new();
+                for (id, row) in self.group("instance") {
+                    groups
+                        .entry(crate::screen::pi_title(row, id))
+                        .or_default()
+                        .push((id, row));
+                }
+                groups
+                    .into_values()
+                    .filter(|g| g.len() > 1)
+                    .flatten()
+                    .map(|(id, row)| {
+                        let tag: String = id
+                            .chars()
+                            .rev()
+                            .take(6)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .collect();
+                        let label = row["startedAt"]
+                            .as_i64()
+                            .and_then(chrono::DateTime::from_timestamp_millis)
+                            .map(|d| {
+                                format!(
+                                    "{} 起動 · {}",
+                                    d.with_timezone(&chrono::Local).format("%m/%d %H:%M"),
+                                    tag
+                                )
+                            })
+                            .unwrap_or(tag);
+                        (id.clone(), label)
+                    })
+                    .collect()
+            })
+            .get(id)
+            .map(String::as_str)
     }
     fn remember_move(&mut self) {
         let n = self.get("notice", "sessionChanged");

@@ -480,7 +480,8 @@ impl Desktop {
                                                     div()
                                                         .flex_1()
                                                         .min_w_0()
-                                                        .truncate()
+                                                        .whitespace_normal()
+                                                        .line_clamp(2)
                                                         .w5()
                                                         .text_color(p.ink)
                                                         .child(item.title.clone()),

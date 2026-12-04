@@ -545,14 +545,29 @@ fn main() {
                 }
             })
             .detach();
+            let own_titlebar = draws_own_titlebar(
+                &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+                std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
+            );
+            let initial = size(px(1440.), px(900.));
+            // Mutter positions restored windows itself. Leave room for its borders, panel and offset.
+            let bounds = if own_titlebar {
+                let display = cx
+                    .displays()
+                    .iter()
+                    .fold(initial, |s, d| s.min(&d.bounds().size));
+                WindowBounds::Maximized(Bounds::centered(
+                    None,
+                    initial.min(&display.map(|v| v * 0.78)),
+                    cx,
+                ))
+            } else {
+                WindowBounds::Windowed(Bounds::centered(None, initial, cx))
+            };
             cx.open_window(
                 WindowOptions {
                     app_id: Some("pimate-desktop".into()),
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                        None,
-                        size(px(1440.), px(900.)),
-                        cx,
-                    ))),
+                    window_bounds: Some(bounds),
                     window_min_size: Some(size(px(480.), px(480.))),
                     // macOS: タイトルバーを描かず、信号ボタンをサイドバーの左上に置く（mock の Main）。
                     titlebar: Some(TitlebarOptions {
@@ -560,16 +575,11 @@ fn main() {
                         appears_transparent: true,
                         traffic_light_position: Some(point(px(18.), px(16.))),
                     }),
-                    window_decorations: Some(
-                        if draws_own_titlebar(
-                            &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
-                            std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
-                        ) {
-                            WindowDecorations::Client
-                        } else {
-                            WindowDecorations::Server
-                        },
-                    ),
+                    window_decorations: Some(if own_titlebar {
+                        WindowDecorations::Client
+                    } else {
+                        WindowDecorations::Server
+                    }),
                     ..Default::default()
                 },
                 move |w, cx| {

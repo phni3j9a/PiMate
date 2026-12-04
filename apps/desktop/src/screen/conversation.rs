@@ -1021,7 +1021,6 @@ impl Desktop {
                 .as_str()
                 .unwrap_or_default(),
         );
-        let code = |text: &'static str| div().mono().f(11.5, 18.).child(text);
         let card = |key: Div, title: &'static str, body: Div| {
             div()
                 .flex_1()
@@ -1086,16 +1085,19 @@ impl Desktop {
                     .child(
                         div()
                             .mt(px(6.))
-                            .flex()
-                            .flex_wrap()
-                            .items_baseline()
+                            .w_full()
                             .prose()
-                            .f(14., 22.)
                             .text_color(p.ink2)
-                            .child(div().mono().f(13., 22.).child(cwd))
                             .child(
-                                "\u{a0}の Pi が待機しています。PC のターミナルの Pi と、同じ会話です。",
-                            ),
+                                div()
+                                    .mono()
+                                    .f(13., 22.)
+                                    .truncate()
+                                    .id("empty-folder")
+                                    .tooltip(ui::tooltip(cwd.clone()))
+                                    .child(cwd),
+                            )
+                            .child("Pi が待機しています。PC のターミナルの Pi と同じ会話です。"),
                     )
                     .child(
                         div()
@@ -1107,13 +1109,7 @@ impl Desktop {
                             .child(card(
                                 div().child("/"),
                                 "コマンド",
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .child(code("/resume"))
-                                    .child("\u{a0}で過去のセッションを開く、")
-                                    .child(code("/tree"))
-                                    .child("\u{a0}で途中へ戻る"),
+                                div().child("/resume で過去の会話を開く、/tree で途中へ戻る"),
                             ))
                             .child(card(
                                 div().child("@"),
@@ -1123,9 +1119,7 @@ impl Desktop {
                             .child(card(
                                 div().child(icon("image", 12., p.ink3)),
                                 "画像",
-                                div().child(
-                                    "ドラッグ＆ドロップか貼り付けで、4 枚まで添付できます",
-                                ),
+                                div().child("ドラッグ＆ドロップか貼り付けで、4 枚まで添付できます"),
                             )),
                     ),
             )

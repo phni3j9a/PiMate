@@ -27,8 +27,8 @@ pub(super) fn menu_item(
                 15.,
                 if lead == "power" { p.fail_ink } else { p.ink3 },
             ))
-            .child(div().flex_1().truncate().child(label.clone()))
-            .child(div().mono().f11().text_color(p.ink3).child(cmd))
+            .child(div().min_w_0().flex_1().truncate().child(label.clone()))
+            .child(div().flex_none().mono().f11().text_color(p.ink3).child(cmd))
     })
 }
 pub(crate) fn copy(label: &'static str, text: String) -> PopupMenuItem {
