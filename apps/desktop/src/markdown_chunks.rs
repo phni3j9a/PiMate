@@ -15,6 +15,7 @@ pub(crate) struct Measurement(Rc<Metrics>);
 struct Metrics {
     size: Cell<Option<Size<Pixels>>>,
     font: Cell<Pixels>,
+    clip_width: Cell<Pixels>,
     focused: RefCell<Option<FocusHandle>>,
 }
 
@@ -40,7 +41,8 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
             return div()
                 .w_full()
                 .child(render(w, cx))
-                .on_children_prepainted(move |bounds, _, _| {
+                .on_children_prepainted(move |bounds, w, _| {
+                    measure.clip_width.set(w.content_mask().bounds.size.width);
                     measure.size.set(bounds.first().map(|b| b.size));
                 })
                 .into_any_element();
@@ -48,7 +50,10 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
         let retained = stops.clone();
         canvas(
             move |bounds, w, cx| {
-                if !bounds.intersects(&w.content_mask().bounds)
+                let clip = w.content_mask().bounds;
+                let width_changed = measure.clip_width.get() != clip.size.width;
+                if !width_changed
+                    && !bounds.intersects(&clip)
                     && !retained.iter().any(|f| f.is_focused(w))
                     && previous.width == bounds.size.width
                     && !measure
@@ -65,8 +70,9 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
                     w,
                     cx,
                 );
-                if actual != previous {
-                    measure.size.set(Some(actual));
+                if width_changed || actual != previous {
+                    // Re-measure intrinsic content when the pane changes size, not at the old bubble width.
+                    measure.size.set((!width_changed).then_some(actual));
                     w.defer(cx, |w, _| w.refresh());
                 }
                 *measure.focused.borrow_mut() = child.prepaint_at(bounds.origin, w, cx);
@@ -82,8 +88,11 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
                 }
             },
         )
-        // Auto width stretches in a column and fills a block. A percentage on an
-        // empty canvas can resolve to zero during the transcript’s intrinsic layout.
+        // Supply an intrinsic width for shrink-to-fit bubbles; stretch/clamp to the
+        // current parent width once it is definite. An empty 100%-wide canvas can collapse.
+        .w(previous.width)
+        .min_w_full()
+        .max_w_full()
         .h(previous.height)
         .into_any_element()
     }

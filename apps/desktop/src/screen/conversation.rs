@@ -1989,16 +1989,12 @@ mod tests {
         list.scroll_by(px(-70.));
         assert!(!follow.wants(&list, true, false, false, false));
     }
-    #[gpui::test]
-    fn unlinked_paragraph_between_linked_paragraphs_uses_transcript_width(
+    fn transcript_heights(
         cx: &mut gpui::TestAppContext,
-    ) {
+        kind: &str,
+        text: String,
+    ) -> [gpui::Pixels; 5] {
         let (app, w, _) = super::super::tests::open_chat(cx);
-        let text = format!(
-            "[North](https://example.org/north) と [South](https://example.org/south) を `directory` で確認します。\n\n明日の観察では東側から出発して、**目印の旗**を確認します。{}\n\n[公園](https://example.org/park) の周辺を歩きます。{} `map` を確認しました。",
-            "夕方には出発した場所まで歩いて戻ります。".repeat(6),
-            "気を付けて歩いてください。".repeat(12)
-        );
         app.update(w, |d, cx| {
             d.machines.get_mut("fixture").unwrap().rows.apply(
                 (
@@ -2007,21 +2003,60 @@ mod tests {
                         collection: "entry".into(),
                         id: "sample".into(),
                         position: 0,
-                        json: serde_json::json!({"kind":"assistant", "text":text}).to_string(),
+                        json: serde_json::json!({"kind":kind, "text":text}).to_string(),
                     })],
                 ),
                 || unreachable!(),
             );
             cx.notify();
         });
-        for width in [1200., 950., 1440.] {
+        w.update(|_, cx| super::super::keys::init(cx));
+        [
+            (1200., None),
+            (480., None),
+            (1200., None),
+            (1200., Some("secondary-shift-d")),
+            (1200., Some("escape")),
+        ]
+        .map(|(width, key)| {
             w.simulate_resize(size(px(width), px(900.)));
+            if let Some(key) = key {
+                w.simulate_keystrokes(key);
+            }
             w.run_until_parked();
             w.update(|w, _| w.refresh());
             w.run_until_parked();
-            let bounds = w.debug_bounds("message-entry:sample").unwrap();
-            assert!(bounds.size.height < px(900.), "{bounds:?}");
-        }
+            w.debug_bounds("message-entry:sample").unwrap().size.height
+        })
+    }
+    #[gpui::test]
+    fn unlinked_paragraph_between_linked_paragraphs_uses_transcript_width(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let text = format!(
+            "[North](https://example.org/north) と [South](https://example.org/south) を `directory` で確認します。\n\n明日の観察では東側から出発して、**目印の旗**を確認します。{}\n\n[公園](https://example.org/park) の周辺を歩きます。{} `map` を確認しました。",
+            "夕方には出発した場所まで歩いて戻ります。".repeat(6),
+            "気を付けて歩いてください。".repeat(12)
+        );
+        let heights = transcript_heights(cx, "assistant", text);
+        assert!(
+            heights.iter().all(|height| *height < px(900.)),
+            "{heights:?}"
+        );
+    }
+    #[gpui::test]
+    fn long_user_bubble_keeps_a_readable_width(cx: &mut gpui::TestAppContext) {
+        let text = ("広場へ行って青い旗を見つけました。そのあとに駅まで戻りました。".repeat(3)
+            + "\n\n")
+            .repeat(32);
+        let [initial, narrow, restored, docked, undocked] = transcript_heights(cx, "user", text);
+        assert!(
+            initial < narrow && narrow < px(5000.),
+            "{initial}, {narrow}"
+        );
+        assert_eq!(restored, initial);
+        assert!(docked > initial, "{docked}, {initial}");
+        assert_eq!(undocked, initial);
     }
     #[gpui::test]
     fn expanding_the_last_code_block_releases_tail_follow(cx: &mut gpui::TestAppContext) {
