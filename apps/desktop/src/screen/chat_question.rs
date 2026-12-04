@@ -26,7 +26,7 @@ impl Form {
                                 String::new()
                             })
                             .placeholder(if q["kind"] == "questionnaire" {
-                                "その他（自由入力）"
+                                "その他（自由に入力）"
                             } else {
                                 "回答を入力"
                             })
@@ -205,23 +205,31 @@ impl Desktop {
                             {
                                 return;
                             }
-                            if !multiple {
+                            let free = custom && j == names.len();
+                            if !multiple && !free {
                                 field.update(cx, |s, cx| s.set_value("", w, cx));
                             }
                             f.update(cx, |s, cx| {
                                 s.cursor[i] = Some(j);
-                                if !multiple || toggle {
+                                if free {
+                                    if !multiple {
+                                        s.selected[i].clear();
+                                    }
+                                } else if !multiple || toggle {
                                     choose(&mut s.selected[i], multiple, names[j].clone());
                                 }
                                 cx.notify()
                             });
+                            if free && (!multiple || toggle) {
+                                field.focus_handle(cx).focus(w);
+                            }
                         }
                     };
                     let by_key = choose_at.clone();
                     let f = form.clone();
-                    let count = names.len();
-                    let mut options = p
-                        .focus_ring(div().rounded(px(theme::R_ROW)).track_focus(&focus), vec![])
+                    let count = names.len() + usize::from(custom);
+                    let mut options = div()
+                        .track_focus(&focus)
                         .debug_selector(move || format!("question-options-{i}"))
                         .capture_key_down(cx.listener(move |app, e: &KeyDownEvent, w, cx| {
                             if e.keystroke.modifiers != Modifiers::none() || app.overlay_open(w, cx)
@@ -235,14 +243,29 @@ impl Desktop {
                                 cx.stop_propagation();
                             }
                         }));
+                    let indicator = |checked: bool| {
+                        if multiple {
+                            div()
+                                .size(px(15.))
+                                .rounded(px(3.))
+                                .border_1()
+                                .border_color(if checked { p.accent } else { p.line_strong })
+                                .when(checked, |d| {
+                                    d.bg(p.accent).child(icon("check", 12., p.on_accent))
+                                })
+                        } else {
+                            p.radio(checked)
+                        }
+                    };
                     for (j, o) in part["options"].as_array().into_iter().flatten().enumerate() {
                         let name = &names[j];
                         let checked =
                             selected.contains(name) && (!custom || multiple || text.is_empty());
                         let select = choose_at.clone();
                         let target = focus.clone();
-                        let cursor =
-                            focus.contains_focused(w, cx) && form.read(cx).cursor[i] == Some(j);
+                        let cursor = p.keyboard_focus
+                            && focus.is_focused(w)
+                            && form.read(cx).cursor[i].unwrap_or(0) == j;
                         options = options.child(
                             Button::new(SharedString::from(format!("answer:{i}:{j}")))
                                 .row()
@@ -258,23 +281,7 @@ impl Desktop {
                                 .when(checked || cursor, |b| {
                                     b.bg(p.panel).shadow(vec![theme::edge(1., p.accent)])
                                 })
-                                .child(if multiple {
-                                    div()
-                                        .mt(px(2.))
-                                        .size(px(15.))
-                                        .rounded(px(3.))
-                                        .border_1()
-                                        .border_color(if checked {
-                                            p.accent
-                                        } else {
-                                            p.line_strong
-                                        })
-                                        .when(checked, |d| {
-                                            d.bg(p.accent).child(icon("check", 12., p.on_accent))
-                                        })
-                                } else {
-                                    div().mt(px(2.)).child(p.radio(checked))
-                                })
+                                .child(div().mt(px(2.)).child(indicator(checked)))
                                 .child(
                                     div()
                                         .flex_1()
@@ -295,7 +302,42 @@ impl Desktop {
                     }
                     card = card.child(options);
                     if custom {
-                        card = card.child(context::field(&field, form.read(cx).busy));
+                        let j = names.len();
+                        let checked = !text.is_empty()
+                            || (form.read(cx).cursor[i] == Some(j)
+                                && (!multiple || field.focus_handle(cx).is_focused(w)));
+                        let cursor = p.keyboard_focus
+                            && (field.focus_handle(cx).is_focused(w)
+                                || focus.is_focused(w) && form.read(cx).cursor[i] == Some(j));
+                        let busy = form.read(cx).busy;
+                        let free = div()
+                            .flex()
+                            .items_center()
+                            .px(px(10.))
+                            .gap(px(10.))
+                            .rounded(px(theme::R_ROW))
+                            .debug_selector(move || format!("custom-choice-{i}"))
+                            .when(checked || cursor, |d| {
+                                d.bg(p.panel).shadow(vec![theme::edge(1., p.accent)])
+                            })
+                            .child(indicator(checked))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&field)
+                                        .appearance(false)
+                                        .disabled(busy)
+                                        .text_size(px(13.)),
+                                ),
+                            )
+                            .when(j < 9, |d| d.child(p.kbd([&(j + 1).to_string()[..]])))
+                            .capture_any_mouse_down(cx.listener(
+                                move |app, e: &MouseDownEvent, w, cx| {
+                                    if e.button == MouseButton::Left {
+                                        choose_at(app, j, true, w, cx)
+                                    }
+                                },
+                            ));
+                        card = card.child(context::editor(free, field, busy));
                     }
                 }
             }
@@ -413,6 +455,23 @@ impl Desktop {
                     }
                 }));
             }
+            if !yes {
+                let cancel = respond.clone();
+                let fields = form.read(cx).values.clone();
+                card = card.on_action(cx.listener(move |this, _: &keys::EscapeTop, w, cx| {
+                    if this.overlay_open(w, cx) {
+                        cx.propagate();
+                        return;
+                    }
+                    if !fields
+                        .iter()
+                        .any(|f| f.update(cx, |s, cx| s.marked_text_range(w, cx).is_some()))
+                    {
+                        cancel(this, w, cx);
+                    }
+                    cx.stop_propagation();
+                }));
+            }
             actions = actions.child(
                 (if yes {
                     Button::new("answer").primary().small()
@@ -425,7 +484,11 @@ impl Desktop {
                     (true, _) => "回答する",
                     _ => "キャンセル",
                 })
-                .when(yes, |b| b.child(p.kbd([ui::MOD, "↩"])))
+                .child(if yes {
+                    p.kbd([ui::MOD, "↩"])
+                } else {
+                    p.kbd(["esc"])
+                })
                 .disabled(form.read(cx).busy || (yes && !valid))
                 .on_click(cx.listener(move |this, _, w, cx| respond(this, w, cx))),
             );

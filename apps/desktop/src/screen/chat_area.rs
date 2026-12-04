@@ -359,11 +359,14 @@ impl Desktop {
                 // 右ペインを開いている間、ウィンドウの操作はそちらのヘッダーに置く。
                 .children(ui::window_controls(p, w).filter(|_| shown.is_none())),
         );
-        main = main.children(self.notices(p, cx));
         main = main.child(self.conversation(&key, p, media, inspector.clone(), w, cx));
         // 会話の下の部品も、会話と同じ列にそろえる。
         let outer = main;
-        let mut main = div().flex().flex_col().min_w_0();
+        let mut main = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .children(self.notices(p, cx));
         if let Some(rev) = movement {
             let shown = key.clone();
             let change = rows.get("notice", "sessionChanged");
@@ -392,7 +395,7 @@ impl Desktop {
                     .when(!via.is_empty(), |d| d.child(p.tag(via)))
                     .child(div().min_w_0().flex_1().child(format!(
                         "前の下書きは保持しています。送信先: {}",
-                        named.unwrap_or(&key.instance)
+                        key.session.as_deref().unwrap_or("新規セッション")
                     )))
                     .child(
                         Button::new("confirm-move")
@@ -425,32 +428,36 @@ impl Desktop {
         for (id, d) in rows.group("draft") {
             if d["instanceId"] == key.instance && d["sessionId"].as_str() == key.session.as_deref()
             {
-                chat = chat.child(
-                    div()
-                        .my(px(2.))
-                        .px(px(10.))
-                        .py(px(4.))
-                        .rounded(px(theme::R_ROW))
-                        .bg(if d["status"] == "unconfirmed" {
-                            p.wait_soft
-                        } else {
-                            p.accent_soft
-                        })
-                        .text_color(if d["status"] == "unconfirmed" {
-                            p.wait_ink
-                        } else {
-                            p.accent_ink
-                        })
-                        .child(format!(
-                            "{}: {}",
-                            match d["status"].as_str() {
-                                Some("queued") => "割り込み待ち",
-                                Some("sending") => "送信中",
-                                _ => "未確認（自動再送しません）",
-                            },
-                            d["params"]["text"].as_str().unwrap_or_default()
-                        )),
-                );
+                let row = div()
+                    .my(px(2.))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(theme::R_ROW));
+                let text = d["params"]["text"].as_str().unwrap_or_default().to_owned();
+                chat = chat.child(if d["status"] == "queued" {
+                    row.bg(p.raised)
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(icon("reply", 13., p.ink3))
+                        .child(div().flex_none().text_color(p.ink3).child("割り込み待ち"))
+                        .child(div().min_w_0().flex_1().truncate().child(text))
+                        .child(
+                            div()
+                                .flex_none()
+                                .f11()
+                                .text_color(p.ink3)
+                                .child("次の区切りで反映"),
+                        )
+                } else if d["status"] == "sending" {
+                    row.bg(p.accent_soft)
+                        .text_color(p.accent_ink)
+                        .child(format!("送信中: {text}"))
+                } else {
+                    row.bg(p.wait_soft)
+                        .text_color(p.wait_ink)
+                        .child(format!("未確認（自動再送しません）: {text}"))
+                });
                 if d["status"] == "unconfirmed"
                     && !self.composing
                     && !self.sending
@@ -801,7 +808,11 @@ impl Desktop {
                                         .tab_stop(false)
                                         .debug_selector(|| "send-message".into())
                                         .when(running, |b| b.label("割り込む"))
-                                        .child(icon("arrowUp", 14., p.on_accent))
+                                        .child(icon(
+                                            "arrowUp",
+                                            14.,
+                                            if disabled { p.ink4 } else { p.on_accent },
+                                        ))
                                         .tooltip(if running { "割り込む" } else { "送信" })
                                         .disabled(disabled)
                                         .on_click(cx.listener(move |this, e, w, cx| {

@@ -191,13 +191,7 @@ impl Desktop {
             .as_u64()
             .unwrap_or(0)
             .saturating_sub(pending);
-        let note = |text: String, color: Hsla| {
-            div()
-                .flex()
-                .flex_none()
-                .child(div().text_color(p.ink4).child("\u{a0}·\u{a0}"))
-                .child(div().text_color(color).child(text))
-        };
+        let note = |text: String, color: Hsla| div().flex_none().text_color(color).child(text);
         let status = if let Some(text) = failure {
             div().text_color(p.fail_ink).child(format!("失敗 · {text}"))
         } else if waiting {
@@ -208,6 +202,7 @@ impl Desktop {
         let sub = div()
             .flex()
             .flex_wrap()
+            .gap_x(px(6.))
             .child(status.min_w_0().max_w_full().truncate())
             .children(match v["origin"].as_str() {
                 Some("mobile") => Some(note("スマホで起動".into(), p.ink3)),
@@ -2285,6 +2280,42 @@ mod key_tests {
         w.run_until_parked();
     }
     #[gpui::test]
+    fn palette_above_photo_receives_pointer_and_returns_to_photo(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        app.update(w, |d, cx| {
+            let row = pimate_core::Item {
+                collection: "entry".into(),
+                id: "img".into(),
+                position: 0,
+                json: serde_json::json!({"kind":"user","imageCount":1}).to_string(),
+            };
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (2, vec![pimate_core::Change::Upsert(row)]),
+                || unreachable!(),
+            );
+            cx.notify();
+        });
+        let pos = wait(w, "gallery-tile-0");
+        w.simulate_click(pos, Default::default());
+        wait(w, "photo-viewer");
+        press(w, "secondary-k");
+        wait(w, "command-palette");
+        // The palette's scrim, not the photo behind it, owns this click.
+        let bounds = w.debug_bounds("command-palette").unwrap();
+        let pt = gpui::point(bounds.left() - gpui::px(3.), bounds.center().y);
+        w.simulate_mouse_move(pt, None, Default::default());
+        w.run_until_parked();
+        w.simulate_click(pt, Default::default());
+        w.run_until_parked();
+        assert!(
+            !app.read_with(w, |d, _| d.palette_open),
+            "{bounds:?}, {pt:?}, viewer={:?}",
+            w.debug_bounds("photo-viewer")
+        );
+        assert!(w.debug_bounds("photo-viewer").is_some());
+    }
+    #[gpui::test]
     fn model_and_inspector_shortcuts_cannot_cover_a_table_viewer(cx: &mut gpui::TestAppContext) {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
@@ -2761,6 +2792,7 @@ mod key_tests {
         press(w, "escape");
         let yes = wait(w, "confirm-destructive");
         w.simulate_click(yes, Default::default());
+        w.run_until_parked();
         rt.block_on(async {
             for method in ["commands", "abort"] {
                 assert_eq!(
@@ -2785,6 +2817,7 @@ mod key_tests {
         press(w, "escape");
         let yes = wait(w, "confirm-destructive");
         w.simulate_click(yes, Default::default());
+        w.run_until_parked();
         let first = rt.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(3), wire.recv())
                 .await
@@ -2798,6 +2831,7 @@ mod key_tests {
         w.simulate_click(stop, gpui::Modifiers::none());
         let yes = wait(w, "confirm-destructive");
         w.simulate_click(yes, Default::default());
+        w.run_until_parked();
         let second = rt.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(3), wire.recv())
                 .await

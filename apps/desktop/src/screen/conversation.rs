@@ -153,6 +153,15 @@ pub(super) fn running_since(rows: &Rows) -> Option<u64> {
             None => return None,
         }
     }
+    // 2 件目の発言は、割り込みと古い toolUse からの分岐を区別できない。
+    if entries[after..]
+        .iter()
+        .filter(|(_, v)| v["kind"] == "user")
+        .nth(1)
+        .is_some()
+    {
+        return None;
+    }
     let (_, first) = entries[after..]
         .iter()
         .find(|(_, v)| v["kind"] != "other")?;
@@ -164,6 +173,9 @@ pub(super) fn running_since(rows: &Rows) -> Option<u64> {
             .as_u64()
             .map_or(asked, |seen| seen.min(asked)),
     )
+}
+fn failed_answer(v: &Value) -> bool {
+    v["stopReason"] != "aborted" && (v["stopReason"] == "error" || !v["errorMessage"].is_null())
 }
 fn at_tail(list: &ListState) -> bool {
     let n = list.item_count();
@@ -267,11 +279,15 @@ impl LayoutRows {
             let mut read_only = true;
             for &ix in &rows {
                 let v = &entries[ix].1;
-                for call in v["toolCalls"].as_array().into_iter().flatten() {
+                for (slot, call) in v["toolCalls"].as_array().into_iter().flatten().enumerate() {
                     calls += 1;
                     let name = call["name"].as_str().unwrap_or("");
                     read_only &= matches!(name, "read" | "ls" | "grep" | "find");
-                    if matches!(name, "edit" | "write") {
+                    if matches!(name, "edit" | "write")
+                        && let Some(result) = layout.pairs.by_call.get(&(ix, slot))
+                        && entries[*result].1["isError"] != true
+                        && !tool_target(name, &call["args"]).is_empty()
+                    {
                         files.insert(tool_target(name, &call["args"]));
                     }
                 }
@@ -279,9 +295,9 @@ impl LayoutRows {
                     || v["thinking"].as_str().is_some_and(|t| !t.is_empty());
             }
             let (id, first) = &entries[begin];
-            let failed = rows
-                .iter()
-                .any(|&idx| entries[idx].1["stopReason"] == "error");
+            let failed = rows.iter().any(|&idx| {
+                entries[idx].1["kind"] == "assistant" && failed_answer(&entries[idx].1)
+            });
             let summary = !failed
                 && first["kind"] == "user"
                 && (work || calls > 0)
@@ -1424,7 +1440,7 @@ impl Desktop {
                         })
                         .collect()
                 };
-                let failed = v["stopReason"] == "error" || !v["errorMessage"].is_null();
+                let failed = failed_answer(v);
                 let review = (failed && !stream)
                     .then(|| layout.begins.get(index).copied())
                     .flatten()
@@ -1933,6 +1949,15 @@ mod tests {
         assert_eq!(super::exit_code("exited with code ?"), None);
     }
     #[test]
+    fn summary_counts_only_successful_file_results() {
+        use serde_json::json;
+        let entries = [json!({"kind":"user"}),json!({"kind":"assistant","toolCalls":[{"name":"edit","id":"fail","args":{"path":"old"}},{"name":"write","id":"success","args":{"file_path":"new"}},{"name":"edit","id":"pending","args":{"path":"other"}}]}),json!({"kind":"tool_result","toolCallId":"fail","isError":true}),json!({"kind":"tool_result","toolCallId":"success","isError":false})].into_iter().enumerate().map(|(i,v)|(i.to_string(),v)).collect::<Vec<_>>();
+        assert!(
+            super::LayoutRows::new(&entries, false, &Default::default()).summaries[&0]
+                .ends_with("1 ファイル編集")
+        );
+    }
+    #[test]
     fn folding_keeps_mixed_replies_and_aborts_but_hides_their_work() {
         use serde_json::json;
         let entries = vec![
@@ -1944,9 +1969,10 @@ mod tests {
             ("r".into(), json!({"kind":"tool_result","toolCallId":"t"})),
             (
                 "end".into(),
-                json!({"kind":"assistant","stopReason":"aborted"}),
+                json!({"kind":"assistant","stopReason":"aborted","errorMessage":"This operation was aborted"}),
             ),
         ];
+        assert!(!super::failed_answer(&entries[3].1));
         let mut opened = std::collections::HashSet::new();
         let folded = super::LayoutRows::new(&entries, false, &opened);
         assert_eq!(folded.indices, [0, 1, 3]);
@@ -2123,9 +2149,13 @@ mod tests {
         let ask = json!({"kind":"user","timestamp":100});
         let work = json!({"kind":"assistant","stopReason":"toolUse","timestamp":110});
         let steer = json!({"kind":"user","timestamp":300});
-        // 途中から見始めた（runningSince は見始めた時刻）: 自分の発言の時刻を使う。割り込みでは変わらない。
+        // 途中から見始めた（runningSince は見始めた時刻）: 1件の発言ならその時刻を使う。複数件なら /tree と割り込みを区別できない。
         let seen_late = rows(Some(900), json!([done, ask, work, steer, work]));
-        assert_eq!(super::running_since(&seen_late), Some(100));
+        assert_eq!(super::running_since(&seen_late), None);
+        assert_eq!(
+            super::running_since(&rows(Some(900), json!([done, ask, work]))),
+            Some(100)
+        );
         // agent_start を見ていた: 早い方（開始そのもの）。
         let seen_start = rows(Some(98), json!([done, ask, work]));
         assert_eq!(super::running_since(&seen_start), Some(98));

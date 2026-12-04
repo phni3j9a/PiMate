@@ -797,78 +797,73 @@ impl Viewer {
         let (left, right) = (go(prev), go(next));
         let (more, less, reset) = (scale(Some(1.25)), scale(Some(0.8)), scale(None));
         let (plus, minus) = (scale(Some(1.25)), scale(Some(0.8)));
-        let viewport = w.viewport_size();
         // 下の画面がわずかに透ける濃さ（mock: ライト 0.90・ダーク 0.92）。
         let veil = Hsla {
             a: if p.dark { 0.92 } else { 0.9 },
             ..p.scrim
         };
         Some(
-            deferred(
-                anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .absolute()
+                .inset_0()
+                .id("photo-viewer")
+                .debug_selector(|| "photo-viewer".into())
+                .track_focus(focus)
+                .occlude()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(veil)
+                .font(theme::ui_font())
+                .f13()
+                // ⌘+・⌘−・⌘0 は、開いている間は画像の拡大に使う（文字の大きさは変えない）。
+                .on_action(move |_: &keys::Larger, _, cx| more(cx))
+                .on_action(move |_: &keys::Smaller, _, cx| less(cx))
+                .on_action(move |_: &keys::ResetSize, _, cx| reset(cx))
+                .on_key_down(move |e, _, cx| {
+                    let m = e.keystroke.modifiers;
+                    if m.control || m.platform || m.alt {
+                        return;
+                    }
+                    match e.keystroke.key.as_str() {
+                        "left" => left(cx),
+                        "right" => right(cx),
+                        "+" | "=" => plus(cx),
+                        "-" => minus(cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation()
+                })
+                .child(head)
+                .child(
                     div()
-                        .id("photo-viewer")
-                        .debug_selector(|| "photo-viewer".into())
-                        .track_focus(focus)
-                        .occlude()
-                        .w(viewport.width)
-                        .h(viewport.height)
+                        .flex_1()
+                        .min_h_0()
                         .flex()
-                        .flex_col()
-                        .bg(veil)
-                        .font(theme::ui_font())
-                        .f13()
-                        // ⌘+・⌘−・⌘0 は、開いている間は画像の拡大に使う（文字の大きさは変えない）。
-                        .on_action(move |_: &keys::Larger, _, cx| more(cx))
-                        .on_action(move |_: &keys::Smaller, _, cx| less(cx))
-                        .on_action(move |_: &keys::ResetSize, _, cx| reset(cx))
-                        .on_key_down(move |e, _, cx| {
-                            let m = e.keystroke.modifiers;
-                            if m.control || m.platform || m.alt {
-                                return;
-                            }
-                            match e.keystroke.key.as_str() {
-                                "left" => left(cx),
-                                "right" => right(cx),
-                                "+" | "=" => plus(cx),
-                                "-" => minus(cx),
-                                _ => return,
-                            }
-                            cx.stop_propagation()
-                        })
-                        .child(head)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(20.))
-                                .px(px(20.))
-                                .child(arrow("前へ", "chevLeft", prev))
-                                .child(div().flex_1().min_w_0().h_full().child(body))
-                                .child(arrow("次へ", "chevRight", next)),
-                        )
-                        .children(strip)
-                        .child(
-                            div()
-                                .h(px(32.))
-                                .pb(px(12.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(16.))
-                                .f11()
-                                .text_color(on.ink2)
-                                .child(key(&["←", "→"], "前後"))
-                                .child(key(&[ui::MOD, "+"], "拡大"))
-                                .child(key(&["esc"], "閉じる")),
-                        ),
-                ),
-            )
-            .with_priority(1)
-            .into_any_element(),
+                        .items_center()
+                        .gap(px(20.))
+                        .px(px(20.))
+                        .child(arrow("前へ", "chevLeft", prev))
+                        .child(div().flex_1().min_w_0().h_full().child(body))
+                        .child(arrow("次へ", "chevRight", next)),
+                )
+                .children(strip)
+                .child(
+                    div()
+                        .h(px(32.))
+                        .pb(px(12.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(16.))
+                        .f11()
+                        .text_color(on.ink2)
+                        .child(key(&["←", "→"], "前後"))
+                        .child(key(&[ui::MOD, "+"], "拡大"))
+                        .child(key(&["esc"], "閉じる")),
+                )
+                .into_any_element(),
         )
     }
 }

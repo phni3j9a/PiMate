@@ -438,6 +438,7 @@ fn line(id: &str, spans: &[Inline], w: &mut Window, cx: &mut App) -> AnyElement 
     let mut text = String::new();
     let mut marks = Vec::new();
     let mut chips = Vec::new();
+    let mut chip_budget = CHIP_LIMIT * 2;
     let mut links = Vec::new();
     for s in spans {
         let (t, m) = match s {
@@ -462,8 +463,10 @@ fn line(id: &str, spans: &[Inline], w: &mut Window, cx: &mut App) -> AnyElement 
         if m.code {
             mark.mono = true;
             // 長いコードは 1 文字ずつ位置を調べず、面だけを塗る。
-            let chip = t.len() <= CHIP_LIMIT;
+            let cost = t.len() + 2; // include padding even for empty spans
+            let chip = t.len() <= CHIP_LIMIT && cost <= chip_budget;
             if chip {
+                chip_budget -= cost;
                 text.push(PAD);
             } else {
                 mark.bg = Some(p.raised);
@@ -767,17 +770,22 @@ fn tokenize(code: &str, lang: Lang) -> Vec<(Range<usize>, Token)> {
             i = end;
         } else if matches!(c, b'"' | b'\'' | b'`') {
             // 1 行の中で閉じる文字列だけ（バッククォートは複数行）。Rust のライフタイムは文字列にしない。
-            let limit = if c == b'`' { b.len() } else { line_end(i) };
-            let mut j = i + 1;
-            while j < limit && b[j] != c {
-                j += if b[j] == b'\\' { 2 } else { 1 };
-            }
-            let after_name = i > 0 && (word(b[i - 1]) || matches!(b[i - 1], b'&' | b'<'));
-            if j < limit && !(c == b'\'' && after_name) {
-                out.push((i..j + 1, Token::Text));
-                i = j + 1;
-            } else {
+            if c == b'\'' && i > 0 && (word(b[i - 1]) || matches!(b[i - 1], b'&' | b'<')) {
                 i += 1;
+                continue;
+            }
+            let start = i;
+            i += 1;
+            while i < b.len() && (b[i] != b'\n' || c == b'`') {
+                let ch = b[i];
+                i += 1;
+                if ch == c {
+                    out.push((start..i, Token::Text));
+                    break;
+                }
+                if ch == b'\\' && i < b.len() && (b[i] != b'\n' || c == b'`') {
+                    i += 1;
+                }
             }
         } else if c.is_ascii_digit() {
             let mut j = i + 1;
@@ -1464,6 +1472,24 @@ mod tests {
             ]
         );
         assert!(tokenize("let x = 1;", lang("unknown")).is_empty());
+    }
+    #[test]
+    fn quotes_are_local_to_their_line_except_backticks() {
+        let code = "\"a\\\"b\" \"未完了\\\n12 `複数\n行`";
+        let tokens: Vec<_> = tokenize(code, Lang::Slash)
+            .into_iter()
+            .map(|(r, t)| (&code[r], t))
+            .collect();
+        assert_eq!(
+            tokens,
+            [
+                ("\"a\\\"b\"", Token::Text),
+                ("12", Token::Number),
+                ("`複数\n行`", Token::Text)
+            ]
+        );
+        let packed = "[\"x\",\"y\"],".repeat(6000);
+        assert_eq!(tokenize(&packed, Lang::Slash).len(), 12000);
     }
     #[test]
     fn word_emphasis_marks_only_the_changed_middle_of_similar_lines() {
