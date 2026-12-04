@@ -1,3 +1,10 @@
+pimate-desktop (0.4.0) unstable; urgency=medium
+
+  * Redesign the desktop client to match the v2 screen design.
+  * Ship Debian packages for amd64 and arm64 instead of tar.gz archives.
+
+ -- phni3j9a <108939093+phni3j9a@users.noreply.github.com>  Fri, 04 Dec 2026 20:40:00 +0900
+
 pimate-desktop (0.3.1) unstable; urgency=medium
 
   * Package the desktop client, launcher, icons and license notices for Ubuntu.
