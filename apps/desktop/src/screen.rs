@@ -4,6 +4,7 @@ mod chat_commands;
 pub(crate) mod chat_media;
 mod chat_question;
 mod chat_review;
+pub(crate) mod chat_text;
 pub(crate) mod context;
 mod conversation;
 mod first_step;
@@ -24,7 +25,7 @@ use super::*;
 pub(crate) use chat_review::Inspector;
 pub(crate) use conversation::History;
 use gpui_component::{
-    Disableable, Sizable, WindowExt,
+    WindowExt,
     input::{Enter, Input},
     scroll::ScrollableElement,
 };
@@ -190,13 +191,7 @@ impl Desktop {
             .as_u64()
             .unwrap_or(0)
             .saturating_sub(pending);
-        let note = |text: String, color: Hsla| {
-            div()
-                .flex()
-                .flex_none()
-                .child(div().text_color(p.ink4).child("\u{a0}·\u{a0}"))
-                .child(div().text_color(color).child(text))
-        };
+        let note = |text: String, color: Hsla| div().flex_none().text_color(color).child(text);
         let status = if let Some(text) = failure {
             div().text_color(p.fail_ink).child(format!("失敗 · {text}"))
         } else if waiting {
@@ -206,7 +201,9 @@ impl Desktop {
         };
         let sub = div()
             .flex()
-            .child(status.min_w_0().truncate())
+            .flex_wrap()
+            .gap_x(px(6.))
+            .child(status.min_w_0().max_w_full().truncate())
             .children(match v["origin"].as_str() {
                 Some("mobile") => Some(note("スマホで起動".into(), p.ink3)),
                 Some("grok-bot") => Some(note("Grok Bot".into(), p.ink3)),
@@ -242,7 +239,8 @@ impl Desktop {
                 state,
                 pi_title(v, id).to_owned(),
                 if state == State::Run {
-                    "作業中".into()
+                    self.turn_elapsed(&h.id, id)
+                        .unwrap_or_else(|| "作業中".into())
                 } else {
                     v["updatedAt"]
                         .as_u64()
@@ -1010,7 +1008,7 @@ impl Render for Desktop {
                 .child(panel)
         } else if let Some(key) = editor {
             self.chat_area(main, key, question, &p, w, cx)
-        } else if let Some(hint) = self.reconnect_hint() {
+        } else if let Some(hint) = self.reconnect_hint(&p) {
             main.child(self.page_header(None, &p, w, cx))
                 .children(self.notices(&p, cx))
                 .child(hint)
@@ -1076,7 +1074,25 @@ impl Render for Desktop {
                 Menu => self.context_menu.as_ref().map(context::OpenMenu::layer),
                 Prompt => Root::render_dialog_layer(w, cx).map(IntoElement::into_any_element),
                 // Conversation-local controls are in panes; tooltip is painted by Window.
-                Inspector | Media | Slash | Tooltip => None,
+                Media => self.media_keys.clone().and_then(|viewer| {
+                    if !viewer.read(cx).has_photo() {
+                        return None;
+                    }
+                    if self.front(w, cx) == Some(Media) && !self.modal_focus.contains_focused(w, cx)
+                    {
+                        w.focus(&self.modal_focus);
+                    }
+                    let app = cx.weak_entity();
+                    let closed = std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
+                        let _ = app.update(cx, |app, cx| {
+                            app.media_keys = None;
+                            app.restore_input(w, cx);
+                            cx.notify()
+                        });
+                    });
+                    chat_media::Viewer::photo(&viewer, &self.modal_focus, closed, &p, w, cx)
+                }),
+                Inspector | Slash | Tooltip => None,
             };
             root = root.children(panel);
         }
@@ -1601,6 +1617,25 @@ mod key_tests {
         });
         w.run_until_parked();
     }
+    // Composer shortcuts require an editable conversation; open_chat also serves waiting-card tests.
+    fn finish_question(app: &gpui::Entity<super::Desktop>, w: &mut gpui::VisualTestContext) {
+        app.update(w, |app, cx| {
+            let id = &app.selected.as_ref().unwrap().0;
+            let m = app.machines.get_mut(id).unwrap();
+            m.rows.apply(
+                (
+                    m.conn.snapshot().revision.max(1) + 1,
+                    vec![pimate_core::Change::Remove {
+                        collection: "question".into(),
+                        id: "q".into(),
+                    }],
+                ),
+                || unreachable!(),
+            );
+            cx.notify();
+        });
+        w.run_until_parked();
+    }
     fn press(w: &mut gpui::VisualTestContext, keys: &str) {
         for key in keys.split_whitespace() {
             w.simulate_keystrokes(key);
@@ -2030,6 +2065,7 @@ mod key_tests {
     fn inspector_keeps_composer_and_marked_text(cx: &mut gpui::TestAppContext) {
         use gpui::EntityInputHandler;
         let (app, w, _) = tests::open_chat(cx);
+        finish_question(&app, w);
         w.update(|_, cx| keys::init(cx));
         w.simulate_keystrokes("secondary-l d");
         let input = app.read_with(w, |d, _| d.input.as_ref().unwrap().1.clone());
@@ -2214,6 +2250,7 @@ mod key_tests {
     #[gpui::test]
     fn focused_composer_replaced_by_review_still_receives_pane_keys(cx: &mut gpui::TestAppContext) {
         let (app, w, _) = tests::open_chat(cx);
+        finish_question(&app, w);
         w.update(|_, cx| keys::init(cx));
         w.simulate_keystrokes("secondary-l secondary-shift-d f6");
         assert!(w.update(|w, cx| app.read(cx).side_focus.is_focused(w)));
@@ -2295,6 +2332,42 @@ mod key_tests {
             cx.notify();
         });
         w.run_until_parked();
+    }
+    #[gpui::test]
+    fn palette_above_photo_receives_pointer_and_returns_to_photo(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        app.update(w, |d, cx| {
+            let row = pimate_core::Item {
+                collection: "entry".into(),
+                id: "img".into(),
+                position: 0,
+                json: serde_json::json!({"kind":"user","imageCount":1}).to_string(),
+            };
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (2, vec![pimate_core::Change::Upsert(row)]),
+                || unreachable!(),
+            );
+            cx.notify();
+        });
+        let pos = wait(w, "gallery-tile-0");
+        w.simulate_click(pos, Default::default());
+        wait(w, "photo-viewer");
+        press(w, "secondary-k");
+        wait(w, "command-palette");
+        // The palette's scrim, not the photo behind it, owns this click.
+        let bounds = w.debug_bounds("command-palette").unwrap();
+        let pt = gpui::point(bounds.left() - gpui::px(3.), bounds.center().y);
+        w.simulate_mouse_move(pt, None, Default::default());
+        w.run_until_parked();
+        w.simulate_click(pt, Default::default());
+        w.run_until_parked();
+        assert!(
+            !app.read_with(w, |d, _| d.palette_open),
+            "{bounds:?}, {pt:?}, viewer={:?}",
+            w.debug_bounds("photo-viewer")
+        );
+        assert!(w.debug_bounds("photo-viewer").is_some());
     }
     #[gpui::test]
     fn model_and_inspector_shortcuts_cannot_cover_a_table_viewer(cx: &mut gpui::TestAppContext) {
@@ -2656,8 +2729,8 @@ mod key_tests {
             cx.notify();
         });
         w.run_until_parked();
-        let pos = w.debug_bounds("choice-0-0-false").unwrap().center();
-        w.simulate_click(pos, Default::default());
+        press(w, "space");
+        assert!(w.debug_bounds("choice-0-0-true").is_some());
         press(w, "tab");
         assert!(w.update(|w, _| w.context_stack().iter().any(|c| c.contains("Input"))));
         press(w, "shift-tab down space");
@@ -2672,7 +2745,12 @@ mod key_tests {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));
         let (rt, mut wire, server) = attach_active(&app, w, "question-keys");
-        let pos = w.debug_bounds("choice-0-0-false").unwrap().center();
+        press(w, "secondary-shift-s");
+        assert!(w.update(|w, cx| app.read(cx).front(w, cx) == Some(keys::Overlay::Inspector)));
+        press(w, "escape");
+        assert!(w.update(|w, cx| app.read(cx).front(w, cx).is_none()));
+        assert!(wire.try_recv().is_err());
+        let pos = wait(w, "choice-0-0-false");
         w.simulate_click(pos, Default::default());
         press(w, "3 up down 2");
         assert!(w.debug_bounds("choice-0-1-true").is_some());
@@ -2742,6 +2820,7 @@ mod key_tests {
     #[gpui::test]
     fn pairing_confirmation_keeps_enter_off_the_composer(cx: &mut gpui::TestAppContext) {
         let (app, w, _) = tests::open_chat(cx);
+        finish_question(&app, w);
         w.update(|_, cx| keys::init(cx));
         w.simulate_keystrokes("secondary-l d");
         app.update(w, |d, cx| {
@@ -2789,6 +2868,7 @@ mod key_tests {
         press(w, "escape");
         let yes = wait(w, "confirm-destructive");
         w.simulate_click(yes, Default::default());
+        w.run_until_parked();
         rt.block_on(async {
             for method in ["commands", "abort"] {
                 assert_eq!(
@@ -2813,6 +2893,7 @@ mod key_tests {
         press(w, "escape");
         let yes = wait(w, "confirm-destructive");
         w.simulate_click(yes, Default::default());
+        w.run_until_parked();
         let first = rt.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(3), wire.recv())
                 .await
@@ -2826,12 +2907,14 @@ mod key_tests {
         w.simulate_click(stop, gpui::Modifiers::none());
         let yes = wait(w, "confirm-destructive");
         w.simulate_click(yes, Default::default());
+        w.run_until_parked();
         let second = rt.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(3), wire.recv())
                 .await
                 .unwrap()
         });
         assert_eq!(second.as_deref(), Some("abort"));
+        finish_question(&app, w);
         w.simulate_keystrokes("secondary-l shift-enter");
         assert_eq!(
             app.read_with(w, |d, cx| d

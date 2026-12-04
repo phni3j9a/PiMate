@@ -80,6 +80,10 @@ new WS.Server({ server, path: "/ws" }).on("connection", (phone) => {
 			const bot = m.instances.find((pi) => pi.instanceId === "images");
 			if (bot) Object.assign(bot, { origin: "grok-bot", subagents: { active: 2, waiting: 0, paused: 0, failed: 0 } });
 		}
+		if (process.argv[3] === "chat" && m.type === "instances") {
+			const waiting = m.instances.find((pi) => pi.instanceId === "waiting");
+			if (waiting) Object.assign(waiting, { origin: "mobile", subagents: { active: 2, waiting: 1, paused: 0, failed: 0 } });
+		}
 		if (process.argv[3] === "empty" && m.type === "instances") m.instances = [];
 		send(m);
 	});

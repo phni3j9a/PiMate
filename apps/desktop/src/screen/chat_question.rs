@@ -7,6 +7,7 @@ pub(super) struct Form {
     selected: Vec<Vec<String>>,
     cursor: Vec<Option<usize>>,
     busy: bool,
+    focused_once: bool,
     shown: Arc<Value>,
     life: std::sync::Weak<()>,
 }
@@ -25,7 +26,7 @@ impl Form {
                                 String::new()
                             })
                             .placeholder(if q["kind"] == "questionnaire" {
-                                "その他（自由入力）"
+                                "その他（自由に入力）"
                             } else {
                                 "回答を入力"
                             })
@@ -35,6 +36,7 @@ impl Form {
             selected: vec![vec![]; count],
             cursor: vec![None; count],
             busy: false,
+            focused_once: false,
             life: Arc::downgrade(life),
             shown: Arc::new(q.clone()),
         }
@@ -63,6 +65,21 @@ fn questionnaire_fields(kind: &str, count: usize, part: &Value, title: &Value) -
     let custom = kind == "questionnaire";
     (custom && (count > 1 || part["question"] != *title), custom)
 }
+fn answer_parts<'a>(
+    multiple: bool,
+    selected: &'a [String],
+    text: &'a str,
+) -> (&'a [String], Option<&'a str>) {
+    let custom = (!text.trim().is_empty()).then_some(text);
+    (
+        if !multiple && custom.is_some() {
+            &[]
+        } else {
+            selected
+        },
+        custom,
+    )
+}
 fn choose(values: &mut Vec<String>, multiple: bool, value: String) {
     if multiple && values.contains(&value) {
         values.retain(|v| v != &value)
@@ -73,14 +90,32 @@ fn choose(values: &mut Vec<String>, multiple: bool, value: String) {
         values.push(value)
     }
 }
+// Input の Escape は変換を解除してから伝播する。その物理キーで質問まで取り消さない。
+fn preedit_escape(card: Stateful<Div>, inputs: Vec<Entity<InputState>>) -> Stateful<Div> {
+    use gpui_component::input::Escape;
+    let composing = std::rc::Rc::new(std::cell::Cell::new(false));
+    let before = composing.clone();
+    card.capture_action(move |_: &Escape, w, cx| {
+        before.set(inputs.iter().any(|input| {
+            input.focus_handle(cx).is_focused(w)
+                && input.update(cx, |s, cx| s.marked_text_range(w, cx).is_some())
+        }));
+    })
+    .on_action(move |_: &Escape, _, cx| {
+        if !composing.get() {
+            cx.propagate();
+        }
+    })
+}
 fn choice_key(key: &str, at: Option<usize>, count: usize) -> Option<usize> {
     if count == 0 {
         return None;
     }
+    let at = at.unwrap_or(0);
     match key {
-        "up" => Some(at.map_or(count - 1, |i| i.saturating_sub(1))),
-        "down" => Some(at.map_or(0, |i| i.saturating_add(1).min(count - 1))),
-        "space" => at,
+        "up" => Some(at.saturating_sub(1)),
+        "down" => Some(at.saturating_add(1).min(count - 1)),
+        "space" => Some(at),
         "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => key
             .parse::<usize>()
             .ok()
@@ -105,17 +140,36 @@ impl Desktop {
             .id("question-card")
             .key_context("QuestionCard")
             .debug_selector(|| "question-card".into())
-            .max_h(rems(18.))
+            .max_h(w.viewport_size().height * 0.46)
             .overflow_y_scroll()
             .mx_4()
-            .py_3()
-            .px_4()
+            .my(px(6.))
+            .p(px(7.))
             .bg(p.raised)
-            .rounded(px(theme::R_ROW))
-            .child(p.caption("Pi からの質問").text_color(p.wait_ink))
+            .rounded(px(theme::R_CARD))
+            .shadow(p.shadow_card())
             .child(
                 div()
-                    .font_weight(FontWeight::BOLD)
+                    .px(px(10.))
+                    .mt(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(p.pixel(State::Wait))
+                    .child(
+                        div()
+                            .f12()
+                            .w6()
+                            .text_color(p.wait_ink)
+                            .child("Pi からの質問"),
+                    ),
+            )
+            .child(
+                div()
+                    .px(px(10.))
+                    .py(px(7.))
+                    .f15()
+                    .w6()
                     .child(q["title"].as_str().unwrap_or("入力待ち").to_owned()),
             );
         let kind = q["kind"].as_str().unwrap_or("");
@@ -141,10 +195,22 @@ impl Desktop {
                         })
                         .read(cx)
                         .clone();
+                    // Select a choice with the keyboard immediately, but never steal an overlay's focus.
+                    if i == 0
+                        && !form.read(cx).focused_once
+                        && !self.composing
+                        && !self.overlay_open(w, cx)
+                        && self.chat_keys.is_some()
+                    {
+                        form.update(cx, |f, _| f.focused_once = true);
+                        w.focus(&focus);
+                    }
                     let field = form.read(cx).values[i].clone();
-                    let selected = &form.read(cx).selected[i];
                     let text = field.read(cx).value();
-                    if !multiple && selected.is_empty() && text.trim().is_empty() {
+                    let (selected, free_answer) =
+                        answer_parts(multiple, &form.read(cx).selected[i], &text);
+                    let filled = free_answer.is_some();
+                    if !multiple && selected.is_empty() && !filled {
                         valid = false
                     }
                     if prompt {
@@ -174,24 +240,32 @@ impl Desktop {
                             {
                                 return;
                             }
-                            if !multiple {
+                            let free = custom && j == names.len();
+                            if !multiple && !free {
                                 field.update(cx, |s, cx| s.set_value("", w, cx));
                             }
                             f.update(cx, |s, cx| {
                                 s.cursor[i] = Some(j);
-                                if !multiple || toggle {
+                                if free {
+                                    if !multiple {
+                                        s.selected[i].clear();
+                                    }
+                                } else if !multiple || toggle {
                                     choose(&mut s.selected[i], multiple, names[j].clone());
                                 }
                                 cx.notify()
                             });
+                            if free && (!multiple || toggle) {
+                                field.focus_handle(cx).focus(w);
+                            }
                         }
                     };
                     let by_key = choose_at.clone();
                     let f = form.clone();
-                    let count = names.len();
+                    let count = names.len() + usize::from(custom);
                     let mut options = div()
-                        .debug_selector(move || format!("question-options-{i}"))
                         .track_focus(&focus)
+                        .debug_selector(move || format!("question-options-{i}"))
                         .capture_key_down(cx.listener(move |app, e: &KeyDownEvent, w, cx| {
                             if e.keystroke.modifiers != Modifiers::none() || app.overlay_open(w, cx)
                             {
@@ -204,61 +278,97 @@ impl Desktop {
                                 cx.stop_propagation();
                             }
                         }));
+                    let indicator = |checked: bool| {
+                        if multiple {
+                            div()
+                                .size(px(15.))
+                                .rounded(px(3.))
+                                .border_1()
+                                .border_color(if checked { p.accent } else { p.line_strong })
+                                .when(checked, |d| {
+                                    d.bg(p.accent).child(icon("check", 12., p.on_accent))
+                                })
+                        } else {
+                            p.radio(checked)
+                        }
+                    };
                     for (j, o) in part["options"].as_array().into_iter().flatten().enumerate() {
                         let name = &names[j];
-                        let checked =
-                            selected.contains(name) && (!custom || multiple || text.is_empty());
-                        let label = format!("{}  {name}", j + 1);
+                        let checked = selected.contains(name);
                         let select = choose_at.clone();
                         let target = focus.clone();
-                        let app = cx.weak_entity();
-                        let click = move |_: &bool, w: &mut Window, cx: &mut App| {
-                            let _ = app.update(cx, |app, cx| {
-                                select(app, j, true, w, cx);
-                                w.focus(&target);
-                            });
-                        };
-                        let id = SharedString::from(format!("answer:{i}:{j}"));
-                        let opt = if multiple {
-                            gpui_component::checkbox::Checkbox::new(id)
-                                .tab_stop(false)
-                                .checked(checked)
-                                .small()
-                                .label(label)
-                                .disabled(form.read(cx).busy)
-                                .on_click(click)
-                                .into_any_element()
-                        } else {
-                            gpui_component::radio::Radio::new(id)
-                                .checked(checked)
-                                .small()
-                                .tab_stop(false)
-                                .label(label)
-                                .disabled(form.read(cx).busy)
-                                .on_click(click)
-                                .into_any_element()
-                        };
+                        let cursor = p.keyboard_focus
+                            && focus.is_focused(w)
+                            && form.read(cx).cursor[i].unwrap_or(0) == j;
                         options = options.child(
-                            div()
+                            Button::new(SharedString::from(format!("answer:{i}:{j}")))
+                                .row()
+                                .tab_stop(false)
+                                .disabled(form.read(cx).busy)
                                 .debug_selector(move || format!("choice-{i}-{j}-{checked}"))
-                                .py_1()
-                                .px_2()
-                                .when(
-                                    focus.contains_focused(w, cx)
-                                        && form.read(cx).cursor[i] == Some(j),
-                                    |d| d.bg(p.sel_panel),
+                                .w_full()
+                                .px(px(10.))
+                                .py(px(6.))
+                                .gap(px(10.))
+                                .items_start()
+                                .rounded(px(theme::R_ROW))
+                                .when(checked || cursor, |b| {
+                                    b.bg(p.panel).shadow(vec![theme::edge(1., p.accent)])
+                                })
+                                .child(div().mt(px(2.)).child(indicator(checked)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(div().f13().w5().child(name.clone()))
+                                        .children(
+                                            o["description"]
+                                                .as_str()
+                                                .map(|d| p.caption(d.to_owned())),
+                                        ),
                                 )
-                                .child(opt)
-                                .children(
-                                    o["description"]
-                                        .as_str()
-                                        .map(|d| p.caption(d.to_owned()).pl_5()),
-                                ),
+                                .when(j < 9, |b| b.child(p.kbd([&(j + 1).to_string()[..]])))
+                                .on_click(cx.listener(move |app, _, w, cx| {
+                                    select(app, j, true, w, cx);
+                                    w.focus(&target);
+                                })),
                         );
                     }
                     card = card.child(options);
                     if custom {
-                        card = card.child(context::field(&field, form.read(cx).busy));
+                        let j = names.len();
+                        let cursor = p.keyboard_focus
+                            && (field.focus_handle(cx).is_focused(w)
+                                || focus.is_focused(w) && form.read(cx).cursor[i] == Some(j));
+                        let busy = form.read(cx).busy;
+                        let free = div()
+                            .flex()
+                            .items_center()
+                            .px(px(10.))
+                            .gap(px(10.))
+                            .rounded(px(theme::R_ROW))
+                            .debug_selector(move || format!("custom-choice-{i}"))
+                            .when(filled || cursor, |d| {
+                                d.bg(p.panel).shadow(vec![theme::edge(1., p.accent)])
+                            })
+                            .child(indicator(filled))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&field)
+                                        .appearance(false)
+                                        .disabled(busy)
+                                        .text_size(px(13.)),
+                                ),
+                            )
+                            .when(j < 9, |d| d.child(p.kbd([&(j + 1).to_string()[..]])))
+                            .capture_any_mouse_down(cx.listener(
+                                move |app, e: &MouseDownEvent, w, cx| {
+                                    if e.button == MouseButton::Left {
+                                        choose_at(app, j, true, w, cx)
+                                    }
+                                },
+                            ));
+                        card = card.child(context::editor(free, field, busy));
                     }
                 }
             }
@@ -272,7 +382,18 @@ impl Desktop {
                     .into_any_element();
             }
         }
-        let mut actions = div().mt_2().flex().gap_2();
+        card = preedit_escape(card, form.read(cx).values.clone());
+        let mut actions = div()
+            .mt_2()
+            .px(px(6.))
+            .pb(px(4.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(matches!(kind, "select" | "questionnaire"), |d| {
+                d.child(p.kbd(["↑", "↓"])).child(p.caption("選ぶ"))
+            })
+            .child(div().flex_1());
         for yes in [false, true] {
             let f = form.clone();
             let pg = page.clone();
@@ -299,7 +420,6 @@ impl Desktop {
                     answer.fields.cancelled = Some(true)
                 } else {
                     let values = form.values.clone();
-                    let selected = form.selected.clone();
                     let mut texts = vec![];
                     for v in values {
                         let text = v.read(cx).value().to_string();
@@ -308,22 +428,25 @@ impl Desktop {
                         }
                         texts.push(text)
                     }
+                    let selected = &f.read(cx).selected;
                     match kind.as_str() {
                         "select" => answer.fields.value = selected[0].first().cloned(),
                         "questionnaire" => {
                             answer.fields.answers = Some(
                                 selected
-                                    .into_iter()
+                                    .iter()
                                     .zip(texts)
                                     .enumerate()
-                                    .map(|(i, (mut selected, t))| {
-                                        let custom = (!t.trim().is_empty()).then_some(t);
-                                        if custom.is_some()
-                                            && shown["questions"][i]["multiSelect"] != true
-                                        {
-                                            selected.clear()
+                                    .map(|(i, (selected, t))| {
+                                        let (selected, custom) = answer_parts(
+                                            shown["questions"][i]["multiSelect"] == true,
+                                            selected,
+                                            &t,
+                                        );
+                                        UIQuestionAnswer {
+                                            selected: selected.to_vec(),
+                                            custom: custom.map(str::to_owned),
                                         }
-                                        UIQuestionAnswer { selected, custom }
                                     })
                                     .collect(),
                             )
@@ -366,17 +489,33 @@ impl Desktop {
                     }
                 }));
             }
+            if !yes {
+                let cancel = respond.clone();
+                card = card.on_action(cx.listener(move |this, _: &keys::EscapeTop, w, cx| {
+                    if this.front(w, cx).is_some() {
+                        cx.propagate();
+                        return;
+                    }
+                    cancel(this, w, cx);
+                    cx.stop_propagation();
+                }));
+            }
             actions = actions.child(
                 (if yes {
-                    Button::new("answer").primary()
+                    Button::new("answer").primary().small()
                 } else {
-                    Button::new("cancel-answer")
+                    Button::new("cancel-answer").quiet().small()
                 })
                 .label(match (yes, label_kind.as_str()) {
                     (true, "confirm") => "はい",
                     (false, "confirm") => "いいえ",
                     (true, _) => "回答する",
                     _ => "キャンセル",
+                })
+                .child(if yes {
+                    p.kbd([ui::MOD, "↩"])
+                } else {
+                    p.kbd(["esc"])
                 })
                 .disabled(form.read(cx).busy || (yes && !valid))
                 .on_click(cx.listener(move |this, _, w, cx| respond(this, w, cx))),
@@ -397,18 +536,7 @@ impl Desktop {
                     .collect::<Vec<_>>()
             },
         );
-        let hint = if cfg!(target_os = "macos") {
-            "⌘+Enter で回答"
-        } else {
-            "Ctrl+Enter で回答"
-        };
-        card.child(p.caption(if matches!(kind, "select" | "questionnaire") {
-            format!("数字・↑↓ で選択　{hint}")
-        } else {
-            hint.into()
-        }))
-        .child(actions)
-        .into_any_element()
+        card.child(actions).into_any_element()
     }
 }
 #[cfg(test)]
@@ -420,10 +548,27 @@ mod tests {
         assert_eq!(choice_key("3", None, 3), Some(2));
         assert_eq!(choice_key("4", None, 3), None);
         assert_eq!(choice_key("up", Some(0), 3), Some(0));
-        assert_eq!(choice_key("down", None, 3), Some(0));
+        assert_eq!(choice_key("down", None, 3), Some(1));
+        assert_eq!(choice_key("space", None, 3), Some(0));
         assert_eq!(choice_key("down", Some(2), 3), Some(2));
         assert_eq!(choice_key("space", Some(1), 3), Some(1));
         assert_eq!(choice_key("down", None, 0), None);
+    }
+    #[test]
+    fn whitespace_does_not_override_the_selected_answer() {
+        let selected = ["A".to_string()];
+        assert_eq!(
+            super::answer_parts(false, &selected, " \t　"),
+            (&selected[..], None)
+        );
+        assert_eq!(
+            super::answer_parts(false, &selected, " B "),
+            (&[][..], Some(" B "))
+        );
+        assert_eq!(
+            super::answer_parts(true, &selected, " B "),
+            (&selected[..], Some(" B "))
+        );
     }
     #[test]
     fn duplicate_prompt_only_hides_its_label() {
@@ -440,6 +585,44 @@ mod tests {
             questionnaire_fields("select", 1, &q, &q["question"]),
             (false, false)
         );
+    }
+    #[gpui::test]
+    fn marked_escape_in_the_question_precedes_the_docked_inspector(cx: &mut gpui::TestAppContext) {
+        use super::Form;
+        use gpui::{EntityInputHandler, KeyUpEvent, Keystroke, px, size};
+        let field = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let observed = field.clone();
+        let _sub = cx.update(|cx| {
+            cx.observe_new(move |f: &mut Form, _, _| {
+                *observed.borrow_mut() = Some(f.values[0].clone())
+            })
+        });
+        let (app, w, _socket) = super::super::tests::open_chat(cx);
+        w.update(|_, cx| super::keys::init(cx));
+        w.simulate_resize(size(px(1440.), px(900.)));
+        w.simulate_keystrokes("secondary-shift-s");
+        let input = field.borrow_mut().take().unwrap();
+        w.update(|w, cx| {
+            input.update(cx, |s, cx| {
+                s.focus(w, cx);
+                s.replace_and_mark_text_in_range(None, "にほんご", None, w, cx);
+            })
+        });
+        w.run_until_parked();
+        assert!(
+            w.update(|w, cx| app.read(cx).front(w, cx) == Some(super::keys::Overlay::Inspector))
+        );
+        w.simulate_keystrokes("escape");
+        assert!(w.update(|w, cx| input.update(cx, |s, cx| s.marked_text_range(w, cx).is_none())));
+        assert!(
+            w.update(|w, cx| app.read(cx).front(w, cx) == Some(super::keys::Overlay::Inspector))
+        );
+        w.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("escape").unwrap(),
+        });
+        w.simulate_keystrokes("escape");
+        assert!(w.update(|w, cx| app.read(cx).front(w, cx).is_none()));
+        assert!(w.debug_bounds("question-card").is_some());
     }
     #[gpui::test]
     fn panel_roundtrip_retains_only_the_same_pending_answer(cx: &mut gpui::TestAppContext) {
