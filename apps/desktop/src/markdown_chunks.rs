@@ -82,7 +82,8 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Ch
                 }
             },
         )
-        .w_full()
+        // Auto width stretches in a column and fills a block. A percentage on an
+        // empty canvas can resolve to zero during the transcript’s intrinsic layout.
         .h(previous.height)
         .into_any_element()
     }

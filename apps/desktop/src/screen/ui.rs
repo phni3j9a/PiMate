@@ -41,12 +41,13 @@ struct Spinner;
 #[derive(Default)]
 pub(super) struct SpinnerClock {
     tick: Option<Task<()>>,
+    _activation: Option<Subscription>,
     caret: bool,
     pub(super) phase: u8,
 }
 impl RenderOnce for Spinner {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        w.use_state(cx, |_, cx| cx.new(|_| SpinnerClock::default()))
+        w.use_state(cx, |w, cx| cx.new(|cx| SpinnerClock::new(false, w, cx)))
             .read(cx)
             .clone()
     }
@@ -65,10 +66,10 @@ impl Render for SpinnerClock {
                         .filter(|h| h.allows_animation(w))
                         .cloned()
                         .collect();
-                    if !visible.is_empty() {
+                    if w.is_window_active() && !visible.is_empty() {
                         clock.update(cx, |c, cx| c.schedule(500, cx));
                     }
-                    if phase.is_multiple_of(2) {
+                    if !w.is_window_active() || phase.is_multiple_of(2) {
                         for h in visible {
                             w.with_content_mask(Some(h.content_mask), |w| {
                                 w.paint_quad(fill(h.bounds, color).corner_radii(px(1.)))
@@ -86,8 +87,11 @@ impl Render for SpinnerClock {
             |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, w, cx| {
                 if hitbox.allows_animation(w) {
-                    clock.update(cx, |clock, cx| clock.schedule(250, cx));
+                    // Inactive rows only need an occasional elapsed-time update.
+                    let ms = if w.is_window_active() { 500 } else { 60_000 };
+                    clock.update(cx, |clock, cx| clock.schedule(ms, cx));
                 }
+                let phase = if w.is_window_active() { phase } else { 0 };
                 for (i, (x, y)) in [(0., 0.), (6., 0.), (6., 6.), (0., 6.)]
                     .into_iter()
                     .enumerate()
@@ -109,9 +113,15 @@ impl Render for SpinnerClock {
 }
 pub(super) const OUTPUT_CARET: &str = "tool-output-caret";
 impl SpinnerClock {
-    pub(super) fn caret() -> Self {
+    pub(super) fn new(caret: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let activation = cx.observe_window_activation(w, |clock, _, cx| {
+            clock.tick = None;
+            clock.phase = 0;
+            cx.notify();
+        });
         Self {
-            caret: true,
+            _activation: Some(activation),
+            caret,
             ..Default::default()
         }
     }

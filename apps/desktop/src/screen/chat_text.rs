@@ -1753,7 +1753,7 @@ mod tests {
                     .child(self.1.clone())
             }
         }
-        let (host, w) = cx.add_window_view(|_, cx| {
+        let (host, w) = cx.add_window_view(|w, cx| {
             Host(
                 cx.new(|_| Output {
                     renders: 0,
@@ -1761,10 +1761,11 @@ mod tests {
                     cover: None,
                     radius: px(0.),
                 }),
-                cx.new(|_| ui::SpinnerClock::caret()),
+                cx.new(|cx| ui::SpinnerClock::new(true, w, cx)),
             )
         });
         let (root, clock) = host.read_with(w, |h, _| (h.0.clone(), h.1.clone()));
+        w.update(|w, _| w.activate_window());
         w.simulate_resize(size(px(200.), px(100.)));
         w.run_until_parked();
         let tick = |w: &mut gpui::VisualTestContext| {
@@ -1787,6 +1788,13 @@ mod tests {
             "the heading is not needed to drive the caret"
         );
         assert_eq!(renders, root.read_with(w, |r, _| r.renders));
+        w.deactivate_window();
+        let paused = tick(w);
+        assert_eq!(tick(w), paused);
+        w.update(|w, _| w.activate_window());
+        w.run_until_parked();
+        assert_ne!(tick(w), paused);
+
         root.update(w, |r, cx| {
             r.cover = Some(gpui::white());
             cx.notify();

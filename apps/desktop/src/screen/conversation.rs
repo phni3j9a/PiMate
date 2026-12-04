@@ -1175,7 +1175,7 @@ impl Desktop {
         });
         // A caret tick invalidates its overlay, not the cached sibling transcript.
         let carets = w
-            .use_state(cx, |_, cx| cx.new(|_| ui::SpinnerClock::caret()))
+            .use_state(cx, |w, cx| cx.new(|cx| ui::SpinnerClock::new(true, w, cx)))
             .read(cx)
             .clone();
         let manual = history.conversation.clone();
@@ -1988,6 +1988,40 @@ mod tests {
         assert!(!follow.wants(&list, true, true, false, true));
         list.scroll_by(px(-70.));
         assert!(!follow.wants(&list, true, false, false, false));
+    }
+    #[gpui::test]
+    fn unlinked_paragraph_between_linked_paragraphs_uses_transcript_width(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (app, w, _) = super::super::tests::open_chat(cx);
+        let text = format!(
+            "[North](https://example.org/north) と [South](https://example.org/south) を `directory` で確認します。\n\n明日の観察では東側から出発して、**目印の旗**を確認します。{}\n\n[公園](https://example.org/park) の周辺を歩きます。{} `map` を確認しました。",
+            "夕方には出発した場所まで歩いて戻ります。".repeat(6),
+            "気を付けて歩いてください。".repeat(12)
+        );
+        app.update(w, |d, cx| {
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (
+                    2,
+                    vec![pimate_core::Change::Upsert(pimate_core::Item {
+                        collection: "entry".into(),
+                        id: "sample".into(),
+                        position: 0,
+                        json: serde_json::json!({"kind":"assistant", "text":text}).to_string(),
+                    })],
+                ),
+                || unreachable!(),
+            );
+            cx.notify();
+        });
+        for width in [1200., 950., 1440.] {
+            w.simulate_resize(size(px(width), px(900.)));
+            w.run_until_parked();
+            w.update(|w, _| w.refresh());
+            w.run_until_parked();
+            let bounds = w.debug_bounds("message-entry:sample").unwrap();
+            assert!(bounds.size.height < px(900.), "{bounds:?}");
+        }
     }
     #[gpui::test]
     fn expanding_the_last_code_block_releases_tail_follow(cx: &mut gpui::TestAppContext) {
