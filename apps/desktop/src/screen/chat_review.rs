@@ -1006,15 +1006,24 @@ impl Desktop {
         let selected = ins.read(cx).selection.is_some_and(|s| s.contains(fi, ri));
         let line = line
             .when(!selected, |d| d.hover(|s| s.bg(p.hover_panel)))
-            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                // 選択直後の Enter は送信ではなく引用にする。
-                w.prevent_default();
-                focus.focus(w);
-                press.update(cx, |s, cx| {
-                    s.press(fi, ri, e.modifiers.shift);
-                    cx.notify()
-                })
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, e: &MouseDownEvent, w, cx| {
+                    // 選択直後の Enter は送信ではなく引用にする。
+                    w.prevent_default();
+                    // 変換中は OS の候補を勝手に確定・破棄しない。確定後のクリックで選ぶ。
+                    if app.composing {
+                        app.notice = "変換を確定してから差分の行を選んでください。".into();
+                        cx.notify();
+                        return;
+                    }
+                    focus.focus(w);
+                    press.update(cx, |s, cx| {
+                        s.press(fi, ri, e.modifiers.shift);
+                        cx.notify()
+                    })
+                }),
+            )
             .on_mouse_move(move |e, _, cx| {
                 if e.pressed_button == Some(MouseButton::Left) {
                     drag.update(cx, |s, cx| {

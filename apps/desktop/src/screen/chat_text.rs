@@ -596,16 +596,8 @@ fn rich_line(
 pub(super) use super::syntax::{Lang, lang};
 use super::syntax::{Token, tokenize};
 fn token_mark(p: &Colors, token: Token) -> Mark {
-    let color = match token {
-        Token::Keyword => p.syn_kw,
-        Token::Text => p.syn_str,
-        Token::Number => p.syn_num,
-        Token::Comment => p.syn_com,
-        Token::Added => p.add_ink,
-        Token::Removed => p.del_ink,
-    };
     Mark {
-        color: Some(color),
+        color: Some(token.color(p)),
         italic: token == Token::Comment,
         ..Mark::default()
     }
@@ -1255,6 +1247,10 @@ mod tests {
                 ("12", Token::Number),
                 ("`複数\n行`", Token::Text)
             ]
+        );
+        assert_eq!(
+            tokenize("return'x'", Lang::Slash),
+            [(0..6, Token::Keyword), (6..9, Token::Text)]
         );
         let packed = "[\"x\",\"y\"],".repeat(6000);
         assert_eq!(tokenize(&packed, Lang::Slash).len(), 12000);

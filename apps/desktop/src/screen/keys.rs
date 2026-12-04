@@ -413,7 +413,7 @@ impl Desktop {
         self.confirm_action(
             "このターンを停止しますか？".into(),
             "進行中の処理を停止します。".into(),
-            ("停止する", true),
+            ("停止する", "stop"),
             w,
             cx,
             move |app, _, cx| {

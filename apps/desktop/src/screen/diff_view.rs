@@ -448,16 +448,8 @@ pub(super) fn line(p: &Colors, l: &Line, lang: Lang, m: &Metrics, selected: bool
                         if start < range.start {
                             runs.push(style.to_run(range.start - start));
                         }
-                        let color = match token {
-                            Syn::Keyword => p.syn_kw,
-                            Syn::Text => p.syn_str,
-                            Syn::Number => p.syn_num,
-                            Syn::Comment => p.syn_com,
-                            Syn::Added => p.add_ink,
-                            Syn::Removed => p.del_ink,
-                        };
                         runs.push(TextRun {
-                            color,
+                            color: token.color(&p),
                             ..style.to_run(range.len())
                         });
                         start = range.end;

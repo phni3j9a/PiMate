@@ -1755,6 +1755,7 @@ mod key_tests {
                     cx,
                 );
                 assert!(!d.state.attachments.busy());
+                assert_eq!(d.notice, "画像は 4 枚までです。");
             })
         });
         assert!(wire.try_recv().is_err());
@@ -2705,19 +2706,6 @@ mod key_tests {
                 .as_deref(),
             Some("new.rs")
         );
-        w.simulate_click(row, Default::default());
-        assert!(w.debug_bounds("review-key-hint").is_some());
-        press(w, "down enter");
-        assert!(app.read_with(w, |d, cx| {
-            d.input
-                .as_ref()
-                .unwrap()
-                .1
-                .read(cx)
-                .value()
-                .contains("next.rs:1\n> +next.rs")
-                && !d.sending
-        }));
         for _ in 0..60 {
             if w.debug_bounds("review-key-hint").is_some() {
                 break;
@@ -2745,6 +2733,27 @@ mod key_tests {
                 .value()
                 .contains("next.rs:1")
         }));
+        let input = app.read_with(w, |d, _| d.input.as_ref().unwrap().1.clone());
+        let before = input.read_with(w, |i, _| i.value().to_string());
+        w.simulate_click(row, Default::default());
+        assert!(w.update(|w, cx| !input.focus_handle(cx).is_focused(w)));
+        press(w, "down enter");
+        let input = app.read_with(w, |d, _| d.input.as_ref().unwrap().1.clone());
+        assert!(input.read_with(w, |i, _| {
+            i.value()
+                .strip_prefix(&before)
+                .is_some_and(|extra| extra.contains("next.rs:1\n> +next.rs"))
+        }));
+        assert!(app.read_with(w, |d, _| !d.sending));
+        w.update(|w, cx| {
+            input.update(cx, |i, cx| {
+                use gpui::EntityInputHandler;
+                i.replace_and_mark_text_in_range(None, "に", None, w, cx);
+            })
+        });
+        w.run_until_parked();
+        w.simulate_click(row, Default::default());
+        assert!(w.update(|w, cx| input.focus_handle(cx).is_focused(w)));
         ins.update(w, |s, cx| {
             s.load(page.clone(), None, true, cx);
             assert!(s.review.is_none(), "範囲切替直後の参照は使えない");
@@ -2758,6 +2767,12 @@ mod key_tests {
         let github = open_github_table_detail(&app, w);
         let (page, ins) = app.read_with(w, |d, _| d.chat_keys.as_ref().unwrap().clone());
         press(w, "secondary-n");
+        app.update(w, |d, cx| {
+            d.notice = "以前の会話の受付".into();
+            cx.notify();
+        });
+        w.run_until_parked();
+        assert!(w.debug_bounds("chat-notice").is_none());
         let modal = app.read_with(w, |d, cx| {
             d.navigation
                 .as_ref()

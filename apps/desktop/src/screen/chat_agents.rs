@@ -516,7 +516,7 @@ impl Desktop {
                     this.confirm_action(
                         format!("{label}しますか？"),
                         warning.clone(),
-                        (label, true),
+                        (label, "stop"),
                         w,
                         cx,
                         move |app, _, cx| {

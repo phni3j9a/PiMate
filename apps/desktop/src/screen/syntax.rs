@@ -26,6 +26,18 @@ pub(super) enum Token {
     Added,
     Removed,
 }
+impl Token {
+    pub(super) fn color(self, p: &super::Colors) -> gpui::Hsla {
+        match self {
+            Token::Keyword => p.syn_kw,
+            Token::Text => p.syn_str,
+            Token::Number => p.syn_num,
+            Token::Comment => p.syn_com,
+            Token::Added => p.add_ink,
+            Token::Removed => p.del_ink,
+        }
+    }
+}
 /// コードブロックの言語名、またはファイルの拡張子から。
 pub(super) fn lang(name: &str) -> Lang {
     let name = name.rsplit(['.', '/']).next().unwrap_or(name);
@@ -167,6 +179,7 @@ pub(super) fn tokenize(code: &str, lang: Lang) -> Vec<(Range<usize>, Token)> {
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
     let line_end = |from: usize| code[from..].find('\n').map_or(b.len(), |n| from + n);
     let mut i = 0;
+    let mut unmatched_single_end = 0;
     while i < b.len() {
         let c = b[i];
         let rest = &code[i..];
@@ -184,12 +197,7 @@ pub(super) fn tokenize(code: &str, lang: Lang) -> Vec<(Range<usize>, Token)> {
             i = end;
         } else if matches!(c, b'"' | b'\'' | b'`') {
             // 1 行の中で閉じる文字列だけ（バッククォートは複数行）。Rust のライフタイムは文字列にしない。
-            if c == b'\''
-                && lang == Lang::Slash
-                && i > 0
-                && word(b[i - 1])
-                && b.get(i + 1).is_some_and(|c| word(*c))
-            {
+            if c == b'\'' && i < unmatched_single_end {
                 i += 1;
                 continue;
             }
@@ -204,17 +212,24 @@ pub(super) fn tokenize(code: &str, lang: Lang) -> Vec<(Range<usize>, Token)> {
                 continue;
             }
             let start = i;
+            let mut closed = false;
             i += 1;
             while i < b.len() && (b[i] != b'\n' || c == b'`') {
                 let ch = b[i];
                 i += 1;
                 if ch == c {
+                    closed = true;
                     out.push((start..i, Token::Text));
                     break;
                 }
                 if ch == b'\\' && i < b.len() && (b[i] != b'\n' || c == b'`') {
                     i += 1;
                 }
+            }
+            // it's のような閉じない引用符の後も読む。同じ行末まで繰り返し探さない。
+            if !closed && c == b'\'' {
+                unmatched_single_end = i;
+                i = start + 1;
             }
         } else if c.is_ascii_digit() {
             let digit = if rest.starts_with("0x") || rest.starts_with("0X") {

@@ -387,7 +387,7 @@ impl Desktop {
             self.confirm_action(
                 "ログアウトしますか？".into(),
                 format!("{label} の {name} に保存された資格情報を削除します。"),
-                ("ログアウト", true),
+                ("ログアウト", "logout"),
                 w,
                 cx,
                 move |app, w, cx| {

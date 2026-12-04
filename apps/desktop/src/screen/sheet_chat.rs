@@ -159,7 +159,7 @@ impl Desktop {
         self.confirm_action(
             "この Pi を終了しますか？".into(),
             detail.into(),
-            ("終了する", true),
+            ("終了する", "power"),
             w,
             cx,
             move |app, _, cx| {
@@ -183,7 +183,7 @@ impl Desktop {
         &mut self,
         title: String,
         detail: String,
-        (label, destructive): (&'static str, bool),
+        (label, symbol): (&'static str, &'static str),
         w: &mut Window,
         cx: &mut Context<Self>,
         run: impl FnOnce(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
@@ -256,25 +256,9 @@ impl Desktop {
                                 .justify_center()
                                 .items_center()
                                 .border_1()
-                                .border_color(if destructive {
-                                    p.fail_line
-                                } else {
-                                    p.accent_line
-                                })
-                                .bg(if destructive {
-                                    p.fail_soft
-                                } else {
-                                    p.accent_soft
-                                })
-                                .child(icon(
-                                    if destructive { "power" } else { "refresh" },
-                                    18.,
-                                    if destructive {
-                                        p.fail_ink
-                                    } else {
-                                        p.accent_ink
-                                    },
-                                )),
+                                .border_color(p.fail_line)
+                                .bg(p.fail_soft)
+                                .child(icon(symbol, 18., p.fail_ink)),
                         )
                         .child(div().mt(px(14.)).f16().w6().child(title.clone()))
                         .child(
@@ -358,7 +342,7 @@ impl Desktop {
                                         .show_focus()
                                         .debug_selector(|| "confirm-destructive".into())
                                         .label(label)
-                                        .map(|b| if destructive { b.danger() } else { b.primary() })
+                                        .danger()
                                         .on_click(move |_, w, cx| {
                                             open.borrow_mut().take();
                                             w.close_dialog(cx);

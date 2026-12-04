@@ -74,7 +74,10 @@ impl Desktop {
             self.confirm_action(
                 format!("{} · {}", fixed.name, fixed.address),
                 warning,
-                ("確認して実行", destructive),
+                (
+                    "確認して実行",
+                    if destructive { "trash" } else { "refresh" },
+                ),
                 w,
                 cx,
                 move |app, w, cx| {
@@ -231,7 +234,7 @@ impl Desktop {
             row.child(button(
                 "更新…",
                 Some(Maintenance::UpdateLatest),
-                Some(format!("確認時の最新版は {latest} です。実行中の各 Pi は /reload または再起動まで旧版のままです。")),
+                Some(format!("確認時の最新版は {latest} です。更新後に Host が再起動し、接続が一時切断されます。実行中の各 Pi は /reload または再起動まで旧版のままです。")),
             ))
         });
         let maint = section("PC の PiMate", p).child(

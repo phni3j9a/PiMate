@@ -38,6 +38,19 @@ pub(super) enum State {
 // ── 印・メーター ────────────────────────────────────────
 #[allow(dead_code)] // メーター・スイッチなどは段階2以降の画面で使う（見本は --gallery）。
 impl Colors {
+    pub(super) fn model_button(
+        &self,
+        id: &'static str,
+        name: String,
+        thinking: Option<&str>,
+    ) -> Button {
+        Button::new(id)
+            .ghost()
+            .max_w_full()
+            .child(div().min_w_0().truncate().child(name))
+            .children(thinking.map(|s| div().f12().text_color(self.ink3).child(s.to_owned())))
+            .child(icon("chevDown", 12., self.ink3))
+    }
     pub(super) fn composer(&self, focused: bool) -> Div {
         div()
             .flex()

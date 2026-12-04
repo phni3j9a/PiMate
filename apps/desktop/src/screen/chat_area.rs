@@ -720,17 +720,8 @@ impl Desktop {
                                             }
                                         })
                                         .child(
-                                            Button::new("composer-model")
-                                                .ghost()
+                                            p.model_button("composer-model", model, thinking)
                                                 .max_w(px(180.))
-                                                .child(div().min_w_0().truncate().child(model))
-                                                .children(thinking.map(|t| {
-                                                    div()
-                                                        .f12()
-                                                        .text_color(p.ink3)
-                                                        .child(t.to_owned())
-                                                }))
-                                                .child(icon("chevDown", 12., p.ink3))
                                                 .on_click(cx.listener(
                                                     move |app, e: &ClickEvent, w, cx| {
                                                         if pg.visible(app)
