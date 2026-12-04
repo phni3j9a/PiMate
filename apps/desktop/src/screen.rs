@@ -2308,6 +2308,53 @@ mod key_tests {
         });
     }
     #[gpui::test]
+    fn diff_menu_quotes_the_rendered_model_and_scope_switch_disarms_old_review(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
+        let (page, ins) = app.read_with(w, |d, _| d.chat_keys.as_ref().unwrap().clone());
+        let show = |w: &mut gpui::VisualTestContext, path: &str| {
+            let mut review = page.review(None).unwrap();
+            review.files = vec![state::review::ChangedFile {
+                path: path.into(),
+                pieces: vec![state::review::Piece {
+                    call: "write".into(),
+                    created: true,
+                    patch: Some(format!("@@ -0,0 +1 @@\n+{path}")),
+                    content: None,
+                    omitted: None,
+                }],
+            }];
+            ins.update(w, |i, cx| {
+                i.tab = Some(super::Tab::Review);
+                i.review = Some(std::sync::Arc::new(review));
+                cx.notify()
+            });
+        };
+        show(w, "old.rs");
+        wait(w, "review-files");
+        let b = w.debug_bounds("review-files").unwrap();
+        let row = b.origin + gpui::point(gpui::px(120.), gpui::px(44.));
+        w.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+        assert!(app.read_with(w, |d, _| d.context_menu.is_some()));
+        show(w, "new.rs");
+        w.run_until_parked();
+        press(w, "down enter");
+        let draft = app.read_with(w, |d, cx| {
+            d.input.as_ref().unwrap().1.read(cx).value().to_string()
+        });
+        assert!(
+            draft.contains("old.rs:1\n> +old.rs") && !draft.contains("new.rs"),
+            "{draft}"
+        );
+        ins.update(w, |s, cx| {
+            s.load(page.clone(), None, true, cx);
+            assert!(s.review.is_none(), "範囲切替直後の参照は使えない");
+        });
+    }
+    #[gpui::test]
     fn new_pi_keeps_github_detail_and_review_target(cx: &mut gpui::TestAppContext) {
         let (app, w, _) = tests::open_chat(cx);
         w.update(|_, cx| keys::init(cx));

@@ -313,6 +313,8 @@ pub(super) enum Kind {
 }
 #[derive(PartialEq)]
 pub(super) struct Line {
+    /// この hunk（差分がない場合は書き込み）の先頭位置。別の変更の行番号はつなげない。
+    pub(super) section: usize,
     pub kind: Kind,
     pub old: Option<u64>,
     pub new: Option<u64>,
@@ -323,11 +325,12 @@ pub(super) struct Line {
     pub marks: Vec<Range<usize>>,
 }
 impl Line {
-    fn new(kind: Kind, old: Option<u64>, new: Option<u64>, raw: &str) -> Self {
+    fn new(section: usize, kind: Kind, old: Option<u64>, new: Option<u64>, raw: &str) -> Self {
         let text = shown(raw);
         // 表示のためにタブや長い行を縮めても、引用・コピーには元のコードを使う。
         let original = (text.as_ref() != raw).then(|| raw.to_owned().into());
         Self {
+            section,
             kind,
             old,
             new,
@@ -406,6 +409,7 @@ impl File {
                     f.note("差分は空です");
                 }
                 for hunk in &patch.hunks {
+                    let section = f.rows.len();
                     // 新しいファイルの `@@ -0,0 +1,n @@` は見出しを出さない（mock）。
                     if !(piece.created && hunk.header.starts_with("@@ -0,0 ")) {
                         f.hunks.push(f.rows.len());
@@ -416,6 +420,7 @@ impl File {
                         .iter()
                         .map(|l| {
                             Line::new(
+                                section,
                                 match (l.old, l.new) {
                                     (Some(_), None) => Kind::Del,
                                     (None, Some(_)) => Kind::Add,
@@ -447,9 +452,16 @@ impl File {
                     _ => "差分は提供されていません",
                 });
             }
+            let section = f.rows.len();
             for (i, text) in piece.content.iter().flat_map(|s| s.lines()).enumerate() {
                 // write 本文だけでは、どの行が増えたか分からない。
-                f.line(Line::new(Kind::Context, None, Some(i as u64 + 1), text));
+                f.line(Line::new(
+                    section,
+                    Kind::Context,
+                    None,
+                    Some(i as u64 + 1),
+                    text,
+                ));
             }
         }
         f

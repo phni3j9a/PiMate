@@ -96,7 +96,14 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) {
         self.error = None;
-        // 解析と表示用のデータ作りは背景で。読み終わるまで、前の内容を出したままにする。
+        // 同じ範囲の自動更新を除き、次の結果が届くまで前の差分に操作させない。
+        if !refresh {
+            self.review = None;
+            self.diff = None;
+            self.building = None;
+            self.selection = None;
+            self.dragging = false;
+        }
         self.read = Some(cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
@@ -206,13 +213,68 @@ impl Inspector {
             _ => false,
         }
     }
+    /// 畳んだファイル・hunk 見出し・注記を飛ばし、キーを押した方向の最初のコード行を選ぶ。
+    fn step(&mut self, model: &Model, forward: bool, extend: bool, m: &Metrics) {
+        let prev = self.selection;
+        let mut file = prev.map_or(
+            if forward {
+                0
+            } else {
+                model.files.len().saturating_sub(1)
+            },
+            |s| s.file,
+        );
+        while let Some(f) = model.files.get(file) {
+            if !self.collapsed.contains(&f.path) {
+                let from = prev.filter(|s| s.file == file).map(|s| s.head);
+                let selectable = |i: &usize| matches!(f.rows[*i], Row::Line(_));
+                let head = if forward {
+                    (from.map_or(0, |i| i + 1)..f.rows.len()).find(selectable)
+                } else {
+                    (0..from.unwrap_or(f.rows.len())).rev().find(selectable)
+                };
+                if let Some(head) = head {
+                    let anchor = prev
+                        .filter(|s| extend && s.file == file)
+                        .map_or(head, |s| s.anchor);
+                    self.selection = Some(Selection { file, anchor, head });
+                    let top = model.files[..file].iter().fold(FILE_HEAD, |y, f| {
+                        y + FILE_HEAD
+                            + if self.collapsed.contains(&f.path) {
+                                0.
+                            } else {
+                                f.height(m) + FILE_TAIL
+                            }
+                    }) + f.top(head, m);
+                    let height = f32::from(self.scroll.bounds().size.height);
+                    if height >= m.line {
+                        let offset = (-f32::from(self.scroll.offset().y))
+                            .clamp(top + m.line - height, top)
+                            .max(0.);
+                        self.scroll.set_offset(point(px(0.), px(-offset)));
+                    }
+                    return;
+                }
+            }
+            if extend && prev.is_some() {
+                break;
+            }
+            if forward {
+                file += 1;
+            } else if let Some(i) = file.checked_sub(1) {
+                file = i;
+            } else {
+                break;
+            }
+        }
+    }
     /// 引用・コピーの対象の行。`at` が選択の外なら、その 1 行だけ。
-    fn target<'a>(
-        &self,
-        model: &'a Model,
+    fn target(
+        selected: Option<Selection>,
+        model: &Model,
         at: Option<(usize, usize)>,
-    ) -> Option<(&'a diff_view::File, Vec<&'a diff_view::Line>)> {
-        let selection = match (self.selection, at) {
+    ) -> Option<(&diff_view::File, Vec<&diff_view::Line>)> {
+        let selection = match (selected, at) {
             (Some(s), Some((file, row))) if !s.contains(file, row) => Selection {
                 file,
                 anchor: row,
@@ -241,6 +303,13 @@ impl Inspector {
 }
 /// 下書きに入れる引用。1 行目は `パス:行番号`（mock の参照のチップと同じ書き方）、続けて行の中身。
 fn quote(file: &diff_view::File, lines: &[&diff_view::Line]) -> String {
+    lines
+        .chunk_by(|a, b| a.section == b.section)
+        .map(|group| quote_section(file, group))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+fn quote_section(file: &diff_view::File, lines: &[&diff_view::Line]) -> String {
     // 行番号は変更後を優先し、削除した行だけを選んだときは変更前の番号にする。
     let new: Vec<u64> = lines.iter().filter_map(|l| l.new).collect();
     let (numbers, side) = if new.is_empty() {
@@ -363,27 +432,36 @@ impl Desktop {
             });
         }
     }
-    /// 選んだ行（`at` が選択の外ならその 1 行）を下書きに引用する。自動では送信しない。
+    /// 選んだ行を下書きに引用する。自動では送信しない。
     fn quote_lines(
         &mut self,
         pg: &Page,
         ins: &Entity<Inspector>,
-        at: Option<(usize, usize)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = {
+            let s = ins.read(cx);
+            let Some((_, model)) = &s.diff else { return };
+            let Some((file, lines)) = Inspector::target(s.selection, model, None) else {
+                return;
+            };
+            quote(file, &lines)
+        };
+        self.append_quote(pg, ins, &text, w, cx)
+    }
+    fn append_quote(
+        &mut self,
+        pg: &Page,
+        ins: &Entity<Inspector>,
+        text: &str,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !pg.visible(self) {
             return;
         }
-        let text = {
-            let s = ins.read(cx);
-            let Some((_, model)) = &s.diff else { return };
-            let Some((file, lines)) = s.target(model, at) else {
-                return;
-            };
-            quote(file, &lines)
-        };
-        match pg.append_reference(self, &text, w, cx) {
+        match pg.append_reference(self, text, w, cx) {
             Ok(()) => {
                 let overlay = Layout::of(w.viewport_size().width) != Layout::Wide;
                 ins.update(cx, |s, cx| {
@@ -540,7 +618,11 @@ impl Desktop {
                             .truncate()
                             .f12()
                             .text_color(p.ink3)
-                            .child("行を選ぶと、その行を下書きに引用できます"),
+                            .child(if p.keyboard_focus {
+                                "↑↓ で移動 · Shift で範囲選択 · Enter で引用"
+                            } else {
+                                "行を選ぶと、その行を下書きに引用できます"
+                            }),
                     )
                     .child(
                         Button::new("ask-changes")
@@ -667,6 +749,7 @@ impl Desktop {
                             let selected = selection.is_some_and(|s| s.contains(fi, ri));
                             self.review_line(
                                 diff_view::line(p, l, f.lang, m, selected, pan),
+                                model,
                                 (fi, ri),
                                 (f.path.clone(), pan_max),
                                 pg,
@@ -733,12 +816,18 @@ impl Desktop {
                             .shadow(p.shadow_pop())
                             .child(icon("quote", 13., p.accent_ink))
                             .child("下書きに引用")
-                            .on_click(cx.listener(move |app, _, w, cx| {
-                                app.quote_lines(&pg, &ins, None, w, cx)
-                            })),
+                            .on_click(
+                                cx.listener(move |app, _, w, cx| app.quote_lines(&pg, &ins, w, cx)),
+                            ),
                     ),
             );
         }
+        let focus = w
+            .use_keyed_state("review-focus", cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
+        let focused = focus.is_focused(w);
+        let (pg, ins, model, m) = (pg.clone(), ins.clone(), model.clone(), *m);
         div()
             .relative()
             .flex_1()
@@ -746,12 +835,36 @@ impl Desktop {
             .child(
                 div()
                     .id("review-files")
+                    .track_focus(&focus)
+                    .debug_selector(|| "review-files".into())
+                    .on_key_down(cx.listener(move |app, e: &KeyDownEvent, w, cx| {
+                        let mods = e.keystroke.modifiers;
+                        if !focus.is_focused(w)
+                            || !pg.visible(app)
+                            || (mods != Modifiers::none() && mods != Modifiers::shift())
+                        {
+                            return;
+                        }
+                        match e.keystroke.key.as_str() {
+                            "up" | "down" => ins.update(cx, |s, cx| {
+                                s.step(&model, e.keystroke.key == "down", mods.shift, &m);
+                                cx.notify()
+                            }),
+                            "enter" if !mods.shift => app.quote_lines(&pg, &ins, w, cx),
+                            _ => return,
+                        }
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }))
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     .child(content),
             )
             .vertical_scrollbar(&scroll)
+            .when(focused && p.keyboard_focus, |d| {
+                d.child(div().absolute().inset_0().border_2().border_color(p.accent))
+            })
     }
     /// ファイルの見出し（開閉・状態の札・パス・`+n −m`）。右クリックでパスをコピー。
     fn file_head(
@@ -865,6 +978,7 @@ impl Desktop {
     fn review_line(
         &self,
         line: Div,
+        model: &Arc<Model>,
         (fi, ri): (usize, usize),
         (path, pan_max): (SharedString, f32),
         pg: &Page,
@@ -873,7 +987,12 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         let (press, drag, pan) = (ins.clone(), ins.clone(), ins.clone());
-        let (quote_page, quote_ins, copy_ins) = (pg.clone(), ins.clone(), ins.clone());
+        let (quote_page, quote_ins, model, selection) = (
+            pg.clone(),
+            ins.clone(),
+            model.clone(),
+            ins.read(cx).selection,
+        );
         let app = cx.weak_entity();
         let selected = ins.read(cx).selection.is_some_and(|s| s.contains(fi, ri));
         let line = line
@@ -921,31 +1040,26 @@ impl Desktop {
                 })
             });
         context::on_right_click(div().flex_none().child(line), move |menu| {
-            let (page, ins, copy) = (quote_page.clone(), quote_ins.clone(), copy_ins.clone());
-            let app = app.clone();
+            // メニューが開いた後にターンが進んでも、押した時点の行と選択を使う。
+            let Some((file, lines)) = Inspector::target(selection, &model, Some((fi, ri))) else {
+                return menu;
+            };
+            let text = quote(file, &lines);
+            let copy = lines
+                .iter()
+                .map(|l| l.source())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let (page, ins, app) = (quote_page.clone(), quote_ins.clone(), app.clone());
             menu.item(
                 gpui_component::menu::PopupMenuItem::new("下書きに引用").on_click(
                     move |_, w, cx| {
-                        let _ = app.update(cx, |app, cx| {
-                            app.quote_lines(&page, &ins, Some((fi, ri)), w, cx)
-                        });
+                        let _ =
+                            app.update(cx, |app, cx| app.append_quote(&page, &ins, &text, w, cx));
                     },
                 ),
             )
-            .item(
-                gpui_component::menu::PopupMenuItem::new("コピー").on_click(move |_, _, cx| {
-                    let s = copy.read(cx);
-                    let Some((_, model)) = &s.diff else { return };
-                    if let Some((_, lines)) = s.target(model, Some((fi, ri))) {
-                        let text = lines
-                            .iter()
-                            .map(|l| l.source())
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    }
-                }),
-            )
+            .item(context::copy("コピー", copy))
         })
     }
 }
@@ -953,6 +1067,49 @@ impl Desktop {
 mod tests {
     // `use super::*` は gpui の `test` マクロまで持ち込むので、使う名前だけを引く。
     use super::{Inspector, Model, diff_view, quote, state};
+    #[test]
+    fn keys_skip_headers_and_collapsed_files_and_quote_separate_changes_in_order() {
+        let file = |name: &str| {
+            diff_view::File::build(&state::review::ChangedFile {
+                path: name.into(),
+                pieces: [
+                    "@@ -100 +100 @@\n-X\n+A\n@@ -5 +5 @@\n-Y\n+B\n",
+                    "@@ -6 +6 @@\n-Z\n+C\n",
+                ]
+                .into_iter()
+                .map(|p| state::review::Piece {
+                    call: name.into(),
+                    created: false,
+                    patch: Some(p.into()),
+                    content: None,
+                    omitted: None,
+                })
+                .collect(),
+            })
+        };
+        let model = Model {
+            added: 9,
+            removed: 9,
+            files: vec![file("a"), file("b"), file("c")],
+        };
+        let mut s = Inspector::default();
+        s.collapsed.insert("b".into());
+        let m = diff_view::Metrics::new(1.);
+        s.step(&model, true, false, &m);
+        for _ in 0..6 {
+            s.step(&model, true, true, &m);
+        }
+        let (file, lines) = Inspector::target(s.selection, &model, None).unwrap();
+        assert_eq!(
+            quote(file, &lines),
+            "a:100\n> -X\n> +A\n\na:5\n> -Y\n> +B\n\na:6\n> -Z\n> +C"
+        );
+        s.step(&model, true, false, &m);
+        assert_eq!(s.selection.unwrap().file, 2);
+        s.step(&model, false, false, &m);
+        assert_eq!(s.selection.unwrap().file, 0);
+        assert_eq!(s.selection.unwrap().rows(), 8..=8);
+    }
     #[test]
     fn quotes_original_code_even_if_the_screen_shortens_it() {
         let raw = format!("\t{}", "あ".repeat(400));
@@ -993,21 +1150,31 @@ mod tests {
         // 行 2・3（追加の 2 行）をドラッグで選ぶ。
         s.press(0, 2, false);
         assert!(s.drag(0, 3) && !s.drag(0, 3) && !s.drag(1, 0));
-        let (file, lines) = s.target(&model, None).unwrap();
+        let (file, lines) = Inspector::target(s.selection, &model, None).unwrap();
         assert_eq!(quote(file, &lines), "src/greet.ts:1-2\n> +new\n> +more");
         // 選択の中を右クリックしたら選択の全部、外なら押した 1 行だけ。
-        assert_eq!(s.target(&model, Some((0, 2))).unwrap().1.len(), 2);
-        let (file, lines) = s.target(&model, Some((0, 1))).unwrap();
+        assert_eq!(
+            Inspector::target(s.selection, &model, Some((0, 2)))
+                .unwrap()
+                .1
+                .len(),
+            2
+        );
+        let (file, lines) = Inspector::target(s.selection, &model, Some((0, 1))).unwrap();
         assert_eq!(quote(file, &lines), "src/greet.ts:1（変更前）\n> -old");
         // Shift で広げる。見出しの行は数えない。
         s.press(0, 0, true);
         assert_eq!(s.selection.unwrap().rows(), 0..=2);
-        let (file, lines) = s.target(&model, None).unwrap();
+        let (file, lines) = Inspector::target(s.selection, &model, None).unwrap();
         assert_eq!(quote(file, &lines), "src/greet.ts:1\n> -old\n> +new");
         // 1 行だけの選択をもう一度押すと外れる。
         s.press(0, 4, false);
         assert_eq!(s.selection.unwrap().rows(), 4..=4);
         s.press(0, 4, false);
-        assert!(s.selection.is_none() && !s.dragging && s.target(&model, None).is_none());
+        assert!(
+            s.selection.is_none()
+                && !s.dragging
+                && Inspector::target(s.selection, &model, None).is_none()
+        );
     }
 }

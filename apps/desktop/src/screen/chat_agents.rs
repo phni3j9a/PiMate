@@ -429,6 +429,14 @@ impl RenderOnce for RunsSlip {
             })
     }
 }
+impl Inspector {
+    fn pick_child(&mut self, child: Child) {
+        if self.run.is_some() {
+            self.run = Some(child.run.clone());
+        }
+        self.child = Some(child);
+    }
+}
 impl Desktop {
     /// 入力欄の上に出す、サブエージェントの 1 行。押すと右ペインに開く。
     pub(super) fn agent_summary(&self, rows: &Rows, ins: &Entity<Inspector>) -> Option<Div> {
@@ -574,11 +582,14 @@ impl Desktop {
         let show_past = older || current.is_empty();
         // 選んだ子。なければ、いちばん上の実行の最初の子を出す。
         let unit = selected.or_else(|| {
-            let (id, r) = current.first().or(past.first())?;
-            Some(Child {
-                run: id.clone(),
-                child: r["children"][0]["id"].as_str()?.to_owned(),
-            })
+            let child = current.iter().chain(&past).find_map(|(id, r)| {
+                Some(Child {
+                    run: id.clone(),
+                    child: r["children"][0]["id"].as_str()?.to_owned(),
+                })
+            })?;
+            ins.update(cx, |s, _| s.pick_child(child.clone()));
+            Some(child)
         });
         let mut list = div().flex().flex_col().pt(px(6.)).px(px(6.)).pb(px(8.));
         let groups = current
@@ -732,7 +743,7 @@ impl Desktop {
                         )
                         .on_click(move |_, _, cx| {
                             pick.update(cx, |s, cx| {
-                                s.child = Some(target.clone());
+                                s.pick_child(target.clone());
                                 cx.notify()
                             })
                         }),
@@ -868,8 +879,9 @@ impl Desktop {
         if let Some(next) = &resuming
             && let Some(dest) = self.state.instructions.resumed(page, unit, next).cloned()
         {
+            rec.update(cx, |r, _| r.next_run = None);
             ins.update(cx, |s, cx| {
-                s.child = Some(dest);
+                s.pick_child(dest);
                 cx.notify()
             });
         }
@@ -1106,9 +1118,9 @@ impl Desktop {
             if resuming.is_some() {
                 col = col.child(note("再開先の作業記録を待っています…".into()));
             }
-            // 記録は子の状態が変わるたびに読み直す。続きがあるとき・読めなかったときだけ、手で読む入口を出す。
+            // 状態が動かなくても、PC で後から追記された末尾を同じ cursor から読み直せる。
             let more = shown.as_ref().is_some_and(|r| r.more);
-            if has_record && (more || error.is_some()) {
+            if has_record {
                 let (reload, pg, unit) = (cx.entity(), page.clone(), unit.clone());
                 col = col.child(
                     div().mt(px(8.)).flex().child(
@@ -1118,8 +1130,10 @@ impl Desktop {
                             .lead("refresh")
                             .label(if more {
                                 "続きの記録を読む"
-                            } else {
+                            } else if error.is_some() {
                                 "もう一度読む"
+                            } else {
+                                "記録を更新"
                             })
                             .disabled(loading.is_some())
                             .on_click(move |_, _, cx| {
@@ -1231,13 +1245,13 @@ impl Desktop {
                     .child(div().flex_1().min_w_0().child(format!("失敗 · {error}"))),
             );
         }
+        let input = w.use_keyed_state(
+            SharedString::from(format!("agent-input:{}:{}", unit.run, unit.child)),
+            cx,
+            |w, cx| InputState::new(w, cx).placeholder("このサブエージェントに指示…"),
+        );
         if let Some((label, steer)) = instruction(c) {
             let disable = rec.read(cx).busy || resuming.is_some();
-            let input = w.use_keyed_state(
-                SharedString::from(format!("agent-input:{}:{}", unit.run, unit.child)),
-                cx,
-                |w, cx| InputState::new(w, cx).placeholder("このサブエージェントに指示…"),
-            );
             let empty = input.read(cx).value().trim().is_empty();
             let focused = input.focus_handle(cx).is_focused(w);
             let send = {
@@ -1309,10 +1323,25 @@ impl Desktop {
         } else {
             foot = foot.child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
                     .px(px(4.))
                     .f12()
                     .text_color(p.ink3)
-                    .child("この子の作業記録は閲覧のみです"),
+                    .child("この子の作業記録は閲覧のみです")
+                    .when(!input.read(cx).value().is_empty(), |d| {
+                        d.child(
+                            Button::new("copy-child-draft")
+                                .link()
+                                .label("未送信の指示をコピー")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        input.read(cx).value().to_string(),
+                                    ));
+                                }),
+                        )
+                    }),
             );
         }
         root.child(head).child(body).child(foot)
@@ -1605,6 +1634,20 @@ fn bubble(p: &Colors, text: &SharedString, by: &'static str) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{instruction, matches_scope, stop_key};
+    #[test]
+    fn picking_the_resumed_child_moves_only_an_existing_run_filter() {
+        use super::{Child, Inspector};
+        for filtered in [false, true] {
+            let mut s = Inspector::default();
+            s.run = filtered.then(|| "old".into());
+            s.pick_child(Child {
+                run: "next".into(),
+                child: "unit".into(),
+            });
+            assert_eq!(s.run.as_deref(), filtered.then_some("next"));
+            assert_eq!(s.child.unwrap().run, "next");
+        }
+    }
     #[test]
     fn child_stop_never_opens_or_keeps_a_parent_confirmation() {
         let shown = ("run", Some("child"), "stop_child");
