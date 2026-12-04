@@ -71,6 +71,12 @@ impl Receipts {
             p.value = v.clone();
             return;
         }
+        if let Some(r) = &mut self.latest
+            && r.value["id"] != v["id"]
+            && instance.is_none_or(|pi| pi == r.instance)
+        {
+            r.dismissed = true;
+        }
         self.pending = instance.map(|pi| Pending {
             instance: pi.into(),
             start: v["startedAt"].as_u64(),

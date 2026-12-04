@@ -24,7 +24,7 @@ pub(crate) struct DesktopState {
     pub sheet: Option<Sheet>,
     pub attachments: Attachments,
     pub settings: Settings,
-    submission_notices: std::collections::HashMap<EditorKey, (Value, &'static str)>,
+    submission_notices: std::collections::HashMap<EditorKey, (Value, Option<&'static str>)>,
     pub instructions: Instructions,
 }
 #[derive(Clone)]
@@ -40,9 +40,24 @@ pub(crate) struct Page {
 impl Desktop {
     pub(crate) fn start_send_notice(&mut self, page: &Page) {
         if let Ok(key) = page.editor() {
-            self.state.submission_notices.remove(key);
+            // Register before dispatch: once a newer Pi start invalidates this slot,
+            // a delayed reply cannot recreate it (even after discovery goes offline).
+            self.state
+                .submission_notices
+                .insert(key.clone(), (page.start.clone(), None));
         }
         self.notice.clear();
+    }
+    pub(crate) fn finish_submission_slot(&mut self, page: &Page) {
+        if let Ok(key) = page.editor()
+            && self
+                .state
+                .submission_notices
+                .get(key)
+                .is_some_and(|(_, note)| note.is_none())
+        {
+            self.state.submission_notices.remove(key);
+        }
     }
     pub(crate) fn submission_failed(&mut self, page: &Page, error: Error, uses_draft: bool) {
         let notice = match error {
@@ -66,10 +81,10 @@ impl Desktop {
                 page.conn.ptr_eq(&Arc::downgrade(&m.conn))
                     && m.rows.matches_start(&key.instance, &page.start)
             })
+            && let Some((start, slot)) = self.state.submission_notices.get_mut(key)
+            && *start == page.start
         {
-            self.state
-                .submission_notices
-                .insert(key.clone(), (page.start.clone(), notice));
+            *slot = Some(notice);
         }
     }
     pub(crate) fn send_notices(&self) -> Vec<&'static str> {
@@ -77,7 +92,7 @@ impl Desktop {
         if let Some(key) = self.editor() {
             let rows = &self.machines[&key.host].rows;
             let start = rows.get("view", "startedAt");
-            if let Some((sent_at, note)) = self.state.submission_notices.get(&key)
+            if let Some((sent_at, Some(note))) = self.state.submission_notices.get(&key)
                 && sent_at == start
             {
                 notices.push(*note);
@@ -131,7 +146,7 @@ impl DesktopState {
         self.submission_notices
             .iter()
             .filter(move |(key, (_, note))| {
-                key.host == host && key.instance == pi && *note == crate::NOT_SENT
+                key.host == host && key.instance == pi && *note == Some(crate::NOT_SENT)
             })
             .map(|(key, _)| key.session.as_deref().unwrap_or("新規セッション"))
     }

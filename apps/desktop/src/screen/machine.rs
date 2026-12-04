@@ -19,7 +19,10 @@ const LOCAL_WARNING: &str = "この端末からだけ接続情報と下書きを
 fn stale_machine_note(needs_pairing: bool, status: Option<&str>) -> &'static str {
     match status {
         Some("revoked") => "この端末の登録が取り消されました。登録し直してください。",
-        Some("invalid_token" | "auth_failed") => "この端末の認証が無効です。登録し直してください。",
+        Some("auth_failed") => {
+            "登録した Host と接続先が一致しているか確認してください。認証できませんでした。"
+        }
+        Some("invalid_token") => "この端末の認証が無効です。登録し直してください。",
         _ if needs_pairing => "この端末の登録は無効です。登録し直してください。",
         _ => "接続先が変わりました。実行済みの操作は自動再送しません。",
     }
@@ -554,6 +557,8 @@ mod tests {
             stale_machine_note(false, Some("revoked")),
             "この端末の登録が取り消されました。登録し直してください。"
         );
+        assert!(stale_machine_note(false, Some("auth_failed")).contains("接続先"));
+        assert!(stale_machine_note(false, Some("invalid_token")).contains("登録し直し"));
         assert!(stale_machine_note(true, None).contains("登録し直し"));
     }
 

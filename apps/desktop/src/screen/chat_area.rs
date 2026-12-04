@@ -1,13 +1,19 @@
 use super::sheet_chat::copy_attach;
 use super::*;
-fn running_children(rows: &Rows, info: &Value) -> usize {
+fn child_activity(rows: &Rows, info: &Value) -> (usize, &'static str) {
     if rows.group("runWatch").is_empty() {
-        info["subagents"]["active"]
+        let counts = &info["subagents"];
+        let active = counts["active"]
             .as_u64()
             .unwrap_or(0)
-            .saturating_sub(info["subagents"]["waiting"].as_u64().unwrap_or(0)) as usize
+            .saturating_sub(counts["waiting"].as_u64().unwrap_or(0));
+        (active as usize, "実行・開始待ち")
     } else {
-        rows.subagent_counts().get("running").copied().unwrap_or(0)
+        let counts = rows.subagent_counts();
+        match counts.get("running") {
+            Some(&n) => (n, "実行中"),
+            None => (counts.get("queued").copied().unwrap_or(0), "開始待ち"),
+        }
     }
 }
 impl Desktop {
@@ -265,7 +271,7 @@ impl Desktop {
         let narrow = layout == Layout::Narrow;
         let shown = inspector.read(cx).tab;
         let stats = super::chat_review::change_stats(rows, w, cx);
-        let running_agents = running_children(rows, info);
+        let (active_agents, activity) = child_activity(rows, info);
         let github = github_available(rows, &key.host, &key.instance).then(|| {
             Button::icon("pr", "pr")
                 .accent()
@@ -284,8 +290,8 @@ impl Desktop {
                 .selected(shown == Some(Tab::Agents))
                 .lead("agents")
                 .tooltip("サブエージェント")
-                .when(running_agents > 0 && !narrow, |b| {
-                    b.child(running_agents.to_string())
+                .when(active_agents > 0 && !narrow, |b| {
+                    b.child(active_agents.to_string())
                 })
                 .on_click(cx.listener(move |app, _, w, cx| {
                     ins.update(cx, |s, cx| {
@@ -350,8 +356,8 @@ impl Desktop {
                     // 狭いときも文字つきのチップを出すが、切れたときのためにツールチップにも状態名を出す。
                     p.chip(
                         state,
-                        if running_agents > 0 {
-                            format!("{status} · 子 {running_agents} 実行中")
+                        if active_agents > 0 {
+                            format!("{status} · 子 {active_agents} {activity}")
                         } else {
                             status.to_owned()
                         },
@@ -970,6 +976,9 @@ impl Desktop {
                     Err(e) if local => this.finish_send_notice(Err(e)),
                     Err(e) => this.submission_failed(&page, e, uses_draft),
                 };
+                if !local {
+                    this.finish_submission_slot(&page);
+                }
                 cx.notify();
             });
         })
@@ -980,15 +989,41 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rows, running_children};
+    use super::{Rows, child_activity};
+    use serde_json::json;
     #[test]
-    fn child_only_work_is_counted_before_the_watch_arrives() {
-        assert_eq!(
-            running_children(
-                &Rows::default(),
-                &serde_json::json!({"status":"idle", "subagents":{"active":4,"waiting":1}})
-            ),
-            3
-        );
+    fn only_detailed_counts_identify_running_children() {
+        let mut rows = Rows::default();
+        let info = json!({"status":"idle", "subagents":{"active":3,"waiting":0}});
+        assert_eq!(child_activity(&rows, &info), (3, "実行・開始待ち"));
+        for (rev, first, expected) in [
+            (1, "running", (1, "実行中")),
+            (2, "queued", (3, "開始待ち")),
+        ] {
+            let items = [
+                ("runWatch", json!(true)),
+                (
+                    "run",
+                    json!({"children":[{"state":first},{"state":"queued"},{"state":"queued"}]}),
+                ),
+            ];
+            rows.apply(
+                (
+                    rev,
+                    items
+                        .map(|(c, v)| {
+                            pimate_core::Change::Upsert(pimate_core::Item {
+                                collection: c.into(),
+                                id: "r".into(),
+                                position: 0,
+                                json: v.to_string(),
+                            })
+                        })
+                        .into(),
+                ),
+                || panic!(),
+            );
+            assert_eq!(child_activity(&rows, &info), expected);
+        }
     }
 }

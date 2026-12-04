@@ -156,6 +156,25 @@ fn correlated_completion_and_snapshot_do_not_transfer_fork_text() {
     assert_eq!(a.receipts.take_text("pi", Some(8), "new"), None);
 }
 #[test]
+fn repeated_tree_move_does_not_show_the_previous_completion() {
+    let mut receipts = receipts::Receipts::default();
+    let busy = |id| json!({"method":"session_op", "op":"tree", "id":id, "startedAt":8});
+    receipts.busy(&busy("first"), Some("pi"));
+    receipts.result(&json!({"id":"first", "outcome":"done"}));
+    assert_eq!(
+        receipts.shown("pi", Some(8)).unwrap().description(),
+        "ツリー内の移動: 完了"
+    );
+    receipts.busy(&busy("second"), Some("pi"));
+    receipts.result(&json!({"id":"first", "outcome":"done"}));
+    assert!(receipts.shown("pi", Some(8)).is_none());
+    receipts.result(&json!({"id":"second", "outcome":"unknown"}));
+    assert_eq!(
+        receipts.shown("pi", Some(8)).unwrap().description(),
+        "ツリー内の移動: 結果不明"
+    );
+}
+#[test]
 fn same_batch_target_roundtrip_invalidates_but_catalog_does_not() {
     let mut r = Rows::default();
     let old = Arc::downgrade(&r.view_life);

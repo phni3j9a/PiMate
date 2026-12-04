@@ -26,11 +26,10 @@ impl Rows {
                 .filter(|a| !a.is_empty())
                 .map(Vec::as_slice)
                 .unwrap_or(std::slice::from_ref(r));
-            let started = units.iter().any(|v| v["state"] != "queued");
             for u in units {
                 let state = match u["state"].as_str() {
-                    Some("queued") if started => continue,
-                    Some("queued" | "running" | "stopping") => "running",
+                    Some("queued") => "queued",
+                    Some("running" | "stopping") => "running",
                     Some(s @ ("complete" | "waiting" | "paused" | "failed" | "stopped")) => s,
                     _ => continue,
                 };

@@ -58,7 +58,8 @@ fn connection(h: &Host, rows: Option<&Rows>) -> &'static str {
     match rows.and_then(|r| r.get("host", "connection").as_str()) {
         Some("connected") => "接続中",
         Some("offline") => "オフライン",
-        Some("revoked" | "invalid_token" | "auth_failed") => "再登録が必要",
+        Some("auth_failed") => "接続先・認証を確認",
+        Some("revoked" | "invalid_token") => "再登録が必要",
         Some("protocol_mismatch") => "バージョン不一致",
         _ => "接続しています…",
     }
@@ -224,7 +225,7 @@ impl Desktop {
                 _ => None,
             })
             .when(running > 0, |d| {
-                d.child(note(format!("子 {running} 実行中"), p.ink3))
+                d.child(note(format!("子 {running} 実行・開始待ち"), p.ink3))
             })
             .when(pending > 0, |d| {
                 d.child(note(format!("子 {pending} 入力待ち"), p.wait_ink))
@@ -1984,6 +1985,27 @@ mod key_tests {
             );
             cx.notify();
         });
+        app.update(w, |d, _| {
+            d.state.registration.read_ok();
+            assert!(d.empty_attention_label().contains("未確認"));
+            let rows = &mut d.machines.get_mut("fixture").unwrap().rows;
+            rows.apply(
+                (
+                    101,
+                    vec![row_item("host", "listKnown", serde_json::json!(true))],
+                ),
+                || panic!(),
+            );
+            assert_eq!(d.empty_attention_label(), "要対応はありません");
+            d.machines.get_mut("fixture").unwrap().rows.apply(
+                (
+                    102,
+                    vec![row_item("host", "connection", serde_json::json!("offline"))],
+                ),
+                || panic!(),
+            );
+            assert!(d.empty_attention_label().contains("未確認"));
+        });
         press(w, "secondary-shift-a");
         assert_eq!(w.update(|w, cx| w.notifications(cx).len()), 1);
     }
@@ -2728,6 +2750,7 @@ mod key_tests {
                 ),
                 || panic!(),
             );
+            d.start_send_notice(&page);
             d.submission_failed(&page, crate::Error::OutcomeUnknown, true);
             cx.notify();
         });
@@ -2771,6 +2794,7 @@ mod key_tests {
         w.simulate_input("keep this text");
         app.update(w, |d, cx| {
             d.select("key-menu".into(), "other".into(), cx);
+            d.start_send_notice(&page);
             d.submission_failed(&page, crate::Error::Offline, true);
         });
         assert!(app.read_with(w, |d, _| d.send_notices().is_empty()));
@@ -2797,8 +2821,11 @@ mod key_tests {
         app.update(w, |d, cx| {
             let page = d.background_chat().unwrap();
             d.select("key-menu".into(), "other".into(), cx);
+            d.start_send_notice(&page);
             d.submission_failed(&page, crate::Error::Offline, false);
             assert_eq!(d.state.unsent_sessions("key-menu", "pi").count(), 1);
+            // A second ticket is still pending when the same Pi restarts, then disconnects.
+            d.start_send_notice(&page);
             let m = d.machines.get_mut("key-menu").unwrap();
             m.rows.apply(
                 (
@@ -2809,6 +2836,17 @@ mod key_tests {
                     ],
                 ),
                 || panic!(),
+            );
+            d.state.reconcile_notices("key-menu", &m.rows);
+            m.rows.apply(
+                (
+                    m.conn.snapshot().revision + 2,
+                    vec![pimate_core::Change::ResyncRequired],
+                ),
+                || pimate_core::Snapshot {
+                    revision: m.conn.snapshot().revision + 2,
+                    items: vec![],
+                },
             );
             d.state.reconcile_notices("key-menu", &m.rows);
             assert_eq!(d.state.unsent_sessions("key-menu", "pi").count(), 0);
@@ -2823,6 +2861,7 @@ mod key_tests {
         let (_rt, _wire, _server) = attach_active(&app, w, "key-menu");
         app.update(w, |d, cx| {
             let page = d.background_chat().unwrap();
+            d.start_send_notice(&page);
             d.submission_failed(&page, crate::Error::OutcomeUnknown, false);
             cx.notify()
         });
@@ -3000,6 +3039,7 @@ mod key_tests {
         });
         let question = serde_json::json!({"kind":"questionnaire","title":"Q","questions":[{"question":"Q","options":[{"label":"A"}]}]});
         app.update(w, |d, cx| {
+            d.start_send_notice(&page);
             d.submission_failed(&page, crate::Error::OutcomeUnknown, false);
             let m = d.machines.get_mut("key-menu").unwrap();
             m.rows.apply(
