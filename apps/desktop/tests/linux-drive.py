@@ -318,6 +318,14 @@ assert prompts() == external + [['demo', 'ニホンゴ']], 'Enter did not send t
 snap('sent')
 print(f'{mode}: conversion Enter: 0 prompts; committed Enter: 1 prompt = ニホンゴ')
 if mode == 'check':
+    # The prompt just sent eventually opens a question and locks that composer. Exercise
+    # attachments in a quiet session rather than race the next ui_request.
+    sidebar = Image.open('sent.png').crop((x, y+110, x+270, y+735))
+    sidebar.resize((sidebar.width*2, sidebar.height*2)).save('idle-row.png')
+    words = csv.DictReader(io.StringIO(subprocess.check_output(['tesseract','idle-row.png','stdout','--psm','11','tsv'], text=True)), delimiter='\t')
+    idle = next(word for word in words if 'readme' in word['text'].lower())
+    click(x+int(idle['left'])//2+4, y+110+int(idle['top'])//2+3)
+    time.sleep(.6)
     source = subprocess.Popen([sys.executable, __file__, 'drag-source'])
     try:
         deadline = time.monotonic() + 5

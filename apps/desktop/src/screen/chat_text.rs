@@ -534,7 +534,18 @@ fn rich_line(
             col = col.child(line(&format!("{id}:{start}"), &spans[start..i], w, cx));
             continue;
         }
-        let mut tiles = div().flex().flex_wrap().items_end().gap(px(6.));
+        let width = w.use_keyed_state(
+            SharedString::from(format!("tiles-width:{id}:{start}")),
+            cx,
+            |_, _| px(0.),
+        );
+        let available = *width.read(cx);
+        let mut tiles = div()
+            .when(available > px(0.), |d| d.w(available).max_w_full())
+            .flex()
+            .flex_wrap()
+            .items_end()
+            .gap(px(6.));
         while let Some(Inline::Image(image)) = spans.get(i) {
             tiles = tiles.child(
                 if let Some(link) = g.http_link(image.index, format!("link:{id}:{i}")) {
@@ -557,7 +568,23 @@ fn rich_line(
                 i += 1;
             }
         }
-        col = col.child(tiles);
+        // A virtual row is first measured without a definite flex width. Wrap at the painted
+        // column width, not the min-content width of a single image.
+        col = col.child(
+            div()
+                .w_full()
+                .child(div().w_full().child(tiles))
+                .on_children_prepainted(move |bounds, _, cx| {
+                    if let [b] = bounds.as_slice()
+                        && *width.read(cx) != b.size.width
+                    {
+                        width.update(cx, |v, cx| {
+                            *v = b.size.width;
+                            cx.notify()
+                        })
+                    }
+                }),
+        );
     }
     col.into_any_element()
 }
@@ -1507,6 +1534,49 @@ mod tests {
             sel.reconcile(&plain("[doc](https://old.example) [old](https://new.example)").into());
             assert!(sel.range(&sel.displayed).is_empty());
         });
+    }
+    #[gpui::test]
+    fn adjacent_images_share_a_row_until_the_column_is_too_narrow(cx: &mut gpui::TestAppContext) {
+        struct Tiles(pimate_markdown::Document, f32);
+        impl Render for Tiles {
+            fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let doc = &self.0;
+                let Content::Paragraph(spans) = &doc.blocks[0].content else {
+                    panic!()
+                };
+                let m = Media {
+                    page: crate::state::dummy_page(),
+                    files: true,
+                    viewer: w.use_state(cx, |_, _| Default::default()),
+                };
+                let g = Gallery::markdown(&m.page, "a", doc.images.clone().into());
+                div().size_full().child(
+                    div()
+                        .w(px(self.1))
+                        .min_w_0()
+                        .debug_selector(|| "tile-parent".into())
+                        .child(rich_line("tiles", spans, Some((&m, &g)), w, cx)),
+                )
+            }
+        }
+        cx.update(gpui_component::init);
+        let (view, w) = cx.add_window_view(|_, _| {
+            Tiles(
+                pimate_markdown::parse("![a](a.png) ![b](b.png)", true),
+                760.,
+            )
+        });
+        for (width, same_row) in [(760., true), (240., false)] {
+            view.update(w, |v, cx| {
+                v.1 = width;
+                cx.notify();
+            });
+            w.run_until_parked();
+            assert_eq!(w.debug_bounds("tile-parent").unwrap().size.width, px(width));
+            let a = w.debug_bounds("gallery-tile-0").unwrap();
+            let b = w.debug_bounds("gallery-tile-1").unwrap();
+            assert_eq!(a.top() == b.top(), same_row, "{a:?}, {b:?}");
+        }
     }
     #[gpui::test]
     fn selected_prefix_copies_after_image_appends(cx: &mut gpui::TestAppContext) {

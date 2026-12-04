@@ -416,26 +416,29 @@ impl Media {
         };
         let menu = open.clone();
         context::on_right_click(
-            div().flex_none().child(
-                Button::new(SharedString::from(format!("open:{id}")))
-                    .bare()
-                    .rounded(px(theme::R_ROW))
-                    .tooltip(gallery.label(i))
-                    .child(photo(
-                        id.to_owned().into(),
-                        gallery,
-                        i,
-                        Some(height),
-                        None,
-                        w,
-                        cx,
-                    ))
-                    .on_click(move |_, _, cx| {
-                        // 発言の札やツールの行には伝えない。
-                        cx.stop_propagation();
-                        open(cx)
-                    }),
-            ),
+            div()
+                .flex_none()
+                .debug_selector(|| format!("gallery-tile-{i}"))
+                .child(
+                    Button::new(SharedString::from(format!("open:{id}")))
+                        .bare()
+                        .rounded(px(theme::R_ROW))
+                        .tooltip(gallery.label(i))
+                        .child(photo(
+                            id.to_owned().into(),
+                            gallery,
+                            i,
+                            Some(height),
+                            None,
+                            w,
+                            cx,
+                        ))
+                        .on_click(move |_, _, cx| {
+                            // 発言の札やツールの行には伝えない。
+                            cx.stop_propagation();
+                            open(cx)
+                        }),
+                ),
             move |m| {
                 let open = menu.clone();
                 m.item(
