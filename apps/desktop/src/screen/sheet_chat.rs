@@ -90,6 +90,12 @@ pub(super) fn clock(ms: i64) -> String {
 fn percent(pct: Option<f64>) -> String {
     pct.map_or_else(|| "不明".into(), |v| format!("{v:.0}%"))
 }
+fn usage_meter(p: &Colors, pct: Option<f64>, cells: usize, height: f32) -> Option<Div> {
+    pct.map(|v| p.meter_with(v as f32, cells, 6., height))
+}
+fn recorded_cost(cost: f64) -> Option<String> {
+    (cost > 0.).then(|| format!("記録済み ${cost:.2}"))
+}
 fn remaining(ms: u64) -> String {
     let m = ms.div_ceil(60000);
     match m {
@@ -496,9 +502,14 @@ impl Desktop {
                                 .max_w(px(296.))
                                 .max_h(w_height)
                                 .scrollable(true)
-                                .label("セッション")
-                                .item(new)
-                                .item(resume)
+                                // PopupMenu selects index 0 on the first ↓ and on wrap, even if disabled.
+                                .map(|m| {
+                                    if idle && !busy {
+                                        m.item(new).item(resume)
+                                    } else {
+                                        m.item(resume).item(new)
+                                    }
+                                })
                                 .when_some(tree, |m, t| m.item(t))
                                 .item(fork)
                                 .item(compact)
@@ -971,7 +982,7 @@ impl Desktop {
                             )))
                             .child(div().mono().f12().child(percent(pct))),
                     )
-                    .child(p.meter_with(pct.unwrap_or(0.) as f32, 43, 6., 10.));
+                    .children(usage_meter(p, pct, 43, 10.));
                 let now = chrono::Utc::now().timestamp_millis() as u64;
                 match pg.usage(now) {
                     Ok((stats, limits)) => {
@@ -980,10 +991,21 @@ impl Desktop {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(div().flex_1().f12().text_color(p.ink3).child(format!(
-                                    "このセッション · {} メッセージ",
-                                    stats.messages
-                                )))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .f12()
+                                        .text_color(p.ink3)
+                                        .min_w_0()
+                                        .child(format!(
+                                            "このセッション · {} メッセージ",
+                                            stats.messages
+                                        ))
+                                        .children(
+                                            recorded_cost(stats.cost)
+                                                .map(|cost| div().f11().child(cost)),
+                                        ),
+                                )
                                 .child(
                                     action("compact", "圧縮する", busy, pg, || A::Compact, cx)
                                         .ghost()
@@ -1050,12 +1072,7 @@ impl Desktop {
                                                             )
                                                         }),
                                                 )
-                                                .child(p.meter_with(
-                                                    pct.unwrap_or(0.) as f32,
-                                                    24,
-                                                    6.,
-                                                    8.,
-                                                ))
+                                                .children(usage_meter(p, pct, 24, 8.))
                                                 .child(div().flex_1())
                                                 .child(
                                                     div()
@@ -1153,6 +1170,17 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{A, ModelRef, toggle_favorite};
+    #[test]
+    fn usage_distinguishes_missing_from_zero_and_shows_recorded_cost() {
+        let p = super::Colors::new(false);
+        assert!(super::usage_meter(&p, None, 24, 8.).is_none());
+        assert!(super::usage_meter(&p, Some(0.), 24, 8.).is_some());
+        assert_eq!(super::recorded_cost(0.), None);
+        assert_eq!(
+            super::recorded_cost(0.15).as_deref(),
+            Some("記録済み $0.15")
+        );
+    }
     #[test]
     fn model_label_and_reset_use_host_values() {
         use pimate_core::{Item, Snapshot};

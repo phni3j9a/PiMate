@@ -78,10 +78,12 @@ impl Desktop {
         }
     }
     fn choose(&mut self, choice: &Choice, pane: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.front(w, cx) != Some(keys::Overlay::Palette)
-            || (pane && !choice.opens_pane(self, cx))
-        {
+        let opens_pane = choice.opens_pane(self, cx);
+        if self.front(w, cx) != Some(keys::Overlay::Palette) || (pane && !opens_pane) {
             return;
+        }
+        if opens_pane && matches!(choice, Choice::App(_)) {
+            self.state.sheet = None;
         }
         self.close_palette(w, cx);
         match choice {
@@ -227,7 +229,9 @@ impl Desktop {
         for &(c, key, label) in SHORTCUTS {
             if c != Command::EscapeTop
                 && c != Command::Search
-                && format!("{label} {key}").to_lowercase().contains(query)
+                && format!("{label} {key} {}", key_label(key))
+                    .to_lowercase()
+                    .contains(query)
             {
                 let row = cmd_row(
                     match c {
@@ -505,6 +509,9 @@ fn input_marked(app: &Desktop, w: &mut Window, cx: &mut Context<Desktop>) -> boo
 }
 
 fn key_caps(p: &Colors, key: &str) -> Div {
+    p.kbd(key_label(key).split_whitespace())
+}
+fn key_label(key: &str) -> String {
     let mut keys = Vec::new();
     let mut tail = key;
     if let Some(k) = tail.strip_prefix("secondary-") {
@@ -527,5 +534,5 @@ fn key_caps(p: &Colors, key: &str) -> Div {
         k => k.to_uppercase(),
     };
     keys.push(&last);
-    p.kbd(keys)
+    keys.join(" ")
 }

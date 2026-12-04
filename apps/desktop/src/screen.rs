@@ -1779,6 +1779,34 @@ mod key_tests {
         assert!(!app.read_with(w, |d, _| d.palette_open));
     }
     #[gpui::test]
+    fn palette_displayed_shortcut_opens_review_above_sheet(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        w.simulate_resize(gpui::size(gpui::px(720.), gpui::px(800.)));
+        for confirm in ["secondary-enter", "enter"] {
+            press(w, "secondary-shift-m secondary-k");
+            assert!(app.read_with(w, |d, _| d.palette_open && d.active_sheet().is_some()));
+            w.simulate_input(&format!("{} ⇧ d", super::ui::MOD));
+            press(w, confirm);
+            assert!(w.update(|w, cx| app.read(cx).front(w, cx) == Some(keys::Overlay::Inspector)));
+            assert!(app.read_with(w, |d, cx| d.active_sheet().is_none()
+                && d.chat_keys.as_ref().unwrap().1.read(cx).tab == Some(super::Tab::Review)));
+            press(w, "escape");
+        }
+    }
+    #[gpui::test]
+    fn session_menu_first_down_skips_unavailable_new(cx: &mut gpui::TestAppContext) {
+        let (app, w, _) = tests::open_chat(cx);
+        w.update(|_, cx| keys::init(cx));
+        let more = wait(w, "session-menu");
+        w.simulate_click(more, Default::default());
+        press(w, "down enter");
+        assert!(
+            app.read_with(w, |d, _| d.active_sheet().map(|s| s.kind))
+                == Some(state::SheetPage::Resume)
+        );
+    }
+    #[gpui::test]
     fn palette_review_waits_for_selected_pi(cx: &mut gpui::TestAppContext) {
         use pimate_core::{Change, Item};
         use serde_json::json;

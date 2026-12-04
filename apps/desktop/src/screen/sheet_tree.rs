@@ -1,6 +1,17 @@
 use super::sheet_chat::action;
 use super::*;
 use state::{Page, SheetAction as A};
+fn kind_label(kind: &str) -> &str {
+    match kind {
+        "user" => "自分",
+        "assistant" => "Pi",
+        "tool_result" => "ツール",
+        "compaction" => "圧縮",
+        "branch_summary" => "枝の要約",
+        "custom_message" => "拡張メッセージ",
+        other => other,
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rail {
     Blank,
@@ -314,6 +325,7 @@ impl Desktop {
                 let sel = selected.clone();
                 let here = v["isCurrent"] == true;
                 let branch = v["onBranch"] == true;
+                let kind = kind_label(v["kind"].as_str().unwrap_or("不明")).to_owned();
                 nodes = nodes.child(
                     Button::new(SharedString::from(format!("node:{id}")))
                         .row()
@@ -337,13 +349,7 @@ impl Desktop {
                         } else {
                             State::Off
                         }))
-                        .child(div().f11().w6().text_color(p.ink3).child(
-                            match v["kind"].as_str() {
-                                Some("user") => "自分",
-                                Some("assistant") => "Pi",
-                                _ => "ツール",
-                            },
-                        ))
+                        .child(div().f11().w6().text_color(p.ink3).child(kind))
                         .child(
                             div()
                                 .flex_1()
@@ -502,6 +508,18 @@ impl Desktop {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn summaries_and_extensions_keep_their_kind() {
+        for (kind, label) in [
+            ("compaction", "圧縮"),
+            ("branch_summary", "枝の要約"),
+            ("custom_message", "拡張メッセージ"),
+            ("future", "future"),
+        ] {
+            assert_eq!(super::kind_label(kind), label);
+        }
+    }
+
     use super::{Rail, rails};
     use serde_json::json;
     #[test]
