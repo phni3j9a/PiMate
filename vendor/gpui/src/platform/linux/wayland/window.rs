@@ -105,6 +105,8 @@ pub struct WaylandWindowState {
     maximized: bool,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
+    recommended_bounds: Option<Size<Pixels>>,
+    min_size: Option<Size<Pixels>>,
     client: WaylandClientStatePtr,
     handle: AnyWindowHandle,
     active: bool,
@@ -179,6 +181,8 @@ impl WaylandWindowState {
             maximized: false,
             tiling: Tiling::default(),
             window_bounds: options.bounds,
+            recommended_bounds: None,
+            min_size: options.window_min_size,
             in_progress_configure: None,
             resize_throttle: false,
             client,
@@ -394,11 +398,27 @@ impl WaylandWindowStatePtr {
                         state.resize_throttle = true;
                     }
                     if !configure.fullscreen && !configure.maximized {
-                        configure.size = if got_unmaximized {
-                            Some(state.window_bounds.size)
-                        } else {
-                            compute_outer_size(state.inset(), configure.size, state.tiling)
-                        };
+                        if got_unmaximized && configure.size.is_none() {
+                            // A 0×0 configure lets the client choose. The saved size may
+                            // predate the first output event or belong to a larger monitor.
+                            // configure_bounds and min_size describe geometry without shadows.
+                            let saved =
+                                inset_by_tiling(state.window_bounds, state.inset(), state.tiling)
+                                    .size;
+                            let limit = state.recommended_bounds.unwrap_or(state.bounds.size);
+                            configure.size = Some(
+                                if saved.width > limit.width || saved.height > limit.height {
+                                    let minimum = state.min_size.unwrap_or_default();
+                                    saved
+                                        .min(&limit.map(|v| v * 0.78).max(&minimum))
+                                        .min(&limit)
+                                } else {
+                                    saved
+                                },
+                            );
+                        }
+                        configure.size =
+                            compute_outer_size(state.inset(), configure.size, state.tiling);
                         if let Some(size) = configure.size {
                             state.window_bounds = Bounds {
                                 origin: Point::default(),
@@ -535,6 +555,11 @@ impl WaylandWindowStatePtr {
                     tiling,
                 });
 
+                false
+            }
+            xdg_toplevel::Event::ConfigureBounds { width, height } => {
+                self.state.borrow_mut().recommended_bounds =
+                    (width > 0 && height > 0).then(|| size(px(width as f32), px(height as f32)));
                 false
             }
             xdg_toplevel::Event::Close => {

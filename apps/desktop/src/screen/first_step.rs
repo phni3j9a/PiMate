@@ -475,6 +475,7 @@ impl Desktop {
                                 .flex()
                                 .flex_col()
                                 .child(div().w5().truncate().child(pi_title(v, &i).to_owned()))
+                                .children(rows.pi_identity(&i).map(|s| p.caption(s.to_owned())))
                                 .child(
                                     p.caption(tilde(v["cwd"].as_str().unwrap_or("")))
                                         .mono()

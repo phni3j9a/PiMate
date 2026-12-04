@@ -529,12 +529,6 @@ fn draws_own_titlebar(desktop: &str, wayland: bool) -> bool {
             .split(':')
             .any(|name| name.eq_ignore_ascii_case("gnome"))
 }
-fn restore_size(
-    initial: Size<Pixels>,
-    displays: impl Iterator<Item = Size<Pixels>>,
-) -> Size<Pixels> {
-    displays.fold(initial, |s, display| s.min(&display.map(|v| v * 0.78)))
-}
 fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("pimate-desktop {}", env!("CARGO_PKG_VERSION"));
@@ -559,10 +553,9 @@ fn main() {
                 std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
             );
             let initial = size(px(1440.), px(900.));
-            // Mutter positions restored windows itself. Leave room for its borders, panel and offset.
+            // Wayland learns the work area after launch; GPUI fits the window on restore.
             let bounds = if own_titlebar {
-                let restore = restore_size(initial, cx.displays().iter().map(|d| d.bounds().size));
-                WindowBounds::Maximized(Bounds::centered(None, restore, cx))
+                WindowBounds::Maximized(Bounds::centered(None, initial, cx))
             } else {
                 WindowBounds::Windowed(Bounds::centered(None, initial, cx))
             };
@@ -609,18 +602,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{committed_input_matches, sync_composition};
-    #[test]
-    fn restore_size_only_shrinks_for_displays_that_need_it() {
-        use gpui::{px, size};
-        let initial = size(px(1440.), px(900.));
-        let large = size(px(2560.), px(1440.));
-        let small = size(px(1280.), px(800.));
-        assert_eq!(super::restore_size(initial, [large].into_iter()), initial);
-        assert_eq!(
-            super::restore_size(initial, [large, small].into_iter()),
-            small.map(|v| v * 0.78)
-        );
-    }
     #[test]
     #[cfg(target_os = "linux")]
     fn only_gnome_on_wayland_draws_its_own_titlebar() {

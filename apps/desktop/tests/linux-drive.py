@@ -397,4 +397,34 @@ if mode == 'check':
         ctrl('c')
     assert subprocess.check_output(['wl-paste', '--no-newline'], text=True, timeout=2) == text, 'text paste did not reach composer'
     print('check: external Wayland text pasted')
+
+    # Measure the presented window: set_window_geometry can precede its first restored frame.
+    def window_size():
+        path = Path('window.png').resolve()
+        path.unlink(missing_ok=True)
+        ok, _ = shot.ScreenshotWindow(False, False, False, str(path))
+        assert ok
+        with Image.open(path) as image:
+            return image.size
+
+    def toggle_maximized(before):
+        seat.NotifyKeyboardKeysym(0xffe9, True)
+        key(0xffc7)  # Alt+F10
+        seat.NotifyKeyboardKeysym(0xffe9, False)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            size = window_size()
+            if size != before:
+                return size
+            time.sleep(.05)
+        raise AssertionError(f'window stayed at {before}')
+
+    maximized = window_size()
+    first = toggle_maximized(maximized)
+    assert all(a <= b for a, b in zip(first, maximized)), (first, maximized)
+    assert toggle_maximized(first) == maximized
+    second = toggle_maximized(maximized)
+    assert second == first, (first, second)
+    assert toggle_maximized(second) == maximized
+    print(f'check: both restores fit the work area at {first}')
 seat.Stop()
