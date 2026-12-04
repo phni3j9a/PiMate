@@ -130,30 +130,6 @@ impl Render for DragSidebar {
     }
 }
 impl Desktop {
-    fn update_spinner(&mut self, cx: &mut Context<Self>) {
-        let working = self.machines.values().any(|m| {
-            m.rows
-                .group("instance")
-                .iter()
-                .any(|(_, row)| row["working"] == true)
-        });
-        if !working {
-            self.spinner_tick = None;
-            self.spinner_phase = 0;
-        } else if self.spinner_tick.is_none() {
-            // 作業中の印（2×2 の升）は全部この 1 つの刻みで進む。1 周 1 秒。
-            self.spinner_tick = Some(cx.spawn(async |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(250))
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.spinner_tick = None;
-                    this.spinner_phase = (this.spinner_phase + 1) % 4;
-                    cx.notify();
-                });
-            }));
-        }
-    }
     fn waiting_count(&self) -> usize {
         self.machines
             .values()
@@ -949,7 +925,6 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.update_spinner(cx);
         self.bind_editor(w, cx);
         let nav = self.init_navigation(w, cx);
         if let Some(host) = self.state.registration.paired_host.take() {
@@ -959,7 +934,6 @@ impl Render for Desktop {
         w.set_text_scale(self.size / 16.);
         let p = Colors {
             keyboard_focus: self.keyboard_focus,
-            phase: self.spinner_phase,
             ..Colors::new(dark)
         };
         // 部品（Button など）は描くときにここからテーマを読む。
@@ -1195,56 +1169,6 @@ mod tests {
         };
         let core = Arc::new(Core::new(Arc::new(Store(h.clone()))));
         (socket, h, core)
-    }
-    #[gpui::test]
-    fn spinner_ticks_only_at_phase_changes_while_working(cx: &mut gpui::TestAppContext) {
-        use super::{Desktop, Machine, Rows};
-        use pimate_core::{Item, Snapshot};
-        use std::{sync::Arc, time::Duration};
-
-        let (_socket, h, core) = test_host();
-        let (tx, _rx) = crate::Delivery::channel();
-        let conn = core.connect(h.id.clone(), Arc::new(tx)).unwrap();
-        cx.update(gpui_component::init);
-        let (desktop, w) = cx.add_window_view(|w, cx| Desktop::new(core, w, cx));
-        w.run_until_parked();
-        desktop.update(w, |d, cx| {
-            d.hosts = vec![h.clone()];
-            d.machines.insert(
-                h.id.clone(),
-                Machine {
-                    conn,
-                    registration: h,
-                    rows: Rows::snapshot(Snapshot {
-                        revision: 1,
-                        items: ["a", "b"]
-                            .map(|id| Item {
-                                collection: "instance".into(),
-                                id: id.into(),
-                                json: r#"{"working":true}"#.into(),
-                                position: 0,
-                            })
-                            .into(),
-                    }),
-                },
-            );
-            cx.notify();
-        });
-        w.run_until_parked();
-        for (ms, phase) in [(249, 0), (1, 1), (250, 2)] {
-            w.executor().advance_clock(Duration::from_millis(ms));
-            assert_eq!(desktop.read_with(w, |d, _| d.spinner_phase), phase);
-        }
-        desktop.update(w, |d, cx| {
-            d.machines.clear();
-            cx.notify();
-        });
-        w.run_until_parked();
-        w.executor().advance_clock(Duration::from_millis(500));
-        desktop.read_with(w, |d, _| {
-            assert!(d.spinner_tick.is_none());
-            assert_eq!(d.spinner_phase, 0);
-        });
     }
     /// 1台のマシンと、質問待ちの会話を開いた状態。
     pub(super) fn open_chat(

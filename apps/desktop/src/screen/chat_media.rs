@@ -1,6 +1,6 @@
 use super::*;
 use image::ImageDecoder;
-use pimate_markdown::{Image as MarkdownImage, Table};
+use pimate_markdown::Image as MarkdownImage;
 use state::{
     Page,
     images::{Source, history_count, history_source},
@@ -128,7 +128,7 @@ impl Gallery {
 }
 #[derive(Default)]
 pub(crate) struct Viewer {
-    pub table: Option<(Table, Option<Gallery>)>,
+    pub table: Option<(chat_text::TableData, Option<Gallery>)>,
     photo: Option<(Gallery, u64)>,
 }
 #[derive(Default)]
@@ -536,7 +536,7 @@ impl Viewer {
     ) -> Option<AnyElement> {
         let (t, g) = viewer.read(cx).table.clone()?;
         let dismiss = viewer.clone();
-        let text = t.markdown.clone();
+        let text = t.table.clone();
         let head = ui::window_drag(p.header().id("viewer-header"))
             .child(p.title("表"))
             .child(div().flex_1())
@@ -547,7 +547,7 @@ impl Viewer {
                     .label("Markdown をコピー")
                     .debug_selector(|| "copy-table".into())
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.markdown.clone()))
                     }),
             )
             .child(

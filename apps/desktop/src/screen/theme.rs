@@ -67,8 +67,6 @@ pub(super) struct Colors {
     pub dark: bool,
     /// キーボードで動かしている間だけ true。フォーカスの枠はこのときだけ出す。
     pub keyboard_focus: bool,
-    /// 作業中の印（2×2 の升）の位相 0〜3。250ms ごとに進む。
-    pub phase: u8,
     // 面
     /// ウィンドウとサイドバー。
     pub base: Hsla,
@@ -139,7 +137,6 @@ impl Colors {
         Self {
             dark,
             keyboard_focus: false,
-            phase: 0,
             base: c(0xF0F1F3, 0x0C0E12),
             panel: c(0xFFFFFF, 0x14171C),
             raised: c(0xF6F7F9, 0x1A1E25),

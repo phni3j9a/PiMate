@@ -968,7 +968,7 @@ mod tests {
                 } else {
                     let (table, gallery) = shown.as_ref().unwrap();
                     assert!(gallery.is_none());
-                    assert_eq!(table.markdown, TABLE);
+                    assert_eq!(table.table.markdown, TABLE);
                 }
             });
         }

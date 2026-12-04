@@ -1,24 +1,83 @@
 //! Render the shared AST; never interpret message content as HTML.
 //! 文とブロックの見た目は `screen/chat_text.rs`（トークンと共通部品を使う側）にある。
+use crate::markdown_chunks::{GROUP, Measurement};
 use crate::screen::chat_media::{Gallery, Media, Viewer};
 use crate::screen::chat_text::block;
 pub(crate) use crate::screen::chat_text::table;
 use gpui::{AnyElement, App, Context, Entity, Task, Window, div, prelude::*, px};
-use pimate_markdown::Block;
+use pimate_markdown::{Block, Content, Inline};
+use std::rc::Rc;
+
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
     time::Duration,
 };
 
+pub(crate) fn linked(spans: &[Inline]) -> bool {
+    spans.iter().any(|s| match s {
+        Inline::Text { style, .. } => style.href.is_some(),
+        Inline::Image(_) => true,
+    })
+}
+fn has_link(block: &Block) -> bool {
+    match &block.content {
+        Content::Paragraph(spans) | Content::Heading { spans, .. } => linked(spans),
+        Content::List { items, .. }
+        | Content::Item {
+            children: items, ..
+        }
+        | Content::Quote(items) => items.iter().any(has_link),
+        Content::Table(t) => std::iter::once(&t.header)
+            .chain(&t.rows)
+            .flatten()
+            .any(|cell| linked(cell)),
+        _ => false,
+    }
+}
+struct Group {
+    blocks: Rc<[Block]>,
+    measure: Measurement,
+    linked: bool,
+}
 #[derive(Default)]
 struct Cached {
     latest: Arc<str>,
     published: Arc<str>,
-    blocks: Vec<Block>,
+    groups: Vec<Group>,
     images: Arc<[pimate_markdown::Image]>,
     files: bool,
     pending: Option<Task<()>>,
+}
+impl Cached {
+    fn publish(&mut self, source: Arc<str>, doc: pimate_markdown::Document) {
+        self.published = source;
+        self.images = doc.images.into();
+        let mut blocks = doc.blocks.into_iter().map(|b| (has_link(&b), b)).peekable();
+        let mut i = 0;
+        while let Some((linked, first)) = blocks.next() {
+            // Linked paragraphs keep their tab stops even outside the viewport. Don't mount
+            // unrelated paragraphs with them just because they happen to share a chunk.
+            let mut next = vec![first];
+            while !linked && next.len() < GROUP && blocks.peek().is_some_and(|(link, _)| !link) {
+                next.push(blocks.next().unwrap().1);
+            }
+            let group = |blocks: Vec<Block>| Group {
+                blocks: blocks.into(),
+                measure: Measurement::default(),
+                linked,
+            };
+            if let Some(slot) = self.groups.get_mut(i) {
+                if *slot.blocks != next {
+                    *slot = group(next);
+                }
+            } else {
+                self.groups.push(group(next));
+            }
+            i += 1;
+        }
+        self.groups.truncate(i);
+    }
 }
 fn sample(cache: &mut Cached, cx: &mut Context<Cached>, streaming: bool) {
     if cache.pending.is_some() || cache.latest == cache.published {
@@ -42,9 +101,7 @@ fn sample(cache: &mut Cached, cx: &mut Context<Cached>, streaming: bool) {
             })
             .await;
         let _ = this.update(cx, |c, cx| {
-            c.published = source;
-            c.blocks = doc.blocks;
-            c.images = doc.images.into();
+            c.publish(source, doc);
             c.pending = None;
             cx.notify();
         });
@@ -137,18 +194,41 @@ impl Messages {
             if c.latest.as_ref() != text {
                 c.latest = text.into();
             }
-            sample(c, cx, streaming);
+            if !streaming && c.published.is_empty() && !text.is_empty() {
+                // The history list needs the real tail height on its very first layout.
+                c.pending = None;
+                c.publish(c.latest.clone(), pimate_markdown::parse(text, files));
+            } else {
+                sample(c, cx, streaming);
+            }
             let gallery =
                 media.map(|(m, id)| (m, Gallery::markdown(&m.page, id, c.images.clone())));
-            col.children(c.blocks.iter().map(|b| {
-                block(
-                    &namespace,
-                    b,
-                    viewer,
-                    gallery.as_ref().map(|(m, g)| (*m, g)),
-                    w,
-                    cx,
-                )
+            col.children(c.groups.iter().map(|group| {
+                let blocks = group.blocks.clone();
+                let viewer = viewer.cloned();
+                let media = gallery.as_ref().map(|(m, g)| ((*m).clone(), g.clone()));
+                let namespace = namespace.clone();
+                let render = move |w: &mut Window, cx: &mut App| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .children(blocks.iter().map(|b| {
+                            block(
+                                &namespace,
+                                b,
+                                viewer.as_ref(),
+                                media.as_ref().map(|(m, g)| (m, g)),
+                                w,
+                                cx,
+                            )
+                        }))
+                        .into_any_element()
+                };
+                group
+                    .measure
+                    .render(c.groups.len() > 1 && !group.linked, render)
             }))
             .into_any_element()
         })
@@ -169,8 +249,8 @@ fn publishes_while_fifty_ms_deltas_are_still_arriving(cx: &mut gpui::TestAppCont
     }
     cx.run_until_parked();
     cache.read_with(cx, |c, _| {
-        assert_eq!(c.blocks[0].id, 0);
-        assert!(c.blocks[1].plain_text().starts_with("delta"));
+        assert_eq!(c.groups[0].blocks[0].id, 0);
+        assert!(c.groups[0].blocks[1].plain_text().starts_with("delta"));
         assert_ne!(c.published.as_ref(), "stable\n\ndelta 0");
     });
 }

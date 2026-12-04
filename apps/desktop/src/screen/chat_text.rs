@@ -2,6 +2,7 @@
 //! Markdown のブロック。色・文字・角丸はトークン（theme.rs）だけを使う。
 use super::chat_media::{Gallery, Media, Viewer};
 use super::*;
+use crate::markdown_chunks::{GROUP, Measurement};
 use pimate_markdown::{Block, Content, Inline};
 use std::{ops::Range, rc::Rc};
 
@@ -796,35 +797,76 @@ pub(crate) fn block(
                     )
             }))
             .into_any_element(),
-        Content::Table(t) => col
-            .gap(px(4.))
-            .child(table(&id, t, media, w, cx))
-            .when_some(viewer, |c, viewer| {
-                let viewer = viewer.clone();
-                let t = t.clone();
-                let g = media.map(|(_, g)| g.clone());
-                c.child(
-                    Button::new(SharedString::from(format!("expand:{id}")))
-                        .link()
-                        .muted()
-                        .lead("expand")
-                        .label("表を開く")
-                        .debug_selector(|| "open-markdown-table".into())
-                        .on_click(move |_, _, cx| {
-                            viewer.update(cx, |v, cx| {
-                                v.table = Some((t.clone(), g.clone()));
-                                cx.notify()
-                            })
-                        }),
-                )
-            })
-            .into_any_element(),
+        Content::Table(t) => {
+            let cached = w.use_keyed_state(
+                SharedString::from(format!("table-data:{id}")),
+                cx,
+                |_, _| TableData::new(t),
+            );
+            if cached.read(cx).table.as_ref() != t {
+                cached.update(cx, |data, _| *data = TableData::new(t));
+            }
+            let data = cached.read(cx).clone();
+            col.gap(px(4.))
+                .child(table(&id, &data, media, w, cx))
+                .when_some(viewer, |c, viewer| {
+                    let viewer = viewer.clone();
+                    let t = data.clone();
+                    let g = media.map(|(_, g)| g.clone());
+                    c.child(
+                        Button::new(SharedString::from(format!("expand:{id}")))
+                            .link()
+                            .muted()
+                            .lead("expand")
+                            .label("表を開く")
+                            .debug_selector(|| "open-markdown-table".into())
+                            .on_click(move |_, _, cx| {
+                                viewer.update(cx, |v, cx| {
+                                    v.table = Some((t.clone(), g.clone()));
+                                    cx.notify()
+                                })
+                            }),
+                    )
+                })
+                .into_any_element()
+        }
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct TableData {
+    pub table: Rc<pimate_markdown::Table>,
+    natural: Rc<[u64]>,
+    linked: Rc<[bool]>,
+}
+impl TableData {
+    fn new(t: &pimate_markdown::Table) -> Self {
+        let mut natural = vec![0; t.header.len()];
+        for row in std::iter::once(&t.header).chain(&t.rows) {
+            natural.resize(natural.len().max(row.len()), 0);
+            for (n, cell) in natural.iter_mut().zip(row) {
+                *n = (*n).max(pimate_markdown::cell_width(cell));
+            }
+        }
+        Self {
+            table: Rc::new(t.clone()),
+            natural: natural.into(),
+            linked: (0..=t.rows.len())
+                .step_by(GROUP)
+                .map(|start| {
+                    (start..(start + GROUP).min(t.rows.len() + 1)).any(|r| {
+                        (if r == 0 { &t.header } else { &t.rows[r - 1] })
+                            .iter()
+                            .any(|cell| crate::markdown::linked(cell))
+                    })
+                })
+                .collect(),
+        }
+    }
+}
 pub(crate) fn table(
     id: &str,
-    t: &pimate_markdown::Table,
+    data: &TableData,
     media: Option<(&Media, &Gallery)>,
     w: &mut Window,
     cx: &mut App,
@@ -836,58 +878,93 @@ pub(crate) fn table(
         |_, _| px(0.),
     );
     let available = f32::from(*measured.read(cx));
-    let mut natural = vec![0; t.header.len()];
-    for row in std::iter::once(&t.header).chain(&t.rows) {
-        natural.resize(natural.len().max(row.len()), 0);
-        for (n, cell) in natural.iter_mut().zip(row) {
-            *n = (*n).max(pimate_markdown::cell_width(cell));
-        }
-    }
+    let natural = &data.natural;
     // 幅の計算はセルの余白を左右 8px と見ている。ここは 12px なので、その差を列ごとに足す。
     const EXTRA: f32 = 8.;
     let widths = pimate_markdown::table_widths(
-        &natural,
+        natural,
         (available - 2. - EXTRA * natural.len() as f32).max(0.) as f64,
         f32::from(w.rem_size()) as f64 / 16.,
     );
-    let scroll = div()
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .id(SharedString::from(format!("table:{id}")))
-        .overflow_x_scroll()
-        .border_1()
-        .border_color(p.line)
-        .rounded(px(theme::R_ROW))
-        .children(
-            std::iter::once(&t.header)
-                .chain(&t.rows)
-                .enumerate()
-                .map(|(r, row)| {
-                    div()
-                        .flex()
-                        .map(|v| {
-                            if r == 0 {
-                                v.bg(p.raised)
-                                    .rounded_t(px(theme::R_ROW - 1.))
-                                    .f(12., 18.)
-                                    .w6()
-                                    .text_color(p.ink2)
-                            } else {
-                                v.f13().text_color(p.ink).border_t_1().border_color(p.line)
-                            }
-                        })
-                        .children(row.iter().enumerate().map(|(k, s)| {
-                            div()
-                                .flex_none()
-                                .w(px(widths[k] as f32 + EXTRA))
-                                .px(px(12.))
-                                .py(px(7.))
-                                .child(rich_line(&format!("{id}/{r}/{k}"), s, media, w, cx))
-                        }))
+    let cache = w.use_keyed_state(
+        SharedString::from(format!("table-rows:{id}")),
+        cx,
+        |_, _| (data.table.clone(), Vec::<Measurement>::new(), -1.),
+    );
+    let heights = cache.update(cx, |(source, heights, width), _| {
+        if !Rc::ptr_eq(source, &data.table) || *width != available {
+            *source = data.table.clone();
+            *width = available;
+            *heights = (0..(data.table.rows.len() + 1).div_ceil(GROUP))
+                .map(|_| Measurement::default())
+                .collect();
+        }
+        heights.clone()
+    });
+    let grid_width: f32 = widths.iter().map(|n| *n as f32 + EXTRA).sum();
+    let scroll =
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .id(SharedString::from(format!("table:{id}")))
+            .overflow_x_scroll()
+            .border_1()
+            .border_color(p.line)
+            .rounded(px(theme::R_ROW))
+            .child(div().flex_none().min_w(px(grid_width)).children(
+                heights.iter().enumerate().map(|(i, h)| {
+                    let t = data.table.clone();
+                    let id = id.to_owned();
+                    let media = media.map(|(m, g)| (m.clone(), g.clone()));
+                    let widths = widths.clone();
+                    let render = move |w: &mut Window, cx: &mut App| {
+                        let media = media.as_ref().map(|(m, g)| (m, g));
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .children((i * GROUP..((i + 1) * GROUP).min(t.rows.len() + 1)).map(
+                                |r| {
+                                    let row = if r == 0 { &t.header } else { &t.rows[r - 1] };
+                                    div()
+                                        .flex()
+                                        .map(|v| {
+                                            if r == 0 {
+                                                v.bg(p.raised)
+                                                    .rounded_t(px(theme::R_ROW - 1.))
+                                                    .f(12., 18.)
+                                                    .w6()
+                                                    .text_color(p.ink2)
+                                            } else {
+                                                v.f13()
+                                                    .text_color(p.ink)
+                                                    .border_t_1()
+                                                    .border_color(p.line)
+                                            }
+                                        })
+                                        .children(row.iter().enumerate().map(|(k, s)| {
+                                            div()
+                                                .flex_none()
+                                                .w(px(widths[k] as f32 + EXTRA))
+                                                .px(px(12.))
+                                                .py(px(7.))
+                                                .child(rich_line(
+                                                    &format!("{id}/{r}/{k}"),
+                                                    s,
+                                                    media,
+                                                    w,
+                                                    cx,
+                                                ))
+                                        }))
+                                },
+                            ))
+                            .into_any_element()
+                    };
+                    h.render(heights.len() > 1 && !data.linked[i], render)
                 }),
-        )
-        .w_full();
+            ))
+            .w_full();
     div()
         .w_full()
         .min_w_0()

@@ -35,6 +35,68 @@ pub(super) enum State {
     Off,
 }
 
+#[derive(IntoElement)]
+struct Spinner;
+
+#[derive(Default)]
+struct SpinnerClock {
+    tick: Option<Task<()>>,
+    phase: u8,
+}
+impl RenderOnce for Spinner {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        w.use_state(cx, |_, cx| cx.new(|_| SpinnerClock::default()))
+            .read(cx)
+            .clone()
+    }
+}
+impl Render for SpinnerClock {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let phase = self.phase;
+        let color = Colors::of(cx).run;
+        let clock = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, w, cx| {
+                if !bounds.intersects(&w.content_mask().bounds) {
+                    return;
+                }
+                clock.update(cx, |clock, cx| clock.schedule(cx));
+                for (i, (x, y)) in [(0., 0.), (6., 0.), (6., 6.), (0., 6.)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let alpha = [1., 0.34, 0.56, 0.78][(4 + i - usize::from(phase)) % 4];
+                    w.paint_quad(
+                        fill(
+                            Bounds::new(bounds.origin + point(px(x), px(y)), size(px(4.), px(4.))),
+                            color.opacity(alpha),
+                        )
+                        .corner_radii(px(1.)),
+                    );
+                }
+            },
+        )
+        .size(px(10.))
+    }
+}
+impl SpinnerClock {
+    fn schedule(&mut self, cx: &mut Context<Self>) {
+        if self.tick.is_some() {
+            return;
+        }
+        self.tick = Some(cx.spawn(async |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(250))
+                .await;
+            let _ = this.update(cx, |clock, cx| {
+                clock.tick = None;
+                clock.phase = (clock.phase + 1) % 4;
+                cx.notify();
+            });
+        }));
+    }
+}
 // ── 印・メーター ────────────────────────────────────────
 #[allow(dead_code)] // メーター・スイッチなどは段階2以降の画面で使う（見本は --gallery）。
 impl Colors {
@@ -76,24 +138,7 @@ impl Colors {
             .justify_center();
         let square = |size: f32, radius: f32| div().size(px(size)).rounded(px(radius));
         match state {
-            State::Run => {
-                // 升は時計回りに 左上0 → 右上1 → 右下2 → 左下3。いちばん明るい升が位相ごとに 1 つ進む。
-                const TRAIL: [f32; 4] = [1., 0.34, 0.56, 0.78];
-                let cell = |turn: u8| {
-                    square(4., 1.).bg(self
-                        .run
-                        .opacity(TRAIL[usize::from((turn + 4 - self.phase % 4) % 4)]))
-                };
-                let row = |a, b| div().flex().gap(px(2.)).child(cell(a)).child(cell(b));
-                frame.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(row(0, 1))
-                        .child(row(3, 2)),
-                )
-            }
+            State::Run => frame.child(Spinner),
             State::Wait => frame.child(square(8., 2.).bg(self.wait)),
             State::Fail => frame.child(square(8., 2.).bg(self.fail)),
             State::Done => frame.child(square(8., 2.).bg(self.run)),
@@ -1190,4 +1235,30 @@ pub(super) fn window_controls(p: &Colors, w: &Window) -> Option<Div> {
             )
             .child(button("window-close", "x", "閉じる").on_click(|_, w, _| w.remove_window())),
     )
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::SpinnerClock;
+    use gpui::prelude::*;
+    #[gpui::test]
+    fn spinner_schedules_only_one_tick_per_visible_paint(cx: &mut gpui::TestAppContext) {
+        let clock = cx.new(|_| SpinnerClock::default());
+        clock.update(cx, |clock, cx| {
+            clock.schedule(cx);
+            clock.schedule(cx);
+        });
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(249));
+        clock.read_with(cx, |c, _| assert_eq!(c.phase, 0));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(1));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        clock.read_with(cx, |c, _| {
+            assert_eq!(c.phase, 1);
+            assert!(c.tick.is_none());
+        });
+    }
 }

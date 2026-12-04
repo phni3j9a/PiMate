@@ -4,42 +4,22 @@ use super::*;
 use gpui_component::scroll::ScrollableElement as _;
 
 pub(crate) struct Gallery {
-    phase: u8,
     segment: usize,
     switch: bool,
     input: Entity<InputState>,
     scroll: ScrollHandle,
     focus: FocusHandle,
-    _tick: Task<()>,
 }
 impl Gallery {
     pub(crate) fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_appearance(w, |_, _, cx| cx.notify())
             .detach();
-        let tick = cx.spawn(async |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(250))
-                    .await;
-                if this
-                    .update(cx, |this, cx| {
-                        this.phase = (this.phase + 1) % 4;
-                        cx.notify()
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
         Self {
-            phase: 0,
             segment: 0,
             switch: true,
             input: cx.new(|cx| InputState::new(w, cx).placeholder("名前・フォルダで検索")),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
-            _tick: tick,
         }
     }
 }
@@ -82,7 +62,6 @@ impl Render for Gallery {
             );
         }
         let p = Colors {
-            phase: self.phase,
             // 見本ではフォーカスの枠を常に見せる（Tab で動かして確かめる）。
             keyboard_focus: true,
             ..Colors::new(dark)
