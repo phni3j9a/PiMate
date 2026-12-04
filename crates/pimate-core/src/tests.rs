@@ -81,6 +81,13 @@ fn attention_includes_waiting_children_then_normal_then_bot() {
     );
 }
 #[test]
+fn pc_only_wait_is_attention_even_when_the_agent_is_idle() {
+    let mut s = State::default();
+    s.apply(&json!({"type":"instances","instances":[{"instanceId":"pc","status":"idle","pcOnlyPrompt":true}]}));
+    assert_eq!(s.get("instance", "pc")["section"], "waiting");
+    assert_eq!(s.get("instance", "pc")["working"], false);
+}
+#[test]
 fn instance_working_is_display_only_and_attention_wins() {
     let mut s = State::default();
     for (status, children, working, section) in [
