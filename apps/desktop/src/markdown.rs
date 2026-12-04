@@ -10,7 +10,7 @@ use gpui::{
 use pimate_markdown::{Block, Content, Inline};
 use std::rc::Rc;
 
-pub(crate) const CODE_PREVIEW_LIMIT: usize = 16;
+pub(crate) const CODE_PREVIEW_LIMIT: usize = 40;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -462,7 +462,7 @@ fn virtual_code_and_table_keep_controls_and_offsets(cx: &mut gpui::TestAppContex
         docs: Default::default(),
         source: format!(
             "```\n{}\n```\n\n| a | b | c | d |\n|---|---|---|---|\n| abc | abc | abc | abc |\n\n{}",
-            ("abcdef".repeat(40) + "\n").repeat(18),
+            ("abcdef".repeat(40) + "\n").repeat(41),
             "paragraph\n\n".repeat(120)
         ),
         viewer: cx.new(|_| Viewer::default()),

@@ -663,6 +663,14 @@ pub(super) fn out_frame(p: &Colors) -> Div {
         .border_color(p.line)
         .overflow_hidden()
 }
+const CODE_PREVIEW_LINES: usize = 20;
+fn code_preview(text: &str, lines: usize) -> Option<&str> {
+    if lines <= markdown::CODE_PREVIEW_LIMIT {
+        return None;
+    }
+    let (end, _) = text.match_indices('\n').nth(CODE_PREVIEW_LINES - 1)?;
+    Some(&text[..end])
+}
 fn code_block(
     id: &str,
     control: Option<&markdown::BlockControl>,
@@ -692,14 +700,10 @@ fn code_block(
         })
     });
     let expanded = disclosure.as_ref().is_some_and(|(_, v)| v.get());
-    let (shown, marks) = if lines > markdown::CODE_PREVIEW_LIMIT && !expanded {
-        let end = shown
-            .match_indices('\n')
-            .nth(5)
-            .map_or(shown.len(), |(end, _)| end);
+    let (shown, marks) = if !expanded && let Some(preview) = code_preview(&shown, lines) {
         let (excerpt, marks, _) = highlighted(
             &format!("preview:{id}"),
-            &shown[..end],
+            preview,
             language.map_or(Lang::None, lang),
             w,
             cx,
@@ -776,9 +780,9 @@ fn code_block(
             .when(lines > markdown::CODE_PREVIEW_LIMIT, |d| {
                 d.child(
                     p.caption(if expanded {
-                        "縦・横にスクロールして確認できます"
+                        "縦・横にスクロールして確認できます".to_owned()
                     } else {
-                        "先頭 6 行 · 長い行は横にスクロールできます"
+                        format!("先頭 {CODE_PREVIEW_LINES} 行 · 長い行は横にスクロールできます")
                     })
                     .px(px(11.))
                     .py(px(4.)),
@@ -888,6 +892,7 @@ pub(crate) fn block(
                 cached.update(cx, |data, _| *data = TableData::new(t));
             }
             let data = cached.read(cx).clone();
+            let mode = TableMode::inline(data.table.rows.len(), viewer.is_some());
             col.gap(px(4.))
                 .when_some(viewer, |c, viewer| {
                     let viewer = viewer.clone();
@@ -899,9 +904,9 @@ pub(crate) fn block(
                             .link()
                             .muted()
                             .lead("expand")
-                            .label(if t.table.rows.len() > 12 {
+                            .label(if let TableMode::Preview(rows) = mode {
                                 format!(
-                                    "表を開く · 全 {} 行（先頭 4 行を表示）",
+                                    "表を開く · 全 {} 行（先頭 {rows} 行を表示）",
                                     t.table.rows.len()
                                 )
                             } else {
@@ -920,11 +925,7 @@ pub(crate) fn block(
                     &id,
                     &data,
                     control.map(|c| &c.scroll),
-                    if viewer.is_some() && data.table.rows.len() > 12 {
-                        TableMode::Preview
-                    } else {
-                        TableMode::All
-                    },
+                    mode,
                     media,
                     w,
                     cx,
@@ -968,8 +969,17 @@ impl TableData {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TableMode {
     All,
-    Preview,
+    Preview(usize),
     Viewer,
+}
+impl TableMode {
+    fn inline(rows: usize, can_open: bool) -> Self {
+        if can_open && rows > 25 {
+            Self::Preview(10)
+        } else {
+            Self::All
+        }
+    }
 }
 pub(crate) fn table(
     id: &str,
@@ -1010,8 +1020,8 @@ pub(crate) fn table(
         }
         heights.clone()
     });
-    let row_count = if mode == TableMode::Preview {
-        5
+    let row_count = if let TableMode::Preview(rows) = mode {
+        1 + rows // header + preview body
     } else {
         data.table.rows.len() + 1
     };
@@ -1353,6 +1363,24 @@ pub(super) fn diff(
 mod tests {
     use super::*;
     use ::core::prelude::v1::test;
+    #[test]
+    fn code_preview_begins_at_41_lines_and_shows_the_first_20() {
+        let mut code = "let 値 = 1;\n".repeat(40);
+        assert_eq!(code_preview(&code, code.lines().count()), None);
+        code.push_str("// 最終行");
+        let preview = code_preview(&code, code.lines().count()).unwrap();
+        assert_eq!(preview.lines().count(), 20);
+        assert!(code.starts_with(preview));
+    }
+    #[test]
+    fn table_preview_begins_at_26_body_rows_and_shows_the_first_10() {
+        assert!(matches!(TableMode::inline(25, true), TableMode::All));
+        assert!(matches!(
+            TableMode::inline(26, true),
+            TableMode::Preview(10)
+        ));
+        assert!(matches!(TableMode::inline(26, false), TableMode::All));
+    }
     #[test]
     fn only_web_links() {
         for s in ["https://example.org", "HtTp://localhost"] {
