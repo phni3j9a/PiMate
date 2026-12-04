@@ -74,6 +74,7 @@ if [[ $mode == shots ]]; then
 fi
 python3 "$here/linux-drive.py" "$mode" "$out"
 [[ $mode != package ]] || exit 0
+if [[ $mode == check ]]; then wait "$app"; fi  # titlebar Close must exit PiMate
 test "$(grep -Fc '.commit_string("ニホンゴ")' app.log)" = 1
 if [[ $mode == hotplug ]]; then
   # Assert pointer capability was added during live composition, on the same input object.

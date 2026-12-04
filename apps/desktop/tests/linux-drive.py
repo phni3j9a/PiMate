@@ -135,10 +135,13 @@ def blob(image, color, box=(0, 0, 1280, 800), solid=False):
 # Find the window by its base surface (theme.rs: base), not by a Mutter window placement.
 # (x, y) is the window's top-left; the panel starts 8px inside it and its header is 48px tall.
 BASE = {'light': (240, 241, 243), 'dark': (12, 14, 18)}
-pixels = image.load()
-bar = [(x, y) for y in range(800) for x in range(1280) if pixels[x, y] in BASE.values()]
-x = min(x for x, y in bar)
-y = min(y for x, y in bar)
+def base_edges(image):
+    pixels = image.load()
+    bar = [(x, y) for y in range(800) for x in range(1280) if pixels[x, y] in BASE.values()]
+    return min(x for x, y in bar), min(y for x, y in bar), max(x for x, y in bar) + 1
+
+
+x, y, _ = base_edges(image)
 # Pair page: the only filled button is step 3 "貼り付け" / "つなぐ"; "登録を読み直す" sits below the Tailscale guide.
 paste_x, paste_y, _ = blob(image, ACCENT)
 RELOAD = (-52, 222)  # 「登録を読み直す」: 貼り付けボタンの中心から
@@ -407,10 +410,12 @@ if mode == 'check':
         with Image.open(path) as image:
             return image.size
 
-    def toggle_maximized(before):
-        seat.NotifyKeyboardKeysym(0xffe9, True)
-        key(0xffc7)  # Alt+F10
-        seat.NotifyKeyboardKeysym(0xffe9, False)
+    def click_titlebar(name, inset):
+        _, top, right = base_edges(snap(name))
+        click(right-inset, top+32)
+
+    def toggle_maximized(before, name):
+        click_titlebar(name, 62)  # middle of the three window controls
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             size = window_size()
@@ -420,11 +425,12 @@ if mode == 'check':
         raise AssertionError(f'window stayed at {before}')
 
     maximized = window_size()
-    first = toggle_maximized(maximized)
+    first = toggle_maximized(maximized, 'before-restore')
     assert all(a <= b for a, b in zip(first, maximized)), (first, maximized)
-    assert toggle_maximized(first) == maximized
-    second = toggle_maximized(maximized)
+    assert toggle_maximized(first, 'first-restore') == maximized
+    second = toggle_maximized(maximized, 'first-remax')
     assert second == first, (first, second)
-    assert toggle_maximized(second) == maximized
-    print(f'check: both restores fit the work area at {first}')
+    assert toggle_maximized(second, 'second-restore') == maximized
+    click_titlebar('second-remax', 32)  # linux-session.sh waits for the window to close
+    print(f'check: titlebar restored twice to {first} and re-maximized')
 seat.Stop()
