@@ -11,7 +11,8 @@ extension XCUIElement {
 // The expected port comes from the fixture launcher, not the clipboard or pairing link.
 func confirmFixtureAddress(_ app: XCUIApplication) throws {
     let port = try XCTUnwrap(ProcessInfo.processInfo.environment["PIMATE_FIXTURE_PORT"].flatMap(UInt16.init), "Missing disposable fixture port")
-    guard port > 0, port != 47800, app.staticTexts["pair-address"].label == "127.0.0.1:\(port)" else {
+    let address = app.staticTexts["pair-address"]
+    guard port > 0, port != 47800, address.waitForUI(8), address.label == "127.0.0.1:\(port)" else {
         throw NSError(domain: "PiMateUITests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Refusing to pair: preview does not match the disposable loopback Host."])
     }
 }
@@ -67,8 +68,8 @@ final class ProbeTests: XCTestCase {
         let insert = app.descendants(matching: .any)["paste"].firstMatch
         XCTAssertTrue(insert.waitForUI(5)); insert.tap()
         let preview = app.buttons["接続先を確認"]; XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: preview)], timeout: uiBudget(8)), .completed); preview.tap()
-        XCTAssertEqual(app.staticTexts["pair-name"].label, "デモ PC")
         try confirmFixtureAddress(app)
+        XCTAssertEqual(app.staticTexts["pair-name"].label, "デモ PC")
         app.buttons["キャンセル"].tap(); XCTAssertTrue(insert.exists); XCTAssertFalse(app.buttons["pi-waiting"].exists)
         insert.tap(); preview.tap(); try confirmFixtureAddress(app); app.buttons["このマシンに接続"].tap()
         XCTAssertTrue(app.buttons["一覧を開く"].waitForUI(15)); app.buttons["一覧を開く"].tap()
@@ -202,7 +203,7 @@ final class ProbeTests: XCTestCase {
         XCTAssertTrue(field.waitForUI(12)); typeMessage("draft")
         let confirm = app.buttons["新しい送信先を確認"]
         XCTAssertTrue(confirm.waitForUI(18)); shot("Chat-Edge"); typeMessage("next")
-        XCTAssertFalse(app.buttons["送信"].isEnabled); confirm.tap(); XCTAssertTrue(app.buttons["送信"].isEnabled)
+        XCTAssertFalse(app.buttons["送信"].isEnabled); confirm.tap(); XCTAssertTrue(actionable(app.buttons["送信"]))
         try openPi("demo")
         XCTAssertTrue(app.buttons.matching(identifier: "table-cell").firstMatch.waitForUI(20))
         XCTAssertTrue(app.staticTexts["メッセージを送信"].waitForUI(10))
