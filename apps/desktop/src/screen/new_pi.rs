@@ -83,11 +83,9 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        if n.read(cx).spawn.is_none()
-            && !self.palette_open
-            && !self.modal_focus.contains_focused(w, cx)
-        {
-            self.modal_focus.focus(w);
+        let initial_focus = n.read(cx).focus_new_pi;
+        if initial_focus {
+            n.update(cx, |s, _| s.focus_new_pi = false);
         }
         let mut machines = line();
         for h in &self.hosts {
@@ -167,6 +165,9 @@ impl Desktop {
             .gap(px(22.))
             .child(block("マシン", p).child(machines));
         if !n.read(cx).page.as_ref().is_some_and(|p| p.visible(self)) {
+            if initial_focus && !self.palette_open {
+                self.modal_focus.focus(w);
+            }
             return v.child("起動先に接続してからマシンを選んでください。");
         };
         if n.read(cx).spawn.is_none() {
@@ -188,7 +189,9 @@ impl Desktop {
                     .placeholder("/path/to/project")
                     .default_value(path)
             });
-            folder.focus_handle(cx).focus(w);
+            if initial_focus && !self.palette_open {
+                folder.focus_handle(cx).focus(w);
+            }
             let message = cx.new(|cx| {
                 first_message(w, cx).default_value(
                     draft

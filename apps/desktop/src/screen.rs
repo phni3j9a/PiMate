@@ -732,6 +732,30 @@ impl Desktop {
             )
         };
         let (name, address) = target.rsplit_once(" · ").unwrap_or((target, ""));
+        let destination = p.group().mt(px(14.)).children(
+            [("名前", name), ("アドレス", address)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (key, value))| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_h(px(40.))
+                        .px(px(14.))
+                        .py(px(8.))
+                        .gap(px(12.))
+                        .when(i > 0, |d| d.border_t_1().border_color(p.line))
+                        .child(p.caption(key).w(px(64.)).flex_none())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .when(i > 0, |d| d.mono())
+                                .child(value.to_owned()),
+                        )
+                }),
+        );
         let card = p
             .dialog()
             .key_context("PairDialog")
@@ -755,14 +779,15 @@ impl Desktop {
             }))
             .w(px(420.))
             .max_w(relative(0.9))
+            .max_h(relative(0.9))
             .debug_selector(|| "pair-dialog".into())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .p(px(20.)).child(first_step::connected_mark(p,36.)).child(p.dialog_title("この PC とつなぎますか？").mt(px(14.))).child(div().f13().text_color(p.ink2).mt(px(6.)).child("つなぐと、この PC で動いている Pi の会話を読み、指示を送れるようになります。"))
-                    .child(p.group().mt(px(14.)).children([("名前",name),("アドレス",address)].into_iter().enumerate().map(|(i,(key,value))|div().flex().items_center().h(px(40.)).px(px(14.)).gap(px(12.)).when(i>0,|d|d.border_t_1().border_color(p.line)).child(p.caption(key).w(px(64.))).child(div().min_w_0().flex_1().truncate().when(i>0,|d|d.mono()).child(value.to_owned()))))),
-            )
+            .child(div().id("pair-destination-scroll").min_h_0().overflow_y_scroll().child(
+                div().flex().flex_col().p(px(20.))
+                    .child(first_step::connected_mark(p,36.))
+                    .child(p.dialog_title("この PC とつなぎますか？").mt(px(14.)))
+                    .child(div().f13().text_color(p.ink2).mt(px(6.)).child("つなぐと、この PC で動いている Pi の会話を読み、指示を送れるようになります。"))
+                    .child(destination),
+            ))
             .child(
                 p.dialog_foot()
                     .child(
@@ -1413,6 +1438,22 @@ mod tests {
         desktop.read_with(w, |d, _| {
             assert_eq!(d.confirmation.as_ref().unwrap().1, "Desk · 127.0.0.1:47811")
         });
+        let short = w.debug_bounds("pair-dialog").unwrap();
+        for long_name in [false, true] {
+            let label = "workstation-".repeat(12);
+            desktop.update(w, |d, cx| {
+                d.confirmation.as_mut().unwrap().1 = if long_name {
+                    format!("{label} · [2001:db8::1]:47811")
+                } else {
+                    format!("Desk · {label}.tail.example:47811")
+                };
+                cx.notify();
+            });
+            w.run_until_parked();
+            let wrapped = w.debug_bounds("pair-dialog").unwrap();
+            assert!(wrapped.size.height > short.size.height);
+            assert_eq!(wrapped.size.width, short.size.width);
+        }
     }
     #[gpui::test]
     fn unanswered_input_survives_sidebar_routes(cx: &mut gpui::TestAppContext) {
@@ -2406,6 +2447,11 @@ mod key_tests {
             d.navigate(&nav, Route::New("offline".into()), cx);
         });
         w.run_until_parked();
+        press(w, "f6");
+        app.update(w, |_, cx| cx.notify());
+        w.run_until_parked();
+        assert!(w.update(|w, cx| app.read(cx).side_focus.contains_focused(w, cx)));
+        press(w, "f6");
         press(w, "tab tab");
         app.update(w, |_, cx| cx.notify());
         w.run_until_parked();

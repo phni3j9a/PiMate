@@ -209,16 +209,6 @@ impl Desktop {
                 )
         };
         let input = w.use_keyed_state("pair-link", cx, |w, cx| {
-            cx.observe_window_activation(w, |i: &mut InputState, w, cx| {
-                if w.is_window_active()
-                    && i.value().is_empty()
-                    && let Some(link) = cx.read_from_clipboard().and_then(|v| v.text())
-                    && pimate_protocol::parse_pairing_link(link.trim()).is_some()
-                {
-                    i.set_value(link.trim().to_owned(), w, cx);
-                }
-            })
-            .detach();
             InputState::new(w, cx)
                 .masked(true)
                 .placeholder("pimate://pair?…")
@@ -237,13 +227,15 @@ impl Desktop {
             self.state.registration.error.is_some() || self.state.registration.save_unknown;
         let wide = Layout::of(w.viewport_size().width) == Layout::Wide;
         let field = input.clone();
-        let submit = std::rc::Rc::new(cx.listener(move |app, _: &(), w, cx| {
+        let submit = std::rc::Rc::new(cx.listener(move |app, allow_paste: &bool, w, cx| {
             if app.pairing {
                 return;
             }
             let value = input.read(cx).value();
             if value.trim().is_empty() {
-                app.paste(cx);
+                if *allow_paste {
+                    app.paste(cx);
+                }
                 return;
             }
             if let Some(link) = pimate_protocol::parse_pairing_link(value.trim()) {
@@ -297,7 +289,7 @@ impl Desktop {
                                     .flex_1()
                                     .min_w_0()
                                     .capture_action(move |_: &Enter, w, cx| {
-                                        enter(&(), w, cx);
+                                        enter(&false, w, cx);
                                         cx.stop_propagation();
                                     })
                                     .child(
@@ -310,12 +302,12 @@ impl Desktop {
                             .child(
                                 Button::new("paste")
                                     .primary()
-                                    .label("つなぐ")
+                                    .label(if field.read(cx).value().trim().is_empty() {"貼り付け"} else {"つなぐ"})
                                     .disabled(self.pairing)
-                                    .on_click(move |_, w, cx| submit(&(), w, cx)),
+                                    .on_click(move |_, w, cx| submit(&true, w, cx)),
                             ),
                     )
-                    .child(p.caption("クリップボードにリンクがあれば、このウィンドウに戻ったときに自動で入ります。"))
+                    .child(p.caption("登録する前に、接続先の名前とアドレスを確認できます。"))
                     .children(self.registration_notice(p, cx)),
             ))
             .child(p.separator())

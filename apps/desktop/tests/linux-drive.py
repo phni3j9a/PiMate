@@ -113,6 +113,7 @@ def prompts():
 
 key(0xff1b)  # dismiss shell overview
 link = next(s for s in Path('demo.log').read_text().splitlines() if s.startswith('pimate://pair?'))
+before_link = Path('app.log').stat().st_size
 subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'], input=link.encode(), check=True)
 image = snap('initial')
 ACCENT = (21, 111, 168)  # theme.rs の accent（ライト）
@@ -138,7 +139,7 @@ pixels = image.load()
 bar = [(x, y) for y in range(800) for x in range(1280) if pixels[x, y] in BASE.values()]
 x = min(x for x, y in bar)
 y = min(y for x, y in bar)
-# Pair page: the only filled button is step 3 "つなぐ"; "登録を読み直す" sits below the Tailscale guide.
+# Pair page: the only filled button is step 3 "貼り付け" / "つなぐ"; "登録を読み直す" sits below the Tailscale guide.
 paste_x, paste_y, _ = blob(image, ACCENT)
 RELOAD = (-52, 222)  # 「登録を読み直す」: 貼り付けボタンの中心から
 
@@ -163,11 +164,11 @@ def confirm():
     return (cx, cy), (left-50, cy), drawn, target
 
 
-# Put a real link in the masked field before starting the delayed-reload check. Select its
-# contents first: a window reactivation may already have filled it from the clipboard.
+# Returning to Pair and focusing the empty field must not read the clipboard.
 click(paste_x - 120, paste_y)
-key(0xff50)  # Home
-seat.NotifyKeyboardKeysym(0xffe1, True); key(0xff57); seat.NotifyKeyboardKeysym(0xffe1, False)  # Shift+End
+with open('app.log', 'rb') as trace:
+    trace.seek(before_link)
+    assert b'.receive(' not in trace.read(), 'Pair read the clipboard before an explicit paste'
 seat.NotifyKeyboardKeysym(0xffe3, True); key(ord('v')); seat.NotifyKeyboardKeysym(0xffe3, False)
 
 if mode == 'check':

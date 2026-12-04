@@ -122,6 +122,7 @@ pub(crate) struct Nav {
     pub(super) initial_folder: Option<String>,
     pub(super) spawn_drafts: HashMap<String, super::new_pi::SpawnDraft>,
     pub(super) spawn: Option<super::new_pi::Fields>,
+    pub(super) focus_new_pi: bool,
     pub(super) back: Route,
     pub(super) generation: Arc<()>,
     pub(super) scroll: ScrollHandle,
@@ -302,6 +303,9 @@ impl Desktop {
             | (Route::SetupPc, Route::Machine(_))
             | (Route::SetupPc, Route::Settings)
             | (Route::Tailscale, Route::Settings) => previous.clone(),
+            (Route::Providers(id), Route::Providers(previous)) if id == previous => {
+                n.read(cx).back.clone()
+            }
             (Route::New(_), Route::New(_)) => n.read(cx).back.clone(),
             (Route::Tailscale, Route::SetupPc) if n.read(cx).section == Section::Add => {
                 Route::Settings
@@ -331,6 +335,7 @@ impl Desktop {
             };
             *s = Nav {
                 section,
+                focus_new_pi: matches!(route, Route::New(_)),
                 route,
                 generation,
                 back,
@@ -951,6 +956,34 @@ mod tests {
             desktop_release(async |_| Some(vec![stable("desktop-v0.0.1")])).await,
             Some(Release::Latest)
         ));
+    }
+    #[gpui::test]
+    fn refreshing_providers_preserves_both_return_paths(cx: &mut gpui::TestAppContext) {
+        use super::Route;
+        let (app, w, _socket) = super::super::tests::open_chat(cx);
+        w.update(|_, cx| super::super::keys::init(cx));
+        let machine = Route::Machine("fixture".into());
+        let login = Route::Providers("fixture".into());
+        for escape in [false, true] {
+            app.update(w, |d, cx| {
+                let n = d.navigation.clone().unwrap();
+                d.navigate(&n, machine.clone(), cx);
+                d.navigate(&n, login.clone(), cx);
+                d.navigate(&n, login.clone(), cx);
+            });
+            w.run_until_parked();
+            if escape {
+                w.simulate_keystrokes("escape");
+            } else {
+                let pos = w.debug_bounds("nav-back").unwrap().center();
+                w.simulate_click(pos, Default::default());
+            }
+            w.run_until_parked();
+            assert!(
+                app.read_with(w, |d, cx| d.navigation.as_ref().unwrap().read(cx).route
+                    == machine)
+            );
+        }
     }
     #[gpui::test]
     fn connection_guide_returns_to_add_machine(cx: &mut gpui::TestAppContext) {
