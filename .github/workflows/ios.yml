@@ -28,18 +28,52 @@ env:
   CARGO_INCREMENTAL: '0'
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       PIMATE_ARM64_ONLY: '1'
       PIMATE_IOS_SUITE: unit
-      PIMATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-18-5
     steps:
       - uses: actions/checkout@v6
+      - name: Select Xcode 26 and iOS 26 simulator runtime
+        run: |
+          ver=$(xcodebuild -version)
+          if [[ $ver != "Xcode 26."* ]]; then
+            xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -viE '(beta|release_candidate|rc)' | sort -V | tail -n 1 || true)
+            if [[ -z $xcode ]]; then
+              xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            fi
+            test -n "$xcode"
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            ver=$(xcodebuild -version)
+          fi
+          printf '%s\n' "$ver"
+          [[ $ver == "Xcode 26."* ]]
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime=$(SDK_VERSION="$sdk" xcrun simctl list runtimes available -j | python3 -c '
+          import json, os, re, sys
+          sdk = os.environ.get("SDK_VERSION", "").strip()
+          rts = [
+              r for r in json.load(sys.stdin).get("runtimes", [])
+              if r.get("isAvailable") and r.get("identifier", "").startswith("com.apple.CoreSimulator.SimRuntime.iOS-26-")
+          ]
+          assert rts, "No available iOS 26 simulator runtime"
+          exact = [r for r in rts if r.get("version") == sdk]
+          if exact:
+              print(exact[-1]["identifier"])
+          else:
+              stable = [r for r in rts if not re.search(r"beta|rc", r.get("name", "") + " " + r.get("version", ""), re.I)]
+              pool = stable or rts
+              pool.sort(key=lambda r: [int(x) for x in re.findall(r"\d+", r.get("version", ""))])
+              print(pool[-1]["identifier"])
+          ')
+          echo "Selected runtime: $runtime (SDK $sdk)"
+          echo "PIMATE_IOS_RUNTIME=$runtime" >> "$GITHUB_ENV"
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ios-macos15-arm64
+          shared-key: ios-macos26-arm64
       - run: command -v xcodegen || brew install xcodegen
       - name: Verify a test UDID is required
         run: |
