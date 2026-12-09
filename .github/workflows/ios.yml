@@ -37,13 +37,16 @@ jobs:
       - uses: actions/checkout@v6
       - name: Select Xcode 26 and iOS 26 simulator runtime
         run: |
-          if ! xcodebuild -version | grep -q '^Xcode 26\.'; then
+          ver=$(xcodebuild -version)
+          if [[ $ver != "Xcode 26."* ]]; then
             xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
             test -n "$xcode"
             export DEVELOPER_DIR="$xcode/Contents/Developer"
             echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            ver=$(xcodebuild -version)
           fi
-          xcodebuild -version | tee /dev/stderr | grep -q '^Xcode 26\.'
+          printf '%s\n' "$ver"
+          [[ $ver == "Xcode 26."* ]]
           runtime=$(xcrun simctl list runtimes available -j | python3 -c '
           import json, sys
           rts = [r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("identifier", "").startswith("com.apple.CoreSimulator.SimRuntime.iOS-26-")]
