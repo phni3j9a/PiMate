@@ -28,18 +28,35 @@ env:
   CARGO_INCREMENTAL: '0'
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       PIMATE_ARM64_ONLY: '1'
       PIMATE_IOS_SUITE: unit
-      PIMATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-18-5
     steps:
       - uses: actions/checkout@v6
+      - name: Select Xcode 26 and iOS 26 simulator runtime
+        run: |
+          if ! xcodebuild -version | grep -q '^Xcode 26\.'; then
+            xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            test -n "$xcode"
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version | tee /dev/stderr | grep -q '^Xcode 26\.'
+          runtime=$(xcrun simctl list runtimes available -j | python3 -c '
+          import json, sys
+          rts = [r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("identifier", "").startswith("com.apple.CoreSimulator.SimRuntime.iOS-26-")]
+          rts.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
+          assert rts, "No available iOS 26 simulator runtime"
+          print(rts[-1]["identifier"])
+          ')
+          echo "Selected runtime: $runtime"
+          echo "PIMATE_IOS_RUNTIME=$runtime" >> "$GITHUB_ENV"
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ios-macos15-arm64
+          shared-key: ios-macos26-arm64
       - run: command -v xcodegen || brew install xcodegen
       - name: Verify a test UDID is required
         run: |

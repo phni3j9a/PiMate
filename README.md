@@ -365,7 +365,7 @@ Rust 版のデザインの正本は [docs/design](docs/design) と [docs/SPEC.md
 
 Xcode 16.3 以降、iOS 17+。TS 版とは別の `dev.pimate.app.rs.debug` を使います。macOS で `brew install xcodegen` と前述の Rust 3 ターゲットを用意し、`apps/ios/prepare.sh` → `open apps/ios/PiMate.xcodeproj`。Rust や binding の変更後も prepare を実行します。XcodeGen は差分が読める `apps/ios/project.yml` だけを管理し、同じ checkout でビルドした XCFramework（arm64 実機／arm64 + x86_64 simulator）と Swift を組み込みます。生成プロジェクト、バイナリ、テスト結果はコミットしません。
 
-iOS の CI は関連する PR と main への push で、アプリ・単体試験・UI 試験コードをビルドします。macos-15 の使い捨て iPhone 15（iOS 18.5）1台で `PiMateTests` を実行し、試験専用 Keychain とループバックの模擬 Host で登録・日本語送信・履歴到着まで確認します。UI 操作・比較画像の生成は CI では行いません。
+iOS の CI は関連する PR と main への push で、アプリ・単体試験・UI 試験コードをビルドします。macos-26（Xcode 26）の使い捨て iPhone 15（iOS 26）1台で `PiMateTests` を実行し、試験専用 Keychain とループバックの模擬 Host で登録・日本語送信・履歴到着まで確認します。UI 操作・比較画像の生成は CI では行いません。
 
 UI を変更したら [Devin VM](docs/devin-macos.md) で `devin-mac ios ui Class/test`・`ios shot` を使って該当画面を確認し、試した操作と結果を PR に一行記録してください。配布前・広い UI 変更時は VM の同期先で `apps/ios/test-disposable.sh`（既定は全試験）を実行します。比較画像が必要なら同じ場所で `python3 apps/ios/compare.py`（Pillow が必要）。個人の認証情報や実運用のリンクは使いません。
 
