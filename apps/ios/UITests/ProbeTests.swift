@@ -17,6 +17,16 @@ func confirmFixtureAddress(_ app: XCUIApplication) throws {
     }
 }
 
+func previewFixtureLink(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) throws {
+    let insert = app.descendants(matching: .any)["paste"].firstMatch
+    XCTAssertTrue(actionable(insert, timeout: 10), "Paste button not ready", file: file, line: line)
+    insert.tap()
+    let preview = app.buttons["接続先を確認"]
+    XCTAssertTrue(actionable(preview, timeout: 10), "Preview button did not become enabled", file: file, line: line)
+    preview.tap()
+    try confirmFixtureAddress(app)
+}
+
 // A sheet can expose navigation bars from both the sheet and the chat underneath it.
 // Tap the native back button in the named route, then verify that it actually popped.
 func popSheetRoute(_ app: XCUIApplication, from title: String, to parent: String, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -66,12 +76,14 @@ final class ProbeTests: XCTestCase {
         XCTAssertTrue(paste.waitForUI(10)); shot("Pair"); paste.tap()
         guard ProcessInfo.processInfo.environment["PIMATE_REQUIRE_DEMO"] == "1" else { throw XCTSkip("Run apps/ios/test-disposable.sh to include the loopback Host") }
         let insert = app.descendants(matching: .any)["paste"].firstMatch
-        XCTAssertTrue(insert.waitForUI(5)); insert.tap()
-        let preview = app.buttons["接続先を確認"]; XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: preview)], timeout: uiBudget(8)), .completed); preview.tap()
-        try confirmFixtureAddress(app)
+        try previewFixtureLink(app)
         XCTAssertEqual(app.staticTexts["pair-name"].label, "デモ PC")
-        app.buttons["キャンセル"].tap(); XCTAssertTrue(insert.exists); XCTAssertFalse(app.buttons["pi-waiting"].exists)
-        insert.tap(); preview.tap(); try confirmFixtureAddress(app); app.buttons["このマシンに接続"].tap()
+        let cancel = app.buttons["キャンセル"]
+        XCTAssertTrue(actionable(cancel, timeout: 8)); cancel.tap()
+        XCTAssertTrue(insert.waitForUI(8)); XCTAssertFalse(app.buttons["pi-waiting"].exists)
+        try previewFixtureLink(app)
+        let connect = app.buttons["このマシンに接続"]
+        XCTAssertTrue(actionable(connect, timeout: 8)); connect.tap()
         XCTAssertTrue(app.buttons["一覧を開く"].waitForUI(15)); app.buttons["一覧を開く"].tap()
         let waiting = app.buttons["pi-waiting"], main = app.buttons["pi-main"]
         XCTAssertTrue(waiting.waitForUI(15)); XCTAssertTrue(waiting.label.contains("デモ PC")); shot("Drawer")
@@ -122,11 +134,12 @@ final class ProbeTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         try tapDrawerRow(waiting)
         let answer = app.buttons["回答する"]; XCTAssertTrue(answer.waitForUI(10)); shot("Chat-Waiting"); XCTAssertFalse(answer.isEnabled)
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "既存の認証 API を拡張")).firstMatch.tap(); XCTAssertTrue(answer.isEnabled)
+        let choice = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "既存の認証 API を拡張")).firstMatch
+        XCTAssertTrue(actionable(choice, timeout: 10)); choice.tap()
         // Under XXXL the footer can cover the center XCTest would tap. Scroll the whole card first.
         let scroll = app.scrollViews.firstMatch
         for _ in 0..<3 where !answer.isHittable || answer.frame.maxY > app.frame.maxY - 110 { scroll.swipeUp() }
-        XCTAssertTrue(answer.isHittable); answer.tap()
+        XCTAssertTrue(actionable(answer, timeout: 10)); answer.tap()
         XCTAssertTrue(app.textViews["message"].waitForUI(8))
         func openPi(_ id: String) throws {
             app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -138,9 +151,18 @@ final class ProbeTests: XCTestCase {
         XCTAssertFalse(app.textViews["message"].exists)
 
         try openPi("images")
+        let field = app.textViews["message"]
+        XCTAssertTrue(field.waitForUI(12))
         let tile = app.buttons["画像 4 / 5"]
         XCTAssertTrue(tile.waitForUI(30))
-        for _ in 0..<5 where !tile.isHittable { scroll.swipeUp() }
+        func tileVisible(_ element: XCUIElement) -> Bool {
+            guard element.exists, element.isHittable else { return false }
+            let top = app.navigationBars.firstMatch.frame.maxY + 8, bottom = field.frame.minY - 8
+            return element.frame.midY > top && element.frame.midY < bottom
+        }
+        for _ in 0..<6 where !tileVisible(tile) { scroll.swipeUp() }
+        for _ in 0..<6 where !tileVisible(tile) { scroll.swipeDown() }
+        XCTAssertTrue(tileVisible(tile), "Image tile outside the visible transcript")
         shot("Images"); tile.tap()
         let next = app.buttons["次の画像"]
         XCTAssertTrue(app.staticTexts["4 / 5"].waitForUI(20))
@@ -149,15 +171,16 @@ final class ProbeTests: XCTestCase {
         XCTAssertTrue(last.waitForUI(20))
         // Image fetch + decode on shared CI runners has exceeded 10 s; give image waits a longer budget.
         XCTAssertTrue(app.images["画像 5 / 5"].waitForUI(30)); shot("Viewer")
-        app.buttons["画像を閉じる"].tap()
+        let closeImage = app.buttons["画像を閉じる"]
+        XCTAssertTrue(actionable(closeImage, timeout: 10)); closeImage.tap()
         let file = app.buttons["修正後の画面"]
-        for _ in 0..<6 where !file.isHittable { scroll.swipeDown() }
-        XCTAssertTrue(file.isHittable); file.tap()
+        for _ in 0..<6 where !tileVisible(file) { scroll.swipeDown() }
+        for _ in 0..<6 where !tileVisible(file) { scroll.swipeUp() }
+        XCTAssertTrue(tileVisible(file), "File image tile outside the visible transcript"); file.tap()
         // Distinguish presenting the viewer from receiving and decoding the full PC file.
         XCTAssertTrue(app.navigationBars["修正後の画面"].waitForUI(12))
-        XCTAssertTrue(app.images["修正後の画面"].waitForUI(30)); app.buttons["画像を閉じる"].tap()
+        XCTAssertTrue(app.images["修正後の画面"].waitForUI(30)); XCTAssertTrue(actionable(closeImage, timeout: 10)); closeImage.tap()
 
-        let field = app.textViews["message"]
         func typeMessage(_ text: String) {
             XCTAssertTrue(actionable(field)); field.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForUI(20)); field.typeText(text)
@@ -182,13 +205,14 @@ final class ProbeTests: XCTestCase {
         openVisibleTable()
         let cell = app.buttons["確認結果"]
         XCTAssertTrue(cell.waitForUI(8)); cell.tap()
-        XCTAssertTrue(app.images["確認結果"].waitForUI(30)); XCTAssertTrue(app.staticTexts["3 / 4"].exists)
-        app.buttons["次の画像"].tap()
+        XCTAssertTrue(app.images["確認結果"].waitForUI(30)); XCTAssertTrue(app.staticTexts["3 / 4"].waitForUI(8))
+        let nextImage = app.buttons["次の画像"], prevImage = app.buttons["前の画像"]
+        XCTAssertTrue(actionable(nextImage, timeout: 10)); nextImage.tap()
         XCTAssertTrue(app.staticTexts["画像を表示できません"].waitForUI(30))
         app.swipeRight(); XCTAssertTrue(app.images["確認結果"].waitForUI(30))
-        app.buttons["前の画像"].tap(); XCTAssertTrue(app.images["修正後の画面"].waitForUI(30))
-        app.buttons["前の画像"].tap(); XCTAssertTrue(app.images["修正前の画面"].waitForUI(30))
-        app.buttons["画像を閉じる"].tap(); XCTAssertTrue(app.buttons["表をコピー"].waitForUI(8)); shot("Table")
+        XCTAssertTrue(actionable(prevImage, timeout: 10)); prevImage.tap(); XCTAssertTrue(app.images["修正後の画面"].waitForUI(30))
+        XCTAssertTrue(actionable(prevImage, timeout: 10)); prevImage.tap(); XCTAssertTrue(app.images["修正前の画面"].waitForUI(30))
+        XCTAssertTrue(actionable(closeImage, timeout: 10)); closeImage.tap(); XCTAssertTrue(app.buttons["表をコピー"].waitForUI(8)); shot("Table")
         app.buttons["表を閉じる"].tap()
         typeMessage("/fix")
         let fix = app.buttons["command-fix-tests"]
@@ -255,10 +279,11 @@ extension ProbeTests {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["PIMATE_TEST_STORE"] = "1"; app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]; app.launch()
-        app.buttons["リンクを貼り付ける"].tap(); app.descendants(matching: .any)["paste"].firstMatch.tap()
-        let preview = app.buttons["接続先を確認"]
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: preview)], timeout: uiBudget(8)), .completed)
-        preview.tap(); try confirmFixtureAddress(app); app.buttons["このマシンに接続"].tap()
+        let paste = app.buttons["リンクを貼り付ける"]
+        XCTAssertTrue(actionable(paste, timeout: 10)); paste.tap()
+        try previewFixtureLink(app)
+        let connect = app.buttons["このマシンに接続"]
+        XCTAssertTrue(actionable(connect, timeout: 8)); connect.tap()
         XCTAssertTrue(app.buttons["一覧を開く"].waitForUI(15)); app.buttons["一覧を開く"].tap()
         let main = app.buttons["pi-main"]
         XCTAssertTrue(main.waitForUI(15)); main.tap()
@@ -316,13 +341,18 @@ extension ProbeTests {
             XCTAssertTrue(element.isHittable); element.tap()
         }
         if mode == "list" {
-            tap(button("スマホと PC を Tailscale")); XCTAssertTrue(app.buttons["次へ：PC に PiMate を入れる"].waitForUI(6)); shot("Setup-Tailscale")
+            let step1 = button("スマホと PC を Tailscale")
+            XCTAssertTrue(step1.waitForUI(10)); tap(step1)
+            XCTAssertTrue(app.buttons["次へ：PC に PiMate を入れる"].waitForUI(6)); shot("Setup-Tailscale")
             app.buttons["次へ：PC に PiMate を入れる"].tap(); XCTAssertTrue(app.buttons["この手順を PC に送る"].waitForUI(8)); shot("Setup-PC")
             try popSheetRoute(app, from: "PC に PiMate を入れる", to: "Tailscale でつなぐ"); app.buttons["閉じる"].tap()
         }
-        tap(app.buttons["リンクを貼り付ける"]); app.descendants(matching: .any)["paste"].firstMatch.tap(); app.buttons["接続先を確認"].tap()
+        let pasteLink = app.buttons["リンクを貼り付ける"]
+        XCTAssertTrue(pasteLink.waitForUI(10)); tap(pasteLink)
+        try previewFixtureLink(app)
         XCTAssertEqual(app.staticTexts["pair-name"].label, mode == "faux" ? "検証用 PC" : "デモ PC")
-        try confirmFixtureAddress(app); app.buttons["このマシンに接続"].tap()
+        let connect = app.buttons["このマシンに接続"]
+        XCTAssertTrue(actionable(connect, timeout: 8)); connect.tap()
         if mode == "empty" {
             XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "まだ起動中")).firstMatch.waitForUI(20)); shot("First-Step-Empty")
             app.buttons["新しい Pi を起動"].tap(); XCTAssertTrue(app.textFields["フォルダのパス"].waitForUI(8)); return
@@ -339,7 +369,7 @@ extension ProbeTests {
         if env["PIMATE_DEMO_DRAWER_BOT"] == "1" {
             let bot = app.buttons["pi-images"]
             for _ in 0..<5 where !bot.isHittable { app.swipeUp() }
-            XCTAssertTrue(bot.isHittable); XCTAssertTrue(bot.label.contains("サブエージェント 2 実行中")); shot("Drawer-Bot")
+            XCTAssertTrue(bot.isHittable); XCTAssertTrue(bot.label.contains("サブエージェント 2 実行・開始待ち")); shot("Drawer-Bot")
             for _ in 0..<5 where !app.buttons["pi-waiting"].isHittable { app.swipeDown() }
         }
         app.buttons["設定"].tap()
@@ -347,9 +377,9 @@ extension ProbeTests {
         XCTAssertTrue(machine.waitForUI(8)); shot("Settings"); machine.tap()
         let update = app.buttons["実行時の最新版に更新…"]
         XCTAssertTrue(update.waitForUI(12)); shot("Machine-Detail"); tap(update)
-        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "実行時の最新版に更新します")).firstMatch.exists); app.buttons["キャンセル"].tap()
+        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "実行時の最新版に更新します")).firstMatch.waitForUI(8)); app.buttons["キャンセル"].tap()
         tap(app.buttons["このマシンを削除…"])
-        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "PC 側の登録も取り消します")).firstMatch.exists); shot("Machine-Remove"); app.buttons["キャンセル"].tap()
+        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "PC 側の登録も取り消します")).firstMatch.waitForUI(8)); shot("Machine-Remove"); app.buttons["キャンセル"].tap()
         for _ in 0..<4 where !app.buttons["プロバイダーのログイン"].isHittable { app.swipeDown() }
         tap(app.buttons["プロバイダーのログイン"]); XCTAssertTrue(app.buttons["API キーを設定"].waitForUI(15)); shot("Provider")
         // Synthetic input goes only to the loopback fixture. Never attach a prompt, code, link or QR.
@@ -370,8 +400,8 @@ extension ProbeTests {
         path.typeText("\n")
         tap(app.descendants(matching: .any)["spawn-model"].firstMatch)
         XCTAssertTrue(button("Claude Opus 5.5 · medium").waitForUI(10)); shot("Spawn-Models")
-        app.buttons["すべて"].tap(); let search = app.textFields["モデルを検索"]; search.tap(); search.typeText("google/gemini-3-pro")
-        XCTAssertTrue(button("google/gemini-3-pro").exists); XCTAssertFalse(button("anthropic/claude-opus").exists)
+        app.buttons["すべて"].tap(); let search = app.textFields["モデルを検索"]; XCTAssertTrue(actionable(search, timeout: 8)); search.tap(); search.typeText("google/gemini-3-pro")
+        XCTAssertTrue(button("google/gemini-3-pro").waitForUI(8)); XCTAssertFalse(button("anthropic/claude-opus").exists)
         try popSheetRoute(app, from: "モデル", to: "新しい Pi"); app.buttons["閉じる"].tap(); tap(app.buttons["pi-main"])
         XCTAssertTrue(app.buttons["GitHub"].waitForUI(12)); app.buttons["GitHub"].tap()
         let issue = button("Android の残りの画面"); XCTAssertTrue(issue.waitForUI(12)); shot("GitHub"); issue.tap()
@@ -389,6 +419,7 @@ extension ProbeTests {
         }
         tap(button("画面の実装"))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "CI チェックの一部を省略")).firstMatch.waitForUI(12)); shot("GitHub-PR"); tap(app.buttons["Pi に依頼"])
-        XCTAssertTrue((app.textViews["message"].value as? String)?.contains("#20「画面の実装」") == true)
+        let draft = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND value CONTAINS %@", "#20「画面の実装」"), object: app.textViews["message"])
+        XCTAssertEqual(XCTWaiter.wait(for: [draft], timeout: uiBudget(10)), .completed)
     }
 }
