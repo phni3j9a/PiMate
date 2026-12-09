@@ -38,7 +38,7 @@ xcrun simctl bootstatus "$id" -b
 xcb=(xcodebuild -project apps/ios/PiMate.xcodeproj -scheme PiMate -destination "id=$id" -derivedDataPath "$build" -parallel-testing-enabled NO)
 case $action in
 build) exec "${xcb[@]}" build ;;
-test) exec "${xcb[@]}" "${3:--only-testing:PiMateTests}" test ;;
+test) exec "${xcb[@]}" -collect-test-diagnostics never "${3:--only-testing:PiMateTests}" test ;;
 esac
 # Only the local mock Host produces links. Keep its output private, even on failure.
 [[ ! -f $state/mock ]] || { echo 'Previous mock Host not cleaned up; run ios clean first' >&2; exit 1; }
@@ -84,4 +84,4 @@ port=$(awk '$1 == "adb" && $4 == "reverse" && $5 == $6 && $5 ~ /^tcp:[0-9]+$/ {p
 [[ $port =~ ^[0-9]+$ ]] && (( port > 0 && port <= 65535 && port != 47800 )) || { echo 'Invalid mock Host port' >&2; exit 1; }
 curl --noproxy '*' --silent --show-error --fail --max-time 3 "http://127.0.0.1:$port/health" >/dev/null
 grep -m1 '^pimate://pair?' "$lab/fixture" | tr -d '\r\n' | xcrun simctl pbcopy "$id"
-TEST_RUNNER_PIMATE_FIXTURE_PORT=$port "${xcb[@]}" "-only-testing:PiMateUITests/$3" test
+TEST_RUNNER_PIMATE_FIXTURE_PORT=$port "${xcb[@]}" -collect-test-diagnostics never "-only-testing:PiMateUITests/$3" test
